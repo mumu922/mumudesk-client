@@ -1,0 +1,209 @@
+name: MuMuDesk Windows x64
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mumudesk-windows-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  FLUTTER_VERSION: '3.24.5'
+  RUST_VERSION: '1.75'
+  LLVM_VERSION: '15.0.6'
+  VCPKG_COMMIT_ID: '9e593bb18ea69cc5095e012465dcd675a822ed0d'
+  VCPKG_BINARY_SOURCES: clear
+  VERSION: '1.5.5'
+
+jobs:
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: false
+
+  topmost-window:
+    uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
+    with:
+      upload-artifact: true
+      target: windows-2022
+      configuration: Release
+      platform: x64
+      target_version: Windows10
+
+  windows:
+    needs: [bridge, topmost-window]
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore bridge generated from this commit
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install LLVM
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Install Flutter
+        id: flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      - name: Install verified Windows Flutter engine
+        shell: pwsh
+        run: |
+          flutter precache --windows
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter precache failed' }
+          Invoke-WebRequest https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'Flutter engine SHA-256 mismatch' }
+          Expand-Archive windows-x64-release.zip -DestinationPath windows-x64-release
+          $flutterRoot = '${{ steps.flutter.outputs.CACHE-PATH }}'
+          Copy-Item windows-x64-release/* -Destination "$flutterRoot/bin/cache/artifacts/engine/windows-x64-release/" -Recurse -Force
+
+      - name: Apply matching Flutter SDK patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter_root=$(dirname "$(dirname "$(which flutter)")")
+          git -C "$flutter_root" apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+
+      - name: Resolve locked Flutter dependencies
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
+
+      - name: Install pinned vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Build native dependencies
+        shell: bash
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: |
+          set -euo pipefail
+          if ! "$VCPKG_ROOT/vcpkg" install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"; then
+            find "$VCPKG_ROOT/buildtrees" -name '*.log' -exec tail -n 80 {} \;
+            exit 1
+          fi
+
+      - name: Build MuMuDesk
+        run: |
+          python .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          if ($LASTEXITCODE -ne 0) { throw 'MuMuDesk build failed' }
+          Move-Item -LiteralPath ./flutter/build/windows/x64/runner/Release -Destination ./mumudesk-dist
+          if (!(Test-Path ./mumudesk-dist/MuMuDesk.exe)) { throw 'MuMuDesk executable missing' }
+
+      - name: Restore Windows helper
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: topmostwindow-artifacts-x64
+          path: ./mumudesk-dist
+
+      - name: Include verified virtual display driver
+        run: |
+          Invoke-WebRequest https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip -OutFile usbmmidd_v2.zip
+          if ((Get-FileHash usbmmidd_v2.zip -Algorithm SHA256).Hash -ne '629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51') { throw 'Display driver SHA-256 mismatch' }
+          Expand-Archive usbmmidd_v2.zip -DestinationPath ./mumudesk-drivers
+          Copy-Item ./mumudesk-drivers/usbmmidd_v2 -Destination ./mumudesk-dist/usbmmidd_v2 -Recurse
+
+      - name: Run Rust regression tests with shipping features
+        shell: bash
+        run: |
+          set -euo pipefail
+          features=$(python ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
+          cargo test --locked --release --lib --features "$features"
+          cargo test --locked --release -p clipboard
+
+      - name: Run Flutter regression tests
+        working-directory: flutter
+        run: flutter test --no-pub --timeout 60s
+
+      - name: Package portable executable and installer
+        run: |
+          $resource = Get-ChildItem ./flutter/build/windows -Filter Runner.res -Recurse | Select-Object -First 1
+          if (!$resource) { throw 'Windows executable resource missing' }
+          Copy-Item -LiteralPath $resource.FullName -Destination ./libs/portable/Runner.res
+          Push-Location ./libs/portable
+          python -m pip install -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Packer dependencies failed' }
+          python ./generate.py -f ../../mumudesk-dist/ -o . -e ../../mumudesk-dist/MuMuDesk.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Portable packer failed' }
+          Pop-Location
+          New-Item -ItemType Directory -Path ./release | Out-Null
+          Copy-Item ./target/release/rustdesk-portable-packer.exe "./release/MuMuDesk-$env:VERSION-windows-x86_64-portable.exe"
+          Copy-Item ./target/release/rustdesk-portable-packer.exe "./release/MuMuDesk-$env:VERSION-windows-x86_64-install.exe"
+          Copy-Item LICENCE ./release/LICENCE.txt
+          $checksums = Get-ChildItem ./release/*.exe | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
+          $checksums | Set-Content ./release/SHA256SUMS.txt -Encoding ascii
+
+      - name: Verify fresh Windows installation and startup
+        shell: pwsh
+        run: ./scripts/mumudesk-smoke.ps1 -Installer "./release/MuMuDesk-$env:VERSION-windows-x86_64-install.exe" -Portable "./release/MuMuDesk-$env:VERSION-windows-x86_64-portable.exe"
+
+      - name: Preserve test evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: mumudesk-windows-evidence
+          path: ./test-evidence
+          if-no-files-found: warn
+
+      - name: Archive release files
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: mumudesk-windows-x86_64
+          path: ./release/*
+          if-no-files-found: error
+
+  publish:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: mumudesk-windows-x86_64
+          path: release
+
+      - name: Publish downloadable Windows release
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.sha) }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && format('MuMuDesk {0}', github.ref_name) || format('MuMuDesk build {0}', github.run_number) }}
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          body: |
+            Windows x86_64 MuMuDesk, based on RustDesk 1.5.5 (AGPL-3.0).
+            `install.exe` opens the installer; `portable.exe` runs without installation.
+            These first-party builds are unsigned. Verify downloads with SHA256SUMS.txt.
+            Source: https://github.com/${{ github.repository }}/tree/${{ github.sha }}
+            Build and automated Windows evidence: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          files: release/*
+          fail_on_unmatched_files: true

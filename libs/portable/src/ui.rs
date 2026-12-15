@@ -92,6 +92,7 @@ mod basic_app_ui {
 
             // Controls
             nwg::Window::builder()
+                .title("MuMuDesk")
                 .flags(nwg::WindowFlags::POPUP | nwg::WindowFlags::VISIBLE)
                 .size(window_size)
                 .center(true)

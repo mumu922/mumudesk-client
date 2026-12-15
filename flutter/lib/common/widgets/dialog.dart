@@ -14,6 +14,7 @@ import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:flutter_hbb/utils/http_service.dart' as http;
+import 'package:flutter_hbb/utils/mumudesk_api.dart';
 
 import '../../common.dart';
 import '../../models/model.dart';
@@ -115,9 +116,10 @@ void changeIdDialog() {
       }
       setState(() {
         isInProgress = false;
+        final error = muMuDeskChangeIdError(status) ?? translate(status);
         msg = (isDesktop || isWebDesktop)
-            ? '${translate('Prompt')}: ${translate(status)}'
-            : translate(status);
+            ? '${translate('Prompt')}: $error'
+            : error;
       });
     }
 

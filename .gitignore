@@ -61,3 +61,8 @@ flutter/web/
 # Local git worktrees
 .worktrees/
 flutter/*.sh
+!res/mumudesk.svg
+!libs/portable/src/res/label.svg
+/test-evidence/
+/release/
+/mumudesk-dist/

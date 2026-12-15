@@ -1567,14 +1567,6 @@ pub async fn change_id_shared_(id: String, old_id: String) -> &'static str {
         return INVALID_FORMAT;
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let uuid = Bytes::from(
-        hbb_common::machine_uid::get()
-            .unwrap_or("".to_owned())
-            .as_bytes()
-            .to_vec(),
-    );
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     let uuid = Bytes::from(hbb_common::get_uuid());
 
     if uuid.is_empty() {
@@ -1586,6 +1578,10 @@ pub async fn change_id_shared_(id: String, old_id: String) -> &'static str {
     let rendezvous_servers = crate::ipc::get_rendezvous_servers(1_000).await;
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let rendezvous_servers = Config::get_rendezvous_servers();
+
+    if rendezvous_servers.is_empty() {
+        return "Failed to connect to rendezvous server";
+    }
 
     let mut futs = Vec::new();
     let err: Arc<Mutex<&str>> = Default::default();
@@ -1605,7 +1601,10 @@ pub async fn change_id_shared_(id: String, old_id: String) -> &'static str {
     let err = *err.lock().unwrap();
     if err.is_empty() {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        crate::ipc::set_config_async("id", id.to_owned()).await.ok();
+        if let Err(error) = crate::ipc::set_config_async("id", id.to_owned()).await {
+            log::error!("Failed to persist changed id: {error}");
+            return UNKNOWN_ERROR;
+        }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             Config::set_key_confirmed(false);

@@ -2641,13 +2641,14 @@ class _AboutState extends State<_About> {
       final scrollController = ScrollController();
       return SingleChildScrollView(
         controller: scrollController,
-        child: _Card(title: translate('About RustDesk'), children: [
+        child: _Card(title: '关于 MuMuDesk', children: [
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(
                 height: 8.0,
               ),
+              const SelectableText('MuMuDesk · 基于 RustDesk 开源客户端，遵循 AGPL-3.0'),
               SelectionArea(
                   child: Text('${translate('Version')}: $version')
                       .marginSymmetric(vertical: 4.0)),
@@ -2663,7 +2664,7 @@ class _AboutState extends State<_About> {
                       .marginSymmetric(vertical: 4.0)),
               InkWell(
                   onTap: () {
-                    launchUrlString('https://rustdesk.com/privacy.html');
+                    launchUrlString('https://github.com/mumu922/mumudesk-client#隐私说明');
                   },
                   child: Text(
                     translate('Privacy Statement'),
@@ -2671,7 +2672,7 @@ class _AboutState extends State<_About> {
                   ).marginSymmetric(vertical: 4.0)),
               InkWell(
                   onTap: () {
-                    launchUrlString('https://rustdesk.com');
+                    launchUrlString('https://desk.521015.xyz');
                   },
                   child: Text(
                     translate('Website'),
@@ -2691,6 +2692,11 @@ class _AboutState extends State<_About> {
                           Text(
                             'Copyright © ${DateTime.now().toString().substring(0, 4)} Purslane Tech Pte. Ltd.\n$license',
                             style: const TextStyle(color: Colors.white),
+                          ),
+                          InkWell(
+                            onTap: () => launchUrlString('https://github.com/mumu922/mumudesk-client'),
+                            child: const Text('MuMuDesk 修改源码 · AGPL-3.0',
+                                style: TextStyle(color: Colors.white, decoration: TextDecoration.underline)),
                           ),
                           Text(
                             translate('Slogan_tip'),

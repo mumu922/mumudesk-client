@@ -12,6 +12,7 @@ import 'package:get/get.dart';
 import 'package:bot_toast/bot_toast.dart';
 
 import '../utils/http_service.dart' as http;
+import '../utils/mumudesk_api.dart';
 import '../common.dart';
 
 final syncAbOption = 'sync-ab-with-recent-sessions';
@@ -260,6 +261,9 @@ class AbModel {
   /// Loads `/api/ab/personal`.
   /// Returns `true` to continue init, `false` to stop after a real error.
   Future<bool> _getPersonalAbGuid({required bool quiet}) async {
+    if (Uri.parse(await bind.mainGetApiServer()).host == 'desk.521015.xyz') {
+      return true;
+    }
     int? statusCode;
     try {
       final api = "${await bind.mainGetApiServer()}/api/ab/personal";
@@ -1007,32 +1011,38 @@ class LegacyAb extends BaseAb {
   @override
   Future<bool> pullAbImpl({quiet = false}) async {
     bool ret = false;
-    final api = "${await bind.mainGetApiServer()}/api/ab";
+    final api = "${await bind.mainGetApiServer()}/api/ab/get";
     int? statusCode;
     try {
       var authHeaders = getHttpHeaders();
       authHeaders['Content-Type'] = "application/json";
       authHeaders['Accept-Encoding'] = "gzip";
-      final resp = await http.get(Uri.parse(api), headers: authHeaders);
+      final resp = await http.post(Uri.parse(api),
+          headers: authHeaders, body: '{}');
       statusCode = resp.statusCode;
+      if (statusCode != 200) {
+        throw 'HTTP $statusCode';
+      }
       if (resp.body.toLowerCase() == "null") {
         // normal reply, empty ab return null
         tags.clear();
         tagColors.clear();
         peers.clear();
+        ret = true;
       } else if (resp.body.isNotEmpty) {
         Map<String, dynamic> json =
             _jsonDecodeRespMap(decode_http_response(resp), resp.statusCode);
         if (json.containsKey('error')) {
           throw json['error'];
         } else if (json.containsKey('data')) {
-          try {
-            licensedDevices = json['licensed_devices'];
-            // ignore: empty_catches
-          } catch (e) {}
-          final data = jsonDecode(json['data']);
+          licensedDevices = (json['licensed_devices'] as num?)?.toInt() ?? 0;
+          final data = decodeMuMuDeskAddressBookData(json['data']);
           if (data != null) {
             _deserialize(data);
+          } else {
+            tags.clear();
+            tagColors.clear();
+            peers.clear();
           }
           ret = true;
         }
