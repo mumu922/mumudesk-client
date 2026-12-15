@@ -25,6 +25,7 @@ import './popup_menu.dart';
 import './kb_layout_type_chooser.dart';
 import 'package:flutter_hbb/utils/scale.dart';
 import 'package:flutter_hbb/common/widgets/custom_scale_base.dart';
+import '../mumudesk/mumudesk_theme.dart';
 
 enum _ToolbarEdge { top, right, bottom, left }
 
@@ -325,10 +326,14 @@ class ToolbarState {
 }
 
 class _ToolbarTheme {
-  static const Color blueColor = MyTheme.button;
-  static const Color hoverBlueColor = MyTheme.accent;
-  static Color inactiveColor = Colors.grey[800]!;
-  static Color hoverInactiveColor = Colors.grey[850]!;
+  static Color get blueColor =>
+      isCustomClient ? MuMuPalette.teal : MyTheme.button;
+  static Color get hoverBlueColor =>
+      isCustomClient ? MuMuPalette.tealDark : MyTheme.accent;
+  static Color get inactiveColor =>
+      isCustomClient ? MuMuPalette.inkMuted : Colors.grey[800]!;
+  static Color get hoverInactiveColor =>
+      isCustomClient ? MuMuPalette.forestDeep : Colors.grey[850]!;
 
   static const Color redColor = Colors.redAccent;
   static const Color hoverRedColor = Colors.red;
@@ -344,17 +349,23 @@ class _ToolbarTheme {
 
   static double dividerSpaceToAction = isWindows ? 8 : 14;
 
-  static double menuBorderRadius = isWindows ? 5.0 : 7.0;
-  static EdgeInsets menuPadding = isWindows
-      ? EdgeInsets.fromLTRB(4, 12, 4, 12)
-      : EdgeInsets.fromLTRB(6, 14, 6, 14);
-  static const double menuButtonBorderRadius = 3.0;
+  static double get menuBorderRadius => isCustomClient
+      ? 14.0
+      : (isWindows ? 5.0 : 7.0);
+  static EdgeInsets get menuPadding => isCustomClient
+      ? const EdgeInsets.fromLTRB(6, 10, 6, 10)
+      : (isWindows
+          ? const EdgeInsets.fromLTRB(4, 12, 4, 12)
+          : const EdgeInsets.fromLTRB(6, 14, 6, 14));
+  static double get menuButtonBorderRadius => isCustomClient ? 8.0 : 3.0;
 
-  static Color borderColor(BuildContext context) =>
-      MyTheme.color(context).border3 ?? MyTheme.border;
+  static Color borderColor(BuildContext context) => isCustomClient
+      ? MuMuPalette.border
+      : (MyTheme.color(context).border3 ?? MyTheme.border);
 
-  static Color? dividerColor(BuildContext context) =>
-      MyTheme.color(context).divider;
+  static Color? dividerColor(BuildContext context) => isCustomClient
+      ? MuMuPalette.border
+      : MyTheme.color(context).divider;
 
   static MenuStyle defaultMenuStyle(BuildContext context) => MenuStyle(
         side: MaterialStateProperty.all(BorderSide(
@@ -857,7 +868,9 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     }
     if (!isWeb) toolbarItems.add(_RecordMenu());
     toolbarItems.add(_CloseMenu(id: widget.id, ffi: widget.ffi));
-    final toolbarBorderRadius = BorderRadius.all(Radius.circular(4.0));
+    final toolbarBorderRadius = isCustomClient
+        ? BorderRadius.circular(12)
+        : BorderRadius.all(Radius.circular(4.0));
     // innerAxis: how the toolbar icons themselves flow.
     // outerAxis: how the toolbar block and the handle stack against each other
     // (perpendicular to the dock edge, so the handle hangs off the interior face).
@@ -3569,16 +3582,16 @@ class _DraggableShowHideState extends State<_DraggableShowHide> {
     final isFullscreen = stateGlobal.fullscreen;
     const double iconSize = 20;
 
-    buttonWrapper(VoidCallback? onPressed, Widget child,
-        {Color hoverColor = _ToolbarTheme.blueColor}) {
+    buttonWrapper(VoidCallback? onPressed, Widget child, {Color? hoverColor}) {
       final bgColor = buttonStyle.backgroundColor?.resolve({});
+      final hover = hoverColor ?? _ToolbarTheme.blueColor;
       return TextButton(
         onPressed: onPressed,
         child: child,
         style: buttonStyle.copyWith(
           backgroundColor: MaterialStateProperty.resolveWith((states) {
             if (states.contains(MaterialState.hovered)) {
-              return (bgColor ?? hoverColor).withOpacity(0.15);
+              return (bgColor ?? hover).withOpacity(0.15);
             }
             return bgColor;
           }),

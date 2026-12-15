@@ -10,12 +10,14 @@ import 'package:flutter_hbb/common/widgets/overlay.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/pages/install_page.dart';
 import 'package:flutter_hbb/desktop/pages/server_page.dart';
+import 'package:flutter_hbb/desktop/mumudesk/mumudesk_theme.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_file_transfer_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_view_camera_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_port_forward_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_remote_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_terminal_screen.dart';
 import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
+import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -124,6 +126,10 @@ Future<void> initEnv(String appType) async {
   // for convenience, use global FFI on mobile platform
   // focus on multi-ffi on desktop first
   await initGlobalFFI();
+  if (bind.isCustomClient()) {
+    mumuTextScale.value = parseMuMuTextScale(
+        bind.mainGetLocalOption(key: kMuMuTextScaleKey));
+  }
   // await Firebase.initializeApp();
   _registerEventHandler();
   // Update the system theme.
@@ -151,10 +157,17 @@ void runMainApp(bool startService) async {
 
   // Set window option.
   WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
-      isMainWindow: true, alwaysOnTop: alwaysOnTop);
+      isMainWindow: true,
+      alwaysOnTop: alwaysOnTop,
+      size: bind.isCustomClient() ? kMuMuMainWindowSize : null,
+      minimumSize:
+          bind.isCustomClient() ? kMuMuMainWindowMinSize : null);
   windowManager.waitUntilReadyToShow(windowOptions, () async {
     // Restore the location of the main window before window hide or show.
     await restoreWindowPosition(WindowType.Main);
+    if (bind.isCustomClient()) {
+      await ensureMuMuMainWindowSize();
+    }
     // Check the startup argument, if we successfully handle the argument, we keep the main window hidden.
     final handledByUniLinks = await initUniLinks();
     debugPrint("handled by uni links: $handledByUniLinks");
@@ -350,6 +363,13 @@ hideCmWindow({bool isStartup = false}) async {
   }
 }
 
+ThemeData _mumuThemeData() => mumuThemeData().copyWith(
+      extensions: <ThemeExtension<dynamic>>[
+        ColorThemeExtension.light,
+        TabbarTheme.light,
+      ],
+    );
+
 void _runApp(
   String title,
   Widget home,
@@ -361,9 +381,10 @@ void _runApp(
       navigatorKey: globalKey,
       debugShowCheckedModeBanner: false,
       title: title,
-      theme: MyTheme.lightTheme,
-      darkTheme: MyTheme.darkTheme,
-      themeMode: themeMode,
+      theme: bind.isCustomClient() ? _mumuThemeData() : MyTheme.lightTheme,
+      darkTheme: bind.isCustomClient() ? _mumuThemeData() : MyTheme.darkTheme,
+      themeMode:
+          bind.isCustomClient() ? ThemeMode.light : themeMode,
       home: home,
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
@@ -401,6 +422,7 @@ void runInstallPage() async {
 WindowOptions getHiddenTitleBarWindowOptions(
     {bool isMainWindow = false,
     Size? size,
+    Size? minimumSize,
     bool center = false,
     bool? alwaysOnTop}) {
   var defaultTitleBarStyle = TitleBarStyle.hidden;
@@ -411,6 +433,7 @@ WindowOptions getHiddenTitleBarWindowOptions(
   return WindowOptions(
     size: size,
     center: center,
+    minimumSize: minimumSize,
     backgroundColor: (isMacOS && isMainWindow) ? null : Colors.transparent,
     skipTaskbar: false,
     titleBarStyle: defaultTitleBarStyle,
@@ -428,6 +451,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.window.onPlatformBrightnessChanged = () {
+      if (bind.isCustomClient()) return;
       final userPreference = MyTheme.getThemeModePreference();
       if (userPreference != ThemeMode.system) return;
       WidgetsBinding.instance.handlePlatformBrightnessChanged();
@@ -498,9 +522,15 @@ class _AppState extends State<App> with WidgetsBindingObserver {
           title: isWeb
               ? '${bind.mainGetAppNameSync()} Web Client V2 (Preview)'
               : bind.mainGetAppNameSync(),
-          theme: MyTheme.lightTheme,
-          darkTheme: MyTheme.darkTheme,
-          themeMode: MyTheme.currentThemeMode(),
+          theme: bind.isCustomClient()
+              ? _mumuThemeData()
+              : MyTheme.lightTheme,
+          darkTheme: bind.isCustomClient()
+              ? _mumuThemeData()
+              : MyTheme.darkTheme,
+          themeMode: bind.isCustomClient()
+              ? ThemeMode.light
+              : MyTheme.currentThemeMode(),
           home: isDesktop
               ? const DesktopTabPage()
               : isWeb
@@ -545,11 +575,22 @@ class _AppState extends State<App> with WidgetsBindingObserver {
 }
 
 Widget _keepScaleBuilder(BuildContext context, Widget? child) {
+  final content = child ?? Container();
+  if (bind.isCustomClient()) {
+    return Obx(
+      () => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(mumuTextScale.value),
+        ),
+        child: content,
+      ),
+    );
+  }
   return MediaQuery(
     data: MediaQuery.of(context).copyWith(
       textScaler: TextScaler.linear(1.0),
     ),
-    child: child ?? Container(),
+    child: content,
   );
 }
 

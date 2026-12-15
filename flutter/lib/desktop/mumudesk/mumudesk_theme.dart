@@ -1,0 +1,752 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:get/get.dart';
+import 'package:window_manager/window_manager.dart';
+
+const Size kMuMuMainWindowSize = Size(820, 580);
+const Size kMuMuMainWindowMinSize = Size(720, 500);
+const double _kMuMuMainWindowMaxWidth = 900;
+const double _kMuMuMainWindowMaxHeight = 660;
+
+Future<void> ensureMuMuMainWindowSize() async {
+  if (await windowManager.isMaximized() || await windowManager.isFullScreen()) {
+    return;
+  }
+  final size = await windowManager.getSize();
+  final fits = size.width >= kMuMuMainWindowMinSize.width &&
+      size.height >= kMuMuMainWindowMinSize.height &&
+      size.width <= _kMuMuMainWindowMaxWidth &&
+      size.height <= _kMuMuMainWindowMaxHeight;
+  if (!fits) {
+    await windowManager.setSize(kMuMuMainWindowSize);
+  }
+}
+
+class MuMuPalette {
+  MuMuPalette._();
+
+  static const Color forest = Color(0xFF153E36);
+  static const Color forestDeep = Color(0xFF0C2824);
+  static const Color forestSoft = Color(0xFF24584E);
+  static const Color teal = Color(0xFF267D6C);
+  static const Color tealDark = Color(0xFF1B6558);
+  static const Color mint = Color(0xFFA8D9C9);
+  static const Color cream = Color(0xFFF5F0E6);
+  static const Color creamDeep = Color(0xFFECE3D3);
+  static const Color surface = Color(0xFFFFFDF8);
+  static const Color surfaceMuted = Color(0xFFFBF7EF);
+  static const Color border = Color(0xFFE3D8C6);
+  static const Color borderStrong = Color(0xFFD2C5AE);
+  static const Color ink = Color(0xFF1D2D29);
+  static const Color inkMuted = Color(0xFF60706B);
+  static const Color inkFaint = Color(0xFF66746F);
+  static const Color amber = Color(0xFFB8792C);
+  static const Color amberSoft = Color(0xFFF7E8D2);
+  static const Color coral = Color(0xFFE27B61);
+  static const Color coralSoft = Color(0xFFFBE5DE);
+  static const Color online = Color(0xFF35A97E);
+  static const Color offline = Color(0xFFA8A39A);
+  static const Color shadow = Color(0x1F24352F);
+}
+
+const String kMuMuMonoFontFamily = 'Cascadia Mono';
+const String kMuMuAppVersion = '1.0.0';
+const String kMuMuTextScaleKey = 'mumudesk-text-scale';
+const double kMuMuMinTextScale = 0.85;
+const double kMuMuMaxTextScale = 1.30;
+
+final RxDouble mumuTextScale = 1.0.obs;
+
+double clampMuMuTextScale(double value) =>
+    value.clamp(kMuMuMinTextScale, kMuMuMaxTextScale).toDouble();
+
+double parseMuMuTextScale(String raw) =>
+    clampMuMuTextScale(double.tryParse(raw.trim()) ?? 1.0);
+
+TextStyle muMuText({
+  double fontSize = 14,
+  FontWeight fontWeight = FontWeight.w400,
+  Color color = MuMuPalette.ink,
+  double? height,
+  double? letterSpacing,
+  bool mono = false,
+}) {
+  final normalizedSize = fontSize.roundToDouble();
+  final normalizedWeight = fontWeight == FontWeight.w400 ? null : fontWeight;
+  final normalizedSpacing = letterSpacing == null
+      ? null
+      : (mono ? letterSpacing : letterSpacing.roundToDouble());
+  return TextStyle(
+    fontFamily: mono ? kMuMuMonoFontFamily : 'Microsoft YaHei',
+    fontFamilyFallback: mono ? const ['Consolas', 'monospace'] : null,
+    fontSize: normalizedSize,
+    fontWeight: normalizedWeight,
+    color: color,
+    height: height,
+    letterSpacing: normalizedSpacing,
+  );
+}
+
+ThemeData mumuThemeData() {
+  final base = ThemeData(
+    useMaterial3: false,
+    brightness: Brightness.light,
+    fontFamily: 'Microsoft YaHei',
+    scaffoldBackgroundColor: MuMuPalette.cream,
+    canvasColor: MuMuPalette.cream,
+    cardColor: MuMuPalette.surface,
+    dividerColor: MuMuPalette.border,
+    hintColor: MuMuPalette.inkFaint,
+    primaryColor: MuMuPalette.teal,
+    splashFactory: NoSplash.splashFactory,
+    highlightColor: Colors.transparent,
+    hoverColor: MuMuPalette.surfaceMuted,
+    visualDensity: VisualDensity.standard,
+    colorScheme: const ColorScheme.light(
+      primary: MuMuPalette.teal,
+      onPrimary: Colors.white,
+      secondary: MuMuPalette.amber,
+      onSecondary: MuMuPalette.forestDeep,
+      surface: MuMuPalette.surface,
+      onSurface: MuMuPalette.ink,
+      background: MuMuPalette.cream,
+      onBackground: MuMuPalette.ink,
+      error: MuMuPalette.coral,
+      onError: Colors.white,
+    ),
+  );
+  return base.copyWith(
+    textTheme: base.textTheme.apply(
+      fontFamily: 'Microsoft YaHei',
+      bodyColor: MuMuPalette.ink,
+      displayColor: MuMuPalette.ink,
+    ),
+    dialogTheme: DialogTheme(
+      backgroundColor: MuMuPalette.surface,
+      elevation: 20,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: const BorderSide(color: MuMuPalette.border),
+      ),
+      titleTextStyle: muMuText(fontSize: 18, fontWeight: FontWeight.w700),
+    ),
+    cardTheme: CardTheme(
+      color: MuMuPalette.surface,
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: const BorderSide(color: MuMuPalette.border),
+      ),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: MuMuPalette.surfaceMuted,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      hintStyle: muMuText(fontSize: 13, color: MuMuPalette.inkFaint),
+      labelStyle: muMuText(fontSize: 13, color: MuMuPalette.inkMuted),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: MuMuPalette.border),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: MuMuPalette.border),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: MuMuPalette.teal, width: 1.6),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: MuMuPalette.coral),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: MuMuPalette.coral, width: 1.6),
+      ),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: MuMuPalette.teal,
+        foregroundColor: Colors.white,
+        disabledBackgroundColor: MuMuPalette.border,
+        disabledForegroundColor: MuMuPalette.inkFaint,
+        elevation: 0,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        textStyle: muMuText(fontSize: 14, fontWeight: FontWeight.w700),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: MuMuPalette.forest,
+        backgroundColor: MuMuPalette.surface,
+        side: const BorderSide(color: MuMuPalette.borderStrong),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+        textStyle: muMuText(fontSize: 13.5, fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: MuMuPalette.teal,
+        textStyle: muMuText(fontSize: 13, fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+        ),
+      ),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+      side: const BorderSide(color: MuMuPalette.borderStrong, width: 1.5),
+      fillColor: MaterialStateProperty.resolveWith(
+        (states) => states.contains(MaterialState.selected)
+            ? MuMuPalette.teal
+            : Colors.transparent,
+      ),
+      checkColor: MaterialStateProperty.all(Colors.white),
+    ),
+    radioTheme: RadioThemeData(
+      fillColor: MaterialStateProperty.resolveWith(
+        (states) => states.contains(MaterialState.selected)
+            ? MuMuPalette.teal
+            : MuMuPalette.borderStrong,
+      ),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: MaterialStateProperty.resolveWith(
+        (states) => states.contains(MaterialState.selected)
+            ? Colors.white
+            : MuMuPalette.surface,
+      ),
+      trackColor: MaterialStateProperty.resolveWith(
+        (states) => states.contains(MaterialState.selected)
+            ? MuMuPalette.teal
+            : MuMuPalette.creamDeep,
+      ),
+      trackOutlineColor: MaterialStateProperty.all(Colors.transparent),
+    ),
+    sliderTheme: const SliderThemeData(
+      activeTrackColor: MuMuPalette.teal,
+      inactiveTrackColor: MuMuPalette.creamDeep,
+      thumbColor: MuMuPalette.teal,
+      overlayColor: Color(0x1F267D6C),
+      trackHeight: 4,
+    ),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+      color: MuMuPalette.teal,
+      linearTrackColor: MuMuPalette.creamDeep,
+    ),
+    menuBarTheme: MenuBarThemeData(
+      style: MenuStyle(
+        backgroundColor: MaterialStateProperty.all(MuMuPalette.surface),
+        elevation: MaterialStateProperty.all(4),
+        shape: MaterialStateProperty.all(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: MuMuPalette.border),
+          ),
+        ),
+      ),
+    ),
+    menuTheme: MenuThemeData(
+      style: MenuStyle(
+        backgroundColor: MaterialStateProperty.all(MuMuPalette.surface),
+        elevation: MaterialStateProperty.all(6),
+        shape: MaterialStateProperty.all(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: MuMuPalette.border),
+          ),
+        ),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: MuMuPalette.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: MuMuPalette.border),
+      ),
+      textStyle: muMuText(fontSize: 13.5),
+    ),
+    tooltipTheme: TooltipThemeData(
+      waitDuration: const Duration(milliseconds: 450),
+      decoration: BoxDecoration(
+        color: MuMuPalette.forestDeep,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      textStyle: muMuText(fontSize: 12, color: Colors.white),
+    ),
+    scrollbarTheme: ScrollbarThemeData(
+      thickness: MaterialStateProperty.all(6),
+      radius: const Radius.circular(99),
+      thumbColor: MaterialStateProperty.all(MuMuPalette.borderStrong),
+    ),
+  );
+}
+
+class MuMuBrandMark extends StatelessWidget {
+  final double size;
+  final double padding;
+  final Color background;
+  final double radius;
+
+  const MuMuBrandMark({
+    Key? key,
+    this.size = 44,
+    this.padding = 4,
+    this.background = MuMuPalette.surface,
+    this.radius = 14,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      padding: EdgeInsets.all(padding),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      child: SvgPicture.asset('assets/icon.svg'),
+    );
+  }
+}
+
+class MuMuCard extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final IconData? icon;
+  final List<Widget> children;
+  final Widget? trailing;
+  final EdgeInsetsGeometry padding;
+
+  const MuMuCard({
+    Key? key,
+    required this.title,
+    this.subtitle,
+    this.icon,
+    required this.children,
+    this.trailing,
+    this.padding = const EdgeInsets.fromLTRB(22, 20, 22, 22),
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: MuMuPalette.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: MuMuPalette.border),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x121F322C),
+            blurRadius: 20,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (icon != null) ...[
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: MuMuPalette.amberSoft.withOpacity(0.8),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(icon, size: 19, color: MuMuPalette.amber),
+                ),
+                const SizedBox(width: 12),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: muMuText(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: MuMuPalette.ink,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitle!,
+                        style: muMuText(
+                          fontSize: 12,
+                          color: MuMuPalette.inkMuted,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (trailing != null) trailing!,
+            ],
+          ),
+          if (children.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            ...children,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class MuMuSelectOption<T> {
+  final T value;
+  final String label;
+
+  const MuMuSelectOption({required this.value, required this.label});
+}
+
+class MuMuSelect<T> extends StatelessWidget {
+  final T value;
+  final List<MuMuSelectOption<T>> options;
+  final ValueChanged<T>? onChanged;
+  final double? width;
+
+  const MuMuSelect({
+    Key? key,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+    this.width,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final hasValue = options.any((option) => option.value == value);
+    final selected = hasValue ? value : options.first.value;
+    final dropdown = Container(
+      height: 42,
+      padding: const EdgeInsets.symmetric(horizontal: 13),
+      decoration: BoxDecoration(
+        color: MuMuPalette.surfaceMuted,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: MuMuPalette.border),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: selected,
+          isExpanded: true,
+          isDense: true,
+          icon: const Icon(
+            Icons.expand_more_rounded,
+            color: MuMuPalette.inkMuted,
+            size: 20,
+          ),
+          dropdownColor: MuMuPalette.surface,
+          borderRadius: BorderRadius.circular(14),
+          style: muMuText(fontSize: 13.5, color: MuMuPalette.ink),
+          onChanged: onChanged == null
+              ? null
+              : (next) {
+                  if (next != null) onChanged!(next);
+                },
+          items: options
+              .map(
+                (option) => DropdownMenuItem<T>(
+                  value: option.value,
+                  child: Text(
+                    option.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              )
+              .toList(),
+        ),
+      ),
+    );
+    if (width == null) return dropdown;
+    return SizedBox(width: width, child: dropdown);
+  }
+}
+
+class MuMuConnectingView extends StatefulWidget {
+  final String title;
+  final String subtitle;
+  final VoidCallback? onCancel;
+
+  const MuMuConnectingView({
+    Key? key,
+    this.title = '正在连接',
+    this.subtitle = '正在与对方设备建立加密连接，请稍候…',
+    this.onCancel,
+  }) : super(key: key);
+
+  @override
+  State<MuMuConnectingView> createState() => _MuMuConnectingViewState();
+}
+
+class _MuMuConnectingViewState extends State<MuMuConnectingView>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 322,
+      padding: const EdgeInsets.fromLTRB(28, 30, 28, 24),
+      decoration: BoxDecoration(
+        color: MuMuPalette.surface,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: MuMuPalette.border),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x3322352F),
+            blurRadius: 36,
+            offset: Offset(0, 16),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 120,
+            height: 120,
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, child) {
+                final t = _controller.value;
+                return Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    for (var i = 0; i < 3; i++) _pulseRing((t + i / 3) % 1.0),
+                    child!,
+                  ],
+                );
+              },
+              child: Container(
+                width: 68,
+                height: 68,
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: MuMuPalette.forest,
+                  borderRadius: BorderRadius.circular(22),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x33267D6C),
+                      blurRadius: 20,
+                      offset: Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: SvgPicture.asset('assets/icon.svg'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            widget.title,
+            textAlign: TextAlign.center,
+            style: muMuText(
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+              color: MuMuPalette.ink,
+            ),
+          ),
+          const SizedBox(height: 7),
+          Text(
+            widget.subtitle,
+            textAlign: TextAlign.center,
+            style: muMuText(
+              fontSize: 12.5,
+              color: MuMuPalette.inkMuted,
+              height: 1.55,
+            ),
+          ),
+          const SizedBox(height: 14),
+          AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              final t = _controller.value;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: List.generate(3, (index) {
+                  final phase = (t + index * 0.18) % 1.0;
+                  final glow = (1 - (phase - 0.5).abs() * 2).clamp(0.25, 1.0);
+                  return Container(
+                    width: 6,
+                    height: 6,
+                    margin: const EdgeInsets.symmetric(horizontal: 3.5),
+                    decoration: BoxDecoration(
+                      color: MuMuPalette.teal.withOpacity(glow.toDouble()),
+                      shape: BoxShape.circle,
+                    ),
+                  );
+                }),
+              );
+            },
+          ),
+          if (widget.onCancel != null) ...[
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              height: 40,
+              child: OutlinedButton(
+                onPressed: widget.onCancel,
+                child: Text(
+                  '取消连接',
+                  style: muMuText(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: MuMuPalette.ink,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _pulseRing(double t) {
+    final size = 68.0 + 50.0 * t;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: MuMuPalette.teal.withOpacity((1 - t) * 0.32),
+          width: 1.5,
+        ),
+        color: MuMuPalette.teal.withOpacity((1 - t) * 0.035),
+      ),
+    );
+  }
+}
+
+class MuMuSettingsCard extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final IconData? icon;
+  final List<Widget> children;
+  final Widget? trailing;
+  final EdgeInsetsGeometry padding;
+
+  const MuMuSettingsCard({
+    Key? key,
+    required this.title,
+    this.subtitle,
+    this.icon,
+    required this.children,
+    this.trailing,
+    this.padding = const EdgeInsets.fromLTRB(20, 18, 20, 18),
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Container(
+        width: double.infinity,
+        padding: padding,
+        decoration: BoxDecoration(
+          color: MuMuPalette.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: MuMuPalette.border),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x121F322C),
+              blurRadius: 18,
+              offset: Offset(0, 7),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (icon != null) ...[
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: MuMuPalette.amberSoft.withOpacity(0.8),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Icon(icon, size: 18, color: MuMuPalette.amber),
+                  ),
+                  const SizedBox(width: 11),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: muMuText(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: MuMuPalette.ink,
+                        ),
+                      ),
+                      if (subtitle != null && subtitle!.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          subtitle!,
+                          style: muMuText(
+                            fontSize: 12,
+                            color: MuMuPalette.inkMuted,
+                            height: 1.45,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (trailing != null) trailing!,
+              ],
+            ),
+            if (children.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              ...children,
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

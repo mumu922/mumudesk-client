@@ -27,6 +27,8 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
+import '../mumudesk/mumudesk_settings.dart';
+import '../mumudesk/mumudesk_theme.dart';
 
 const double _kTabWidth = 200;
 const double _kTabHeight = 42;
@@ -276,6 +278,20 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (bind.isCustomClient() && isDesktop && !kUseCompatibleUiMode) {
+      return Scaffold(
+        backgroundColor: MuMuPalette.cream,
+        body: _buildBlock(
+          children: [
+            Expanded(
+              child: MuMuDeskSettingsPage(
+                selectedTab: selectedTab,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.background,
       body: _buildBlock(

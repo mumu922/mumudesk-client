@@ -37,6 +37,7 @@ import 'mobile/pages/terminal_page.dart';
 import 'desktop/pages/remote_page.dart' as desktop_remote;
 import 'desktop/pages/file_manager_page.dart' as desktop_file_manager;
 import 'desktop/pages/view_camera_page.dart' as desktop_view_camera;
+import 'desktop/mumudesk/mumudesk_theme.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
 import 'models/model.dart';
 import 'models/platform_model.dart';
@@ -751,7 +752,7 @@ Future<void> windowOnTop(int? id) async {
   }
 }
 
-typedef DialogBuilder = CustomAlertDialog Function(
+typedef DialogBuilder = Widget Function(
     StateSetter setState, void Function([dynamic]) close, BuildContext context);
 
 class Dialog<T> {
@@ -896,6 +897,32 @@ class OverlayDialogManager {
     if (tag == null) {
       tag = _tagCount.toString();
       _tagCount++;
+    }
+    final loadingText = text.trim().toLowerCase();
+    if (bind.isCustomClient() &&
+        isDesktop &&
+        (loadingText == 'connecting...' ||
+            loadingText == translate('Connecting...').trim().toLowerCase())) {
+      show((setState, close, context) {
+        cancel() {
+          dismissAll();
+          if (onCancel != null) {
+            onCancel();
+          }
+        }
+
+        return Center(
+          child: Material(
+            color: Colors.transparent,
+            child: MuMuConnectingView(
+              title: '正在连接',
+              subtitle: '正在与对方设备建立加密连接，请稍候…',
+              onCancel: showCancel ? cancel : null,
+            ),
+          ),
+        );
+      }, tag: tag);
+      return tag;
     }
     show((setState, close, context) {
       cancel() {

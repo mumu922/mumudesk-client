@@ -1,0 +1,2055 @@
+import 'dart:convert';
+import 'dart:ui' show FontFeature;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_hbb/common.dart' hide Dialog;
+import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart'
+    show setPasswordDialog;
+import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
+import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart'
+    show SettingsTabKey;
+import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_hbb/models/server_model.dart'
+    show kUseTemporaryPassword, kUsePermanentPassword, kUseBothPasswords;
+import 'package:flutter_hbb/models/shortcut_model.dart';
+import 'package:get/get.dart';
+import 'package:url_launcher/url_launcher_string.dart';
+
+import 'mumudesk_theme.dart';
+
+enum MuMuSettingsTab { general, safety, display, about }
+
+const String _kSourceUrl = 'https://github.com/mumu922/mumudesk-client';
+const String _kUpstreamUrl = 'https://github.com/rustdesk/rustdesk';
+const String _kPrivacyUrl =
+    'https://github.com/mumu922/mumudesk-client#%E9%9A%90%E7%A7%81%E8%AF%B4%E6%98%8E';
+const String _kWebsiteUrl = 'https://desk.521015.xyz';
+
+MuMuSettingsTab _tabFromKey(SettingsTabKey key) {
+  switch (key) {
+    case SettingsTabKey.safety:
+      return MuMuSettingsTab.safety;
+    case SettingsTabKey.display:
+      return MuMuSettingsTab.display;
+    case SettingsTabKey.about:
+      return MuMuSettingsTab.about;
+    default:
+      return MuMuSettingsTab.general;
+  }
+}
+
+SettingsTabKey _keyFromTab(MuMuSettingsTab tab) {
+  switch (tab) {
+    case MuMuSettingsTab.safety:
+      return SettingsTabKey.safety;
+    case MuMuSettingsTab.display:
+      return SettingsTabKey.display;
+    case MuMuSettingsTab.about:
+      return SettingsTabKey.about;
+    case MuMuSettingsTab.general:
+      return SettingsTabKey.general;
+  }
+}
+
+String _tabLabel(MuMuSettingsTab tab) {
+  switch (tab) {
+    case MuMuSettingsTab.general:
+      return '通用';
+    case MuMuSettingsTab.safety:
+      return '安全';
+    case MuMuSettingsTab.display:
+      return '显示';
+    case MuMuSettingsTab.about:
+      return '关于';
+  }
+}
+
+IconData _tabIcon(MuMuSettingsTab tab) {
+  switch (tab) {
+    case MuMuSettingsTab.general:
+      return Icons.tune_rounded;
+    case MuMuSettingsTab.safety:
+      return Icons.shield_outlined;
+    case MuMuSettingsTab.display:
+      return Icons.desktop_windows_outlined;
+    case MuMuSettingsTab.about:
+      return Icons.info_outline_rounded;
+  }
+}
+
+class MuMuDeskSettingsPage extends StatelessWidget {
+  final Rx<SettingsTabKey> selectedTab;
+
+  const MuMuDeskSettingsPage({
+    Key? key,
+    required this.selectedTab,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFFF8F4EC),
+            MuMuPalette.cream,
+            Color(0xFFF2EADF),
+          ],
+        ),
+      ),
+      child: Obx(() {
+        final current = _tabFromKey(selectedTab.value);
+        return Column(
+          children: [
+            _SettingsHeader(
+              current: current,
+              onSelect: (tab) => selectedTab.value = _keyFromTab(tab),
+            ),
+            Expanded(
+              child: IndexedStack(
+                index: current.index,
+                sizing: StackFit.expand,
+                children: [
+                  const _GeneralTab(),
+                  const _SafetyTab(),
+                  const _DisplayTab(),
+                  const _AboutTab(),
+                ],
+              ),
+            ),
+          ],
+        );
+      }),
+    );
+  }
+}
+
+class _SettingsHeader extends StatelessWidget {
+  final MuMuSettingsTab current;
+  final ValueChanged<MuMuSettingsTab> onSelect;
+
+  const _SettingsHeader(
+      {Key? key, required this.current, required this.onSelect})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final versionLabel = kMuMuAppVersion;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 12, 22, 6),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 860),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: MuMuPalette.amberSoft.withOpacity(0.8),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.settings_suggest_outlined,
+                                    size: 12,
+                                    color: MuMuPalette.amber,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    'MuMuDesk 设置',
+                                    style: muMuText(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: MuMuPalette.forestSoft,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: MuMuPalette.surface,
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(color: MuMuPalette.border),
+                              ),
+                              child: Text(
+                                'v${versionLabel.replaceFirst(RegExp(r'^v'), '')}',
+                                style: muMuText(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: MuMuPalette.inkMuted,
+                                  mono: true,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          '设置中心',
+                          style: muMuText(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: MuMuPalette.ink,
+                            letterSpacing: -0.4,
+                            height: 1.15,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '管理本机服务、安全策略、显示效果与版本信息。',
+                          style: muMuText(
+                            fontSize: 11.5,
+                            color: MuMuPalette.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: MuMuPalette.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: MuMuPalette.border),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x101F322C),
+                      blurRadius: 14,
+                      offset: Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: MuMuSettingsTab.values.map((tab) {
+                    return Expanded(
+                      child: _SettingsTabButton(
+                        tab: tab,
+                        selected: tab == current,
+                        onTap: () => onSelect(tab),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsTabButton extends StatefulWidget {
+  final MuMuSettingsTab tab;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SettingsTabButton({
+    Key? key,
+    required this.tab,
+    required this.selected,
+    required this.onTap,
+  }) : super(key: key);
+
+  @override
+  State<_SettingsTabButton> createState() => _SettingsTabButtonState();
+}
+
+class _SettingsTabButtonState extends State<_SettingsTabButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          height: 36,
+          decoration: BoxDecoration(
+            color: selected
+                ? MuMuPalette.forest
+                : (_hovered ? MuMuPalette.cream : Colors.transparent),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                _tabIcon(widget.tab),
+                size: 15,
+                color: selected
+                    ? MuMuPalette.mint
+                    : (_hovered ? MuMuPalette.ink : MuMuPalette.inkMuted),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                _tabLabel(widget.tab),
+                style: muMuText(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: selected ? Colors.white : MuMuPalette.inkMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Widget _tabBody(BuildContext context, List<Widget> children) {
+  return SingleChildScrollView(
+    padding: const EdgeInsets.fromLTRB(22, 10, 22, 24),
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 860),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      ),
+    ),
+  );
+}
+
+class _MuMuSwitchRow extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  const _MuMuSwitchRow({
+    Key? key,
+    required this.title,
+    this.subtitle,
+    required this.value,
+    this.onChanged,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onChanged != null;
+    return InkWell(
+      onTap: enabled ? () => onChanged!(!value) : null,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 5),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: muMuText(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: enabled ? MuMuPalette.ink : MuMuPalette.inkFaint,
+                    ),
+                  ),
+                  if (subtitle != null && subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle!,
+                      style: muMuText(
+                        fontSize: 11.5,
+                        color: MuMuPalette.inkMuted,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Switch(
+              value: value,
+              onChanged: onChanged,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChoiceTile<T> extends StatelessWidget {
+  final T value;
+  final T? groupValue;
+  final String title;
+  final String? subtitle;
+  final ValueChanged<T>? onChanged;
+
+  const _ChoiceTile({
+    Key? key,
+    required this.value,
+    required this.groupValue,
+    required this.title,
+    this.subtitle,
+    this.onChanged,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = value == groupValue;
+    final enabled = onChanged != null;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: selected ? const Color(0xFFEAF4F0) : MuMuPalette.surfaceMuted,
+        borderRadius: BorderRadius.circular(13),
+        child: InkWell(
+          onTap: enabled ? () => onChanged!(value) : null,
+          borderRadius: BorderRadius.circular(13),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(
+                color: selected
+                    ? MuMuPalette.teal.withOpacity(0.55)
+                    : MuMuPalette.border,
+                width: selected ? 1.4 : 1,
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 18,
+                  height: 18,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: selected ? MuMuPalette.teal : Colors.transparent,
+                    border: Border.all(
+                      color: selected
+                          ? MuMuPalette.teal
+                          : MuMuPalette.borderStrong,
+                      width: 1.8,
+                    ),
+                  ),
+                  child: selected
+                      ? const Icon(
+                          Icons.check_rounded,
+                          size: 13,
+                          color: Colors.white,
+                        )
+                      : null,
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: muMuText(
+                          fontSize: 13.5,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w600,
+                          color:
+                              enabled ? MuMuPalette.ink : MuMuPalette.inkFaint,
+                        ),
+                      ),
+                      if (subtitle != null && subtitle!.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle!,
+                          style: muMuText(
+                            fontSize: 11.5,
+                            color: MuMuPalette.inkMuted,
+                            height: 1.45,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PermDef {
+  final String key;
+  final String label;
+
+  const _PermDef(this.key, this.label);
+}
+
+class _SafetyTab extends StatefulWidget {
+  const _SafetyTab({Key? key}) : super(key: key);
+
+  @override
+  State<_SafetyTab> createState() => _SafetyTabState();
+}
+
+class _SafetyTabState extends State<_SafetyTab> {
+  String _accessMode = 'custom';
+  final Map<String, bool> _perms = {};
+  bool _privacySupported = false;
+
+  @override
+  void initState() {
+    super.initState();
+    try {
+      _privacySupported = bind.mainSupportedPrivacyModeImpls() != '[]';
+    } catch (_) {
+      _privacySupported = false;
+    }
+    _load();
+  }
+
+  List<_PermDef> get _permissionDefs => [
+        const _PermDef(kOptionEnableKeyboard, '键盘与鼠标控制'),
+        const _PermDef(kOptionEnableClipboard, '剪贴板同步'),
+        const _PermDef(kOptionEnableFileTransfer, '文件传输'),
+        const _PermDef(kOptionEnableAudio, '声音传输'),
+        const _PermDef(kOptionEnableCamera, '摄像头访问'),
+        const _PermDef(kOptionEnableTerminal, '终端'),
+        const _PermDef(kOptionEnableTunnel, 'TCP 隧道'),
+        const _PermDef(kOptionEnableRemoteRestart, '远程重启'),
+        const _PermDef(kOptionEnableRecordSession, '会话录制'),
+        if (isWindows) const _PermDef(kOptionEnableBlockInput, '阻止本机键鼠输入'),
+        if (_privacySupported) const _PermDef(kOptionEnablePrivacyMode, '隐私模式'),
+        const _PermDef(kOptionAllowRemoteConfigModification, '允许远程修改配置'),
+        if (isWindows) const _PermDef(kOptionEnableRemotePrinter, '远程打印'),
+      ];
+
+  Future<void> _load() async {
+    final rawMode = bind.mainGetOptionSync(key: kOptionAccessMode);
+    final mode = rawMode == 'full' || rawMode == 'view' ? rawMode : 'custom';
+    final perms = <String, bool>{};
+    for (final def in _permissionDefs) {
+      perms[def.key] = mainGetBoolOptionSync(def.key);
+    }
+    if (!mounted) return;
+    setState(() {
+      _accessMode = mode;
+      _perms
+        ..clear()
+        ..addAll(perms);
+    });
+  }
+
+  Future<void> _setAccessMode(String mode) async {
+    await bind.mainSetOption(
+      key: kOptionAccessMode,
+      value: mode == 'full' || mode == 'view' ? mode : 'custom',
+    );
+    if (!mounted) return;
+    setState(() => _accessMode = mode);
+  }
+
+  Future<void> _setPermission(String key, bool value) async {
+    await mainSetBoolOption(key, value);
+    final read = mainGetBoolOptionSync(key);
+    if (!mounted) return;
+    setState(() => _perms[key] = read);
+  }
+
+  Widget _selectRow(String label, Widget select, {String? hint}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: muMuText(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: MuMuPalette.ink,
+                  ),
+                ),
+                if (hint != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    hint,
+                    style: muMuText(
+                      fontSize: 11.5,
+                      color: MuMuPalette.inkMuted,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          SizedBox(width: 204, child: select),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: gFFI.serverModel,
+      builder: (context, _) {
+        final model = gFFI.serverModel;
+        final method = model.verificationMethod;
+        final methodFixed = isOptionFixed(kOptionVerificationMethod);
+        final approveFixed = isOptionFixed(kOptionApproveMode);
+        final approveKeys = <String>[
+          'password',
+          'click',
+          defaultOptionApproveMode,
+        ];
+        var currentApprove = model.approveMode;
+        if (!approveKeys.contains(currentApprove)) {
+          currentApprove = defaultOptionApproveMode;
+        }
+        final usePassword = currentApprove != 'click';
+        final showOneTime = usePassword && method != kUsePermanentPassword;
+        final showPermanent = usePassword && method != kUseTemporaryPassword;
+        final otpNumericFixed =
+            isOptionFixed(kOptionAllowNumericOneTimePassword);
+        final permanentFixed = isChangePermanentPasswordDisabled();
+        final accessFixed = isOptionFixed(kOptionAccessMode);
+        final perms = _permissionDefs;
+        return _tabBody(context, [
+          MuMuSettingsCard(
+            title: '连接验证与密码',
+            subtitle: '设置对方连接本机时的确认方式、一次性密码和固定密码。',
+            icon: Icons.lock_outline_rounded,
+            children: [
+              _selectRow(
+                '连接确认方式',
+                MuMuSelect<String>(
+                  value: currentApprove,
+                  options: const [
+                    MuMuSelectOption(value: 'password', label: '使用密码验证'),
+                    MuMuSelectOption(value: 'click', label: '本机点击确认'),
+                    MuMuSelectOption(value: 'password-click', label: '密码或点击均可'),
+                  ],
+                  onChanged: approveFixed
+                      ? null
+                      : (value) async {
+                          await model.setApproveMode(value);
+                          await model.updatePasswordModel();
+                        },
+                ),
+                hint: '决定对方发起连接时需要密码验证还是由你在本机确认。',
+              ),
+              if (usePassword) ...[
+                _selectRow(
+                  '验证密码方式',
+                  MuMuSelect<String>(
+                    value: method,
+                    options: const [
+                      MuMuSelectOption(
+                          value: kUseTemporaryPassword, label: '使用一次性密码'),
+                      MuMuSelectOption(
+                          value: kUsePermanentPassword, label: '使用固定密码'),
+                      MuMuSelectOption(
+                          value: kUseBothPasswords, label: '一次性或固定密码'),
+                    ],
+                    onChanged: methodFixed
+                        ? null
+                        : (value) async {
+                            await model.setVerificationMethod(value);
+                            await model.updatePasswordModel();
+                          },
+                  ),
+                  hint: '选择允许对方使用哪类密码登录本机。',
+                ),
+                if (showOneTime) ...[
+                  _selectRow(
+                    '一次性密码长度',
+                    MuMuSelect<String>(
+                      value: model.temporaryPasswordLength,
+                      options: const [
+                        MuMuSelectOption(value: '6', label: '6 位'),
+                        MuMuSelectOption(value: '8', label: '8 位'),
+                        MuMuSelectOption(value: '10', label: '10 位'),
+                      ],
+                      onChanged: (value) async {
+                        await model.setTemporaryPasswordLength(value);
+                        await model.updatePasswordModel();
+                      },
+                    ),
+                    hint: '修改长度后会自动刷新当前的一次性密码。',
+                  ),
+                  _MuMuSwitchRow(
+                    title: '允许纯数字一次性密码',
+                    subtitle: '开启后一次性密码可以只包含数字，方便手机输入。',
+                    value: model.allowNumericOneTimePassword,
+                    onChanged: otpNumericFixed
+                        ? null
+                        : (value) async {
+                            await model.switchAllowNumericOneTimePassword();
+                            await model.updatePasswordModel();
+                          },
+                  ),
+                ],
+                if (showPermanent)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '固定密码',
+                                style: muMuText(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: MuMuPalette.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '长期有效的登录密码，保存在本机；可随时设置、修改或清空。',
+                                style: muMuText(
+                                  fontSize: 11.5,
+                                  color: MuMuPalette.inkMuted,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 6),
+                            minimumSize: const Size(0, 34),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed:
+                              permanentFixed ? null : () => setPasswordDialog(),
+                          child: Text(
+                            '设置 / 修改',
+                            style: muMuText(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: MuMuPalette.forest,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ],
+          ),
+          MuMuSettingsCard(
+            title: '访问权限',
+            subtitle: '控制对方发起远控时可以使用哪些功能。选择“完全访问”或“仅查看屏幕”时会覆盖下方单独开关。',
+            icon: Icons.shield_outlined,
+            children: [
+              _selectRow(
+                '访问模式',
+                MuMuSelect<String>(
+                  value: _accessMode,
+                  options: const [
+                    MuMuSelectOption(value: 'custom', label: '自定义权限'),
+                    MuMuSelectOption(value: 'full', label: '完全访问'),
+                    MuMuSelectOption(value: 'view', label: '仅查看屏幕'),
+                  ],
+                  onChanged: accessFixed ? null : _setAccessMode,
+                ),
+                hint: '自定义模式按下方开关逐项允许；完全访问允许全部操作。',
+              ),
+              const SizedBox(height: 4),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final twoColumns = constraints.maxWidth >= 460;
+                  final forced = _accessMode == 'full'
+                      ? true
+                      : (_accessMode == 'view' ? false : null);
+                  final tiles = perms.map((def) {
+                    final value = forced ?? _perms[def.key] ?? false;
+                    final enabled = forced == null && !isOptionFixed(def.key);
+                    return SizedBox(
+                      width: twoColumns
+                          ? (constraints.maxWidth - 14) / 2
+                          : constraints.maxWidth,
+                      child: _MuMuSwitchRow(
+                        title: def.label,
+                        value: value,
+                        onChanged: enabled
+                            ? (next) => _setPermission(def.key, next)
+                            : null,
+                      ),
+                    );
+                  }).toList();
+                  return Wrap(
+                    spacing: 14,
+                    runSpacing: 0,
+                    children: tiles,
+                  );
+                },
+              ),
+            ],
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+class _GeneralTab extends StatefulWidget {
+  const _GeneralTab({Key? key}) : super(key: key);
+
+  @override
+  State<_GeneralTab> createState() => _GeneralTabState();
+}
+
+class _GeneralTabState extends State<_GeneralTab> {
+  bool _serviceBusy = false;
+  bool _hwcodec = mainGetBoolOptionSync(kOptionEnableHwcodec);
+  bool _abr = mainGetBoolOptionSync(kOptionEnableAbr);
+  bool _directx = mainGetBoolOptionSync(kOptionDirectxCapture);
+  bool _openNewTab = mainGetLocalBoolOptionSync(kOptionOpenNewConnInTabs);
+  bool _confirmClose =
+      mainGetLocalBoolOptionSync(kOptionEnableConfirmClosingTabs);
+  bool _keepAwake =
+      mainGetLocalBoolOptionSync(kOptionKeepAwakeDuringOutgoingSessions);
+  bool _shortcutsEnabled = ShortcutModel.isEnabled();
+
+  Future<void> _toggleService(bool start) async {
+    if (_serviceBusy) return;
+    setState(() => _serviceBusy = true);
+    await start_service(start);
+    await Future.delayed(const Duration(milliseconds: 900));
+    if (mounted) {
+      setState(() => _serviceBusy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _tabBody(context, [
+      _buildServiceCard(),
+      const _LanguageCard(),
+      _buildPerformanceCard(),
+      _buildSessionCard(),
+      _buildShortcutsCard(),
+    ]);
+  }
+
+  Widget _buildServiceCard() {
+    return AnimatedBuilder(
+      animation: gFFI.serverModel,
+      builder: (context, _) {
+        final stopped = mainGetBoolOptionSync(kOptionStopService);
+        final status = gFFI.serverModel.connectStatus;
+        String label;
+        String description;
+        Color color;
+        if (stopped) {
+          label = '服务已停止';
+          description = '本机当前不会响应远程连接请求，点击右侧按钮可重新启动服务。';
+          color = MuMuPalette.amber;
+        } else if (status == 1) {
+          label = '本机在线';
+          description = '服务运行正常，可以使用本机 ID 和密码接受远程控制。';
+          color = MuMuPalette.online;
+        } else if (status == 0) {
+          label = '正在连接服务…';
+          description = '正在与中转服务器建立连接，请稍候。';
+          color = MuMuPalette.amber;
+        } else {
+          label = '服务暂不可用';
+          description = '暂时无法连接中转服务器，请检查网络或尝试重启本机服务。';
+          color = MuMuPalette.coral;
+        }
+        final rawId = gFFI.serverModel.serverId.text.trim();
+        return MuMuSettingsCard(
+          title: '本机服务',
+          subtitle: 'MuMuDesk 服务负责接受其他设备的远程控制。',
+          icon: Icons.dns_outlined,
+          trailing: SizedBox(
+            height: 36,
+            child: stopped
+                ? ElevatedButton.icon(
+                    onPressed: _serviceBusy ? null : () => _toggleService(true),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                    label: Text(
+                      _serviceBusy ? '处理中…' : '启动服务',
+                      style: muMuText(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  )
+                : OutlinedButton.icon(
+                    onPressed:
+                        _serviceBusy ? null : () => _toggleService(false),
+                    icon: const Icon(Icons.stop_rounded, size: 17),
+                    label: Text(
+                      _serviceBusy ? '处理中…' : '停止服务',
+                      style: muMuText(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: MuMuPalette.ink,
+                      ),
+                    ),
+                  ),
+          ),
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+              decoration: BoxDecoration(
+                color: MuMuPalette.surfaceMuted,
+                borderRadius: BorderRadius.circular(13),
+                border: Border.all(color: MuMuPalette.border),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 9,
+                    height: 9,
+                    margin: const EdgeInsets.only(top: 4),
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: muMuText(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: MuMuPalette.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          description,
+                          style: muMuText(
+                            fontSize: 11.5,
+                            color: MuMuPalette.inkMuted,
+                            height: 1.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Text(
+                  '本机 ID',
+                  style: muMuText(
+                    fontSize: 12,
+                    color: MuMuPalette.inkMuted,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SelectableText(
+                    rawId.isEmpty ? '正在获取…' : rawId,
+                    style: muMuText(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: MuMuPalette.forest,
+                      mono: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  height: 32,
+                  child: OutlinedButton.icon(
+                    onPressed: rawId.isEmpty
+                        ? null
+                        : () {
+                            Clipboard.setData(ClipboardData(text: rawId));
+                            showToast('已复制本机 ID');
+                          },
+                    icon: const Icon(Icons.copy_rounded, size: 14),
+                    label: Text(
+                      '复制',
+                      style: muMuText(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: MuMuPalette.forest,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildPerformanceCard() {
+    final hasHw = bind.mainHasHwcodec() || bind.mainHasVram();
+    final showAbr = !bind.isOutgoingOnly();
+    final showDirectx = isWindows && !bind.isOutgoingOnly();
+    if (!hasHw && !showAbr && !showDirectx) {
+      return const SizedBox.shrink();
+    }
+    return MuMuSettingsCard(
+      title: '画面与性能',
+      subtitle: '调整远程画面传输与解码方式，这些选项对本机及远程会话生效。',
+      icon: Icons.memory_rounded,
+      children: [
+        if (hasHw)
+          _MuMuSwitchRow(
+            title: '启用硬件编解码',
+            subtitle: '使用显卡加速编解码，降低 CPU 占用（需要重启服务或会话后完全生效）。',
+            value: _hwcodec,
+            onChanged: (v) async {
+              setState(() => _hwcodec = v);
+              await mainSetBoolOption(kOptionEnableHwcodec, v);
+              if (v) {
+                bind.mainCheckHwcodec();
+              }
+            },
+          ),
+        if (showAbr)
+          _MuMuSwitchRow(
+            title: '自适应码率',
+            subtitle: '根据网络状况自动调整画质，网络较差时优先保持流畅。',
+            value: _abr,
+            onChanged: (v) async {
+              setState(() => _abr = v);
+              await mainSetBoolOption(kOptionEnableAbr, v);
+            },
+          ),
+        if (showDirectx)
+          _MuMuSwitchRow(
+            title: '使用 DirectX 采集屏幕',
+            subtitle: '在兼容的显卡驱动下可提升屏幕采集效率。',
+            value: _directx,
+            onChanged: (v) async {
+              setState(() => _directx = v);
+              await mainSetBoolOption(kOptionDirectxCapture, v);
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSessionCard() {
+    return MuMuSettingsCard(
+      title: '远程会话',
+      subtitle: '控制连接打开方式与会话期间的电源行为。',
+      icon: Icons.desktop_access_disabled_rounded,
+      children: [
+        _MuMuSwitchRow(
+          title: '在新标签页中打开连接',
+          subtitle: '关闭后，新连接会替换当前标签页。',
+          value: _openNewTab,
+          onChanged: (v) async {
+            setState(() => _openNewTab = v);
+            await mainSetLocalBoolOption(kOptionOpenNewConnInTabs, v);
+          },
+        ),
+        _MuMuSwitchRow(
+          title: '关闭多个标签页前确认',
+          subtitle: '避免误关闭正在进行的远程会话。',
+          value: _confirmClose,
+          onChanged: (v) async {
+            setState(() => _confirmClose = v);
+            await mainSetLocalBoolOption(kOptionEnableConfirmClosingTabs, v);
+          },
+        ),
+        _MuMuSwitchRow(
+          title: '远程控制时保持本机唤醒',
+          subtitle: '发起远程连接期间阻止电脑自动休眠。',
+          value: _keepAwake,
+          onChanged: (v) async {
+            setState(() => _keepAwake = v);
+            await mainSetLocalBoolOption(
+                kOptionKeepAwakeDuringOutgoingSessions, v);
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildShortcutsCard() {
+    return MuMuSettingsCard(
+      title: '键盘快捷键',
+      subtitle: '在远程会话中使用快捷键快速执行常用操作。',
+      icon: Icons.keyboard_alt_outlined,
+      trailing: SizedBox(
+        height: 34,
+        child: OutlinedButton.icon(
+          onPressed: () {
+            Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => const DesktopKeyboardShortcutsPage(),
+            ));
+          },
+          icon: const Icon(Icons.edit_outlined, size: 15),
+          label: Text(
+            '配置快捷键',
+            style: muMuText(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: MuMuPalette.forest,
+            ),
+          ),
+        ),
+      ),
+      children: [
+        _MuMuSwitchRow(
+          title: '启用远程会话键盘快捷键',
+          subtitle: '关闭后不会拦截本机快捷键，也不会向远程端发送快捷操作。',
+          value: _shortcutsEnabled,
+          onChanged: (v) async {
+            await ShortcutModel.setEnabled(v);
+            if (mounted) {
+              setState(() => _shortcutsEnabled = v);
+            }
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _LanguageCard extends StatefulWidget {
+  const _LanguageCard({Key? key}) : super(key: key);
+
+  @override
+  State<_LanguageCard> createState() => _LanguageCardState();
+}
+
+class _LanguageCardState extends State<_LanguageCard> {
+  late Future<String> _langsFuture;
+  late String _current;
+
+  @override
+  void initState() {
+    super.initState();
+    _langsFuture = bind.mainGetLangs();
+    _current = bind.mainGetLocalOption(key: kCommConfKeyLang);
+    if (_current.isEmpty) {
+      _current = defaultOptionLang;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fixed = isOptionFixed(kCommConfKeyLang);
+    return FutureBuilder<String>(
+      future: _langsFuture,
+      builder: (context, snapshot) {
+        final options = <MuMuSelectOption<String>>[
+          MuMuSelectOption(
+            value: defaultOptionLang,
+            label: '默认（简体中文）',
+          ),
+        ];
+        if (snapshot.hasData) {
+          try {
+            final decoded = jsonDecode(snapshot.data!);
+            if (decoded is List) {
+              for (final item in decoded) {
+                if (item is List && item.length >= 2) {
+                  final code = item[0].toString();
+                  final name = item[1].toString();
+                  if (code == defaultOptionLang) continue;
+                  options.add(MuMuSelectOption(value: code, label: name));
+                }
+              }
+            }
+          } catch (_) {
+            // Keep the default option when the language list is malformed.
+          }
+        }
+        if (!options.any((o) => o.value == _current)) {
+          _current = defaultOptionLang;
+        }
+        return MuMuSettingsCard(
+          title: '界面语言',
+          subtitle: '切换后所有窗口会重新加载以应用新语言。',
+          icon: Icons.translate_rounded,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '显示语言',
+                    style: muMuText(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                MuMuSelect<String>(
+                  width: 230,
+                  value: _current,
+                  options: options,
+                  onChanged: fixed
+                      ? null
+                      : (key) async {
+                          setState(() => _current = key);
+                          await bind.mainSetLocalOption(
+                              key: kCommConfKeyLang, value: key);
+                          await bind.mainChangeLanguage(lang: key);
+                          await reloadAllWindows();
+                        },
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '默认语言为简体中文。',
+              style: muMuText(
+                fontSize: 11.5,
+                color: MuMuPalette.inkMuted,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _DisplayTab extends StatefulWidget {
+  const _DisplayTab({Key? key}) : super(key: key);
+
+  @override
+  State<_DisplayTab> createState() => _DisplayTabState();
+}
+
+class _DisplayTabState extends State<_DisplayTab> {
+  late String _imageQuality;
+  late String _viewStyle;
+  late String _codec;
+
+  @override
+  void initState() {
+    super.initState();
+    _imageQuality =
+        bind.mainGetUserDefaultOption(key: kOptionImageQuality).trim();
+    if (_imageQuality.isEmpty) _imageQuality = kRemoteImageQualityBalanced;
+    _viewStyle = bind.mainGetUserDefaultOption(key: kOptionViewStyle).trim();
+    if (_viewStyle.isEmpty) _viewStyle = kRemoteViewStyleAdaptive;
+    _codec = bind.mainGetUserDefaultOption(key: kOptionCodecPreference).trim();
+    if (_codec.isEmpty) _codec = 'auto';
+  }
+
+  Future<void> _setOption(String key, String value) async {
+    await bind.mainSetUserDefaultOption(key: key, value: value);
+  }
+
+  List<MuMuSelectOption<String>> _codecOptions() {
+    final options = <MuMuSelectOption<String>>[
+      const MuMuSelectOption(value: 'auto', label: '自动'),
+      const MuMuSelectOption(value: 'vp8', label: 'VP8'),
+      const MuMuSelectOption(value: 'vp9', label: 'VP9'),
+      const MuMuSelectOption(value: 'av1', label: 'AV1'),
+    ];
+    try {
+      final decoded = jsonDecode(bind.mainSupportedHwdecodings());
+      if (decoded is Map) {
+        if (decoded['h264'] == true) {
+          options.add(
+            const MuMuSelectOption(value: 'h264', label: 'H.264（硬件解码）'),
+          );
+        }
+        if (decoded['h265'] == true) {
+          options.add(
+            const MuMuSelectOption(value: 'h265', label: 'H.265（硬件解码）'),
+          );
+        }
+      }
+    } catch (_) {
+      // Ignore unsupported hardware codec probes.
+    }
+    if (!options.any((o) => o.value == _codec)) {
+      options.add(MuMuSelectOption(value: _codec, label: '$_codec（当前）'));
+    }
+    return options;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final imageOptions = <MuMuSelectOption<String>>[
+      const MuMuSelectOption(value: kRemoteImageQualityBest, label: '最佳画质'),
+      const MuMuSelectOption(value: kRemoteImageQualityBalanced, label: '均衡'),
+      const MuMuSelectOption(value: kRemoteImageQualityLow, label: '低延迟'),
+    ];
+    if (!imageOptions.any((o) => o.value == _imageQuality)) {
+      imageOptions.add(
+        MuMuSelectOption(value: _imageQuality, label: '自定义'),
+      );
+    }
+    return _tabBody(context, [
+      const _TextScaleCard(),
+      MuMuSettingsCard(
+        title: '远程画面',
+        subtitle: '新建远程会话时使用的默认画质与缩放方式；会话中可在工具栏随时调整。',
+        icon: Icons.hd_outlined,
+        children: [
+          Text(
+            '默认画质',
+            style: muMuText(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          _ChoiceTile<String>(
+            value: kRemoteImageQualityBest,
+            groupValue: _imageQuality,
+            title: '最佳画质',
+            subtitle: '画面最清晰，占用带宽较高，适合高速网络。',
+            onChanged: (v) {
+              setState(() => _imageQuality = v);
+              _setOption(kOptionImageQuality, v);
+            },
+          ),
+          _ChoiceTile<String>(
+            value: kRemoteImageQualityBalanced,
+            groupValue: _imageQuality,
+            title: '均衡',
+            subtitle: '在清晰度与流畅度之间自动平衡，推荐日常使用。',
+            onChanged: (v) {
+              setState(() => _imageQuality = v);
+              _setOption(kOptionImageQuality, v);
+            },
+          ),
+          _ChoiceTile<String>(
+            value: kRemoteImageQualityLow,
+            groupValue: _imageQuality,
+            title: '低延迟',
+            subtitle: '优先保证操作响应速度，适合弱网环境。',
+            onChanged: (v) {
+              setState(() => _imageQuality = v);
+              _setOption(kOptionImageQuality, v);
+            },
+          ),
+          if (_imageQuality == kRemoteImageQualityCustom)
+            _ChoiceTile<String>(
+              value: kRemoteImageQualityCustom,
+              groupValue: _imageQuality,
+              title: '自定义',
+              subtitle: '当前使用自定义画质参数。',
+            ),
+          const SizedBox(height: 8),
+          Text(
+            '画面缩放',
+            style: muMuText(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          _ChoiceTile<String>(
+            value: kRemoteViewStyleAdaptive,
+            groupValue: _viewStyle,
+            title: '自适应窗口',
+            subtitle: '按窗口大小等比例缩放远程画面，推荐。',
+            onChanged: (v) {
+              setState(() => _viewStyle = v);
+              _setOption(kOptionViewStyle, v);
+            },
+          ),
+          _ChoiceTile<String>(
+            value: kRemoteViewStyleOriginal,
+            groupValue: _viewStyle,
+            title: '原始比例',
+            subtitle: '保持远程桌面原始分辨率显示，超出部分可滚动查看。',
+            onChanged: (v) {
+              setState(() => _viewStyle = v);
+              _setOption(kOptionViewStyle, v);
+            },
+          ),
+        ],
+      ),
+      MuMuSettingsCard(
+        title: '视频编码',
+        subtitle: '选择远程画面使用的编码格式，自动模式会按设备和网络情况选择。',
+        icon: Icons.video_settings_outlined,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '编码偏好',
+                  style: muMuText(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              MuMuSelect<String>(
+                width: 230,
+                value: _codec,
+                options: _codecOptions(),
+                onChanged: (v) {
+                  setState(() => _codec = v);
+                  _setOption(kOptionCodecPreference, v);
+                },
+              ),
+            ],
+          ),
+        ],
+      ),
+    ]);
+  }
+}
+
+class _TextScaleCard extends StatelessWidget {
+  const _TextScaleCard({Key? key}) : super(key: key);
+
+  void _setScale(double value, {bool persist = true}) {
+    final next = clampMuMuTextScale((value * 20).round() / 20);
+    if (mumuTextScale.value != next) {
+      mumuTextScale.value = next;
+    }
+    if (persist) {
+      bind.mainSetLocalOption(
+        key: kMuMuTextScaleKey,
+        value: next.toStringAsFixed(2),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final scale = mumuTextScale.value;
+      final percent = (scale * 100).round();
+      final preset = <String, double>{
+        '小': 0.90,
+        '标准': 1.00,
+        '大': 1.15,
+        '特大': 1.30,
+      };
+      return MuMuSettingsCard(
+        title: '界面文字大小',
+        subtitle: '调整 MuMuDesk 界面的文字显示比例，立即生效并自动保存。',
+        icon: Icons.format_size_rounded,
+        trailing: TextButton(
+          onPressed: scale == 1.0 ? null : () => _setScale(1.0),
+          child: Text(
+            '恢复默认',
+            style: muMuText(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: scale == 1.0 ? MuMuPalette.inkFaint : MuMuPalette.teal,
+            ),
+          ),
+        ),
+        children: [
+          Row(
+            children: [
+              _ScaleStepButton(
+                icon: Icons.remove_rounded,
+                tooltip: '减小文字',
+                onTap: scale > kMuMuMinTextScale
+                    ? () => _setScale(scale - 0.05)
+                    : null,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 5,
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 9,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 17,
+                    ),
+                  ),
+                  child: Slider(
+                    value: scale,
+                    min: kMuMuMinTextScale,
+                    max: kMuMuMaxTextScale,
+                    divisions: 9,
+                    label: '$percent%',
+                    onChanged: (v) => _setScale(v, persist: false),
+                    onChangeEnd: (v) => _setScale(v),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              _ScaleStepButton(
+                icon: Icons.add_rounded,
+                tooltip: '增大文字',
+                onTap: scale < kMuMuMaxTextScale
+                    ? () => _setScale(scale + 0.05)
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Container(
+                width: 66,
+                height: 38,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: MuMuPalette.forest,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Text(
+                  '$percent%',
+                  style: muMuText(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                    mono: true,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: preset.entries.map((entry) {
+              final selected = (entry.value * 100).round() == percent;
+              return _PresetChip(
+                label: '${entry.key} ${(entry.value * 100).round()}%',
+                selected: selected,
+                onTap: () => _setScale(entry.value),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(
+              color: MuMuPalette.surfaceMuted,
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(color: MuMuPalette.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '实时预览',
+                  style: muMuText(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: MuMuPalette.inkMuted,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  '输入设备 ID，安全远程控制另一台电脑。MuMuDesk',
+                  style: muMuText(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: MuMuPalette.ink,
+                    height: 1.45,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '范围 85% – 130%，远程会话窗口会在下次打开时应用新的文字大小。',
+            style: muMuText(
+              fontSize: 11.5,
+              color: MuMuPalette.inkMuted,
+              height: 1.5,
+            ),
+          ),
+        ],
+      );
+    });
+  }
+}
+
+class _ScaleStepButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onTap;
+
+  const _ScaleStepButton({
+    Key? key,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: MuMuPalette.surfaceMuted,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(11),
+          side: const BorderSide(color: MuMuPalette.border),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(11),
+          child: SizedBox(
+            width: 38,
+            height: 38,
+            child: Icon(
+              icon,
+              size: 19,
+              color: enabled ? MuMuPalette.ink : MuMuPalette.inkFaint,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PresetChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _PresetChip({
+    Key? key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? MuMuPalette.teal : MuMuPalette.surfaceMuted,
+      borderRadius: BorderRadius.circular(99),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(99),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(
+              color: selected ? MuMuPalette.teal : MuMuPalette.border,
+            ),
+          ),
+          child: Text(
+            label,
+            style: muMuText(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: selected ? Colors.white : MuMuPalette.inkMuted,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AboutTab extends StatefulWidget {
+  const _AboutTab({Key? key}) : super(key: key);
+
+  @override
+  State<_AboutTab> createState() => _AboutTabState();
+}
+
+class _AboutTabState extends State<_AboutTab> {
+  late final Future<Map<String, String>> _infoFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _infoFuture = _loadInfo();
+  }
+
+  Future<Map<String, String>> _loadInfo() async {
+    String buildDate = '';
+    String fingerprint = '';
+    String myId = '';
+    try {
+      buildDate = await bind.mainGetBuildDate();
+      fingerprint = await bind.mainGetFingerprint();
+      myId = await bind.mainGetMyId();
+    } catch (_) {
+      // Display whatever fields could be read.
+    }
+    return {
+      'version': kMuMuAppVersion,
+      'buildDate': buildDate,
+      'fingerprint': fingerprint,
+      'myId': myId,
+    };
+  }
+
+  Future<void> _openUrl(String url) async {
+    try {
+      await launchUrlString(url, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      showToast('无法打开浏览器，请手动访问 $url');
+    }
+  }
+
+  Widget _aboutPill(String text, {bool mono = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: Colors.white.withOpacity(0.1)),
+      ),
+      child: Text(
+        text,
+        style: muMuText(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: MuMuPalette.mint,
+          mono: mono,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Map<String, String>>(
+      future: _infoFuture,
+      builder: (context, snapshot) {
+        final data = snapshot.data ?? const <String, String>{};
+        final versionLabel = 'v$kMuMuAppVersion';
+        final buildDate = (data['buildDate'] ?? '').trim();
+        final fingerprint = (data['fingerprint'] ?? '').trim();
+        final myId = (data['myId'] ?? '').trim();
+        return _tabBody(context, [
+          Container(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+            margin: const EdgeInsets.only(bottom: 14),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color(0xFF1B4B42),
+                  MuMuPalette.forest,
+                  MuMuPalette.forestDeep,
+                ],
+              ),
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x30132F2A),
+                  blurRadius: 26,
+                  offset: Offset(0, 12),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                const MuMuBrandMark(size: 50, padding: 5, radius: 15),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'MuMuDesk',
+                        style: muMuText(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          letterSpacing: -0.4,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '简洁、安全、可靠的远程桌面客户端',
+                        style: muMuText(
+                          fontSize: 12,
+                          color: MuMuPalette.mint.withOpacity(0.85),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          _aboutPill('版本 $versionLabel', mono: true),
+                          _aboutPill('基于 RustDesk · AGPL-3.0'),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          MuMuSettingsCard(
+            title: '开源与许可',
+            icon: Icons.balance_rounded,
+            children: [
+              Container(
+                padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
+                decoration: BoxDecoration(
+                  color: MuMuPalette.amberSoft.withOpacity(0.55),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: MuMuPalette.amber.withOpacity(0.25),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.verified_outlined,
+                      size: 17,
+                      color: MuMuPalette.amber,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'MuMuDesk 基于 RustDesk 1.5.5 修改，遵循 GNU Affero General Public License v3.0（AGPL-3.0）开源许可。修改后的源码同样以 AGPL-3.0 发布。',
+                        style: muMuText(
+                          fontSize: 12,
+                          color: MuMuPalette.ink,
+                          height: 1.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              _AboutLink(
+                icon: Icons.code_rounded,
+                title: 'MuMuDesk 源码仓库',
+                subtitle: 'github.com/mumu922/mumudesk-client',
+                onTap: () => _openUrl(_kSourceUrl),
+              ),
+              _AboutLink(
+                icon: Icons.source_outlined,
+                title: 'RustDesk 上游项目',
+                subtitle: 'github.com/rustdesk/rustdesk',
+                onTap: () => _openUrl(_kUpstreamUrl),
+              ),
+              _AboutLink(
+                icon: Icons.privacy_tip_outlined,
+                title: '隐私说明',
+                subtitle: '了解 MuMuDesk 如何处理账号与设备信息',
+                onTap: () => _openUrl(_kPrivacyUrl),
+              ),
+              _AboutLink(
+                icon: Icons.language_rounded,
+                title: '官方网站与账号中心',
+                subtitle: 'desk.521015.xyz',
+                onTap: () => _openUrl(_kWebsiteUrl),
+              ),
+            ],
+          ),
+          MuMuSettingsCard(
+            title: '版本信息',
+            icon: Icons.fingerprint_rounded,
+            children: [
+              _AboutInfoRow(label: '版本', value: versionLabel, mono: true),
+              if (buildDate.isNotEmpty)
+                _AboutInfoRow(label: '构建日期', value: buildDate, mono: true),
+              if (myId.isNotEmpty)
+                _AboutInfoRow(label: '本机 ID', value: myId, mono: true),
+              if (fingerprint.isNotEmpty)
+                _AboutInfoRow(
+                  label: '设备指纹',
+                  value: fingerprint,
+                  mono: true,
+                ),
+              const _AboutInfoRow(label: '账号与服务中心', value: 'desk.521015.xyz'),
+              if (snapshot.connectionState != ConnectionState.done)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: LinearProgressIndicator(minHeight: 2),
+                ),
+            ],
+          ),
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'MuMuDesk $versionLabel · 基于 RustDesk · AGPL-3.0',
+                style: muMuText(
+                  fontSize: 11,
+                  color: MuMuPalette.inkFaint,
+                ),
+              ),
+            ),
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+class _AboutInfoRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final bool mono;
+
+  const _AboutInfoRow({
+    Key? key,
+    required this.label,
+    required this.value,
+    this.mono = false,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 112,
+            child: Text(
+              label,
+              style: muMuText(
+                fontSize: 12.5,
+                color: MuMuPalette.inkMuted,
+              ),
+            ),
+          ),
+          Expanded(
+            child: SelectableText(
+              value,
+              style: muMuText(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: MuMuPalette.ink,
+                mono: mono,
+              ).copyWith(
+                fontFeatures:
+                    mono ? const [FontFeature.tabularFigures()] : null,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AboutLink extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _AboutLink({
+    Key? key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Material(
+        color: MuMuPalette.surfaceMuted,
+        borderRadius: BorderRadius.circular(13),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(13),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(color: MuMuPalette.border),
+            ),
+            child: Row(
+              children: [
+                Icon(icon, size: 18, color: MuMuPalette.teal),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: muMuText(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: MuMuPalette.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        subtitle,
+                        style: muMuText(
+                          fontSize: 11.5,
+                          color: MuMuPalette.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  Icons.open_in_new_rounded,
+                  size: 16,
+                  color: MuMuPalette.inkFaint,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -52,6 +52,7 @@ class UserPayload {
       'name': name,
       'display_name': displayName,
       'avatar': avatar,
+      'email': email,
       'status': status == UserStatus.kDisabled
           ? 0
           : status == UserStatus.kUnverified
