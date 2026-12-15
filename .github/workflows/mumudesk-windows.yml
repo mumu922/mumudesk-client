@@ -57,6 +57,12 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      - name: Install Flutter archive prerequisite
+        shell: pwsh
+        run: |
+          choco install unzip --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw 'unzip installation failed' }
+
       - name: Install Flutter
         id: flutter
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225

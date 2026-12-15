@@ -1644,6 +1644,9 @@ async fn check_id(
                             Ok(register_pk_response::Result::OK) => {
                                 ok = true;
                             }
+                            Ok(register_pk_response::Result::UUID_MISMATCH) => {
+                                return "UUID_MISMATCH";
+                            }
                             Ok(register_pk_response::Result::ID_EXISTS) => {
                                 return "Not available";
                             }

@@ -47,3 +47,51 @@
 建议由服务端为设备接口定义独立认证机制，例如经过验证的设备部署流程下发限定设备、限定接口且可撤销的凭据，或利用已注册设备公钥校验带时间戳、随机数及请求内容摘要的签名，并设计防重放与密钥轮换。待协议明确后由客户端适配。`id`、UUID 和公钥都不是秘密，不能仅因字段匹配就视为强认证；不建议取消认证或直接信任未验证上报。
 
 在双方确认设备接口认证方案前，保留现有上游设备上报路径，不擅自改变服务端认证策略。
+
+## 已审查的改 ID 传输边界
+
+`src/ui_interface.rs` 的 `change_id_shared_` 先用 `hbb_common::is_valid_custom_id` 校验 ID，再用与日常设备注册一致的 `hbb_common::get_uuid()` 获取身份，向实际配置的 ID 服务器发送 `RegisterPk { old_id, id, uuid }`。收到 `OK` 后才通过本机 IPC 保存新 ID；连接失败、服务端拒绝或保存失败不能作为修改成功。`UUID_MISMATCH` 保留为稳定错误码，界面显示“设备身份校验失败，无法修改 ID，请确认当前设备的注册信息”；真实服务端拒绝场景仍需按下方验收步骤核对。
+
+这条改名链路使用 RustDesk 的 TCP 帧协议，当前没有 TLS 或 `secure_tcp` 握手。不能把配置服务器公钥等同于改名 TCP 已加密：公钥还用于其他协议路径中的签名校验和会话密钥协商。官方 [rustdesk-server 1.1.16 的 TCP 实现](https://github.com/rustdesk/rustdesk-server/blob/1.1.16/src/rendezvous_server.rs) 使用直接读取 TCP 帧的方式，原版 TCP `RegisterPk` 返回 `NOT_SUPPORT`；用户服务端 fork 增加的改名逻辑需要沿用其实际约定。
+
+当前客户端 `secure_tcp` 会先等待服务端发来 `KeyExchange`；旧服务端不发送此消息时会超时。不能直接给改名链路加入强制握手并假定仍兼容 1.1.16。若服务端未来增加加密改名通道，需要双方明确握手支持、降级策略及认证规则后再适配。UUID 校验本身不提供传输机密性或防重放保证。
+
+安装版的 ID 卡片目前位于上游“解锁安全设置”权限锁内。需要区分“普通账号可使用改 ID 功能”和“Windows 标准用户无需管理员凭据即可修改系统服务的设备 ID”；后者仍需单独调整界面权限范围，并验证服务端本机 IPC 的访问规则。不能仅凭改名按钮存在宣称标准用户验收通过。
+
+## GUI 登录期间使用 Bearer 上报的最小方案（设计，尚未实现）
+
+可以只在交互用户的 Windows 主窗口进程上报，不把账号 Token 复制给 SYSTEM。此方案覆盖登录后的账号设备关联与信息上报；GUI 退出或 Windows 用户尚未登录时不提供账号上报。后台远控注册仍由原有服务承担，无人值守的 API 上报仍需要独立设备凭据。
+
+现有可复用入口与限制：
+
+- `flutter/lib/main.dart` 的 `runMainApp` 已在初始化后调用 `refreshCurrentUser`。恢复已有登录状态时可从这里启动报告循环；只在 Windows 主窗口启用，避免远控子窗口、连接管理窗口重复上报。
+- `flutter/lib/common/widgets/login.dart` 在成功响应后先保存 `access_token`，然后刷新其他模型。启动上报必须放在 Token 保存完成之后，不能直接挂在 `userName.listen`：`UserModel.getLoginResponseFromAuthBody` 会先更新用户名，Token 此时可能尚未保存。
+- 现有 `mainGetMyId`、`mainGetUuid`、`mainGetVersion` 和 `versionToNumber` 足够构造心跳身份与版本字段。`getHttpHeaders` 从当前交互用户的 LocalConfig 读取 Bearer；增加 JSON Content-Type 后可复用 `http_service.post`。
+- 当前没有 `mainGetSysinfo` 桥接函数。`mainGetLoginDeviceInfo` 只有 `os`、`type`、`name`，不能冒充完整系统信息。最小 Rust 变更是在已有异步 `mainGetCommon` 中增加 MuMuDesk 专用 key，返回 `crate::get_sysinfo().to_string()`，继续使用现有 Dart 桥接签名；不需要新增依赖或重新设计 FFI。`get_sysinfo` 会读取系统信息，Dart 应调用异步入口，避免在界面线程使用同步入口。
+
+建议的最小生命周期：
+
+1. 用户 Token 恢复验证成功、或交互登录 Token 持久化完成后，启动一次串行报告循环；重复启动保持幂等。先上报系统信息，再每 15 秒上报心跳；失败后的下一轮继续使用相同固定间隔，不创建并行请求或无限即时重试。
+2. 系统信息使用现有 Rust 结果，加上 `id`、Base64 UUID 和 `version`；首次登录、设备 ID 改变或重新启动 GUI 时重新上报。成功响应按现有 `SYSINFO_UPDATED` 处理，普通失败等待至少 120 秒再尝试系统信息，避免每次心跳重复采集。
+3. 心跳使用当前 `id`、Base64 UUID、`ver = versionToNumber(version)` 及本地 `strategy_timestamp`。GUI 未掌握完整后台连接清单时省略可选 `conns`，不要伪造活动连接。此轻量账号上报不另行执行上游 SYSTEM 心跳的策略下发逻辑。
+4. 每次请求前即时读取 Token；Token 为空、退出账号、账号被服务端拒绝时停止该账号报告。`reset`/`logOut` 取消后续定时任务；已经发出的请求可能完成，但不得因此恢复已退出的登录状态。不得记录请求头、Token 或含敏感数据的完整响应。
+5. HTTP 401 表示认证失败，转入现有账号刷新/退出处理；连接超时和 5xx 不自动清除用户 Token。若服务端返回不同 sysinfo 成功格式或心跳字段，先以一次实际登录响应确认后适配。
+
+此方案只需新增少量 GUI 报告状态和一个既有 FFI 分发分支；目前仅完成源码审查，没有实现或运行验证。服务端须继续验证 Bearer 所属账号是否有权关联或更新所报设备；不能让任意有效账号通过填写其他设备 ID/UUID 夺取其信息。
+
+## CI 与真实设备的改 ID 验收建议（尚未执行）
+
+协议自动化与 GUI 验收需要分别保留证据。运行以下测试前应明确使用一次性测试设备身份和运行标识，避免覆盖现有设备。本次审查没有向自建 ID 服务器注册测试设备。
+
+| 步骤 | 操作与断言 | 证据 |
+| --- | --- | --- |
+| 注册 | 为测试设备 A、B 分别生成不同密钥和 UUID，按正常 UDP 注册路径提交公钥并确认 `OK`；名称限定为此次运行所有 | 运行提交 SHA、runner 镜像、协议结果，日志隐藏 UUID 和测试密码 |
+| 成功改名 | A 使用其已登记 UUID，通过 TCP `RegisterPk` 将旧 ID 改为另一个符合正则的测试 ID | `OK`，新 ID 可查询/连接；客户端保存新 ID 并重启后仍使用新 ID |
+| 占用 | B 尝试改成 A 的新 ID | `ID_EXISTS`；A 不被替换，B 仍可用原 ID；GUI 显示“该 ID 已被占用” |
+| 格式 | 协议测试直接提交数字开头、过短或含非法字符的 ID | `INVALID_ID_FORMAT`，原注册不变；GUI 单独验证提交前中文校验提示 |
+| UUID | 对 A 的改名请求使用与登记记录不符的测试 UUID | 服务端拒绝，A 的 ID 不变；拒绝码按 fork 实际实现记录 |
+| 在线状态 | 把 A 加入账号地址簿，先保持注册，再停止测试设备并等待服务端过期 | `OnlineRequest/OnlineResponse` 与 GUI 在线/离线状态一致，不能用 API 心跳成功代替 |
+
+协议脚本可以使用仓库既有 rendezvous protobuf 和帧编解码，不能用普通 HTTP 调用冒充。若以测试程序发送协议报文，其通过仅证明协议兼容；必须继续用构建出的 MuMuDesk 安装版实际走改 ID 对话框、持久化、标准用户权限与重启流程，才能完成客户端验收。服务端如没有注销接口，测试记录清理需要事先约定，不能假称停止注册就已删除设备记录。
+
+账号联调同时核对以下响应约定：`/api/currentUser` 当前期望顶层用户对象，而不是 `{"user":{…}}` 包装；地址簿拉取当前接受顶层 `data` 中的字符串或对象，联系人 ID 使用字符串，`tags`/`peers` 为数组。`licensed_devices` 可以缺省或为数值；没有真实响应证据时不猜测其他字段结构。首次手动登录后应按实际响应再决定是否需要新增兼容分支。

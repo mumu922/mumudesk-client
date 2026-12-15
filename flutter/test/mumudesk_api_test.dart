@@ -16,7 +16,8 @@ void main() {
     expect(() => decodeMuMuDeskAddressBookData('[]'), throwsFormatException);
   });
 
-  test('shows Chinese ID collision and format errors from RegisterPk', () {
+  test('shows Chinese identity, collision and format errors from RegisterPk', () {
+    expect(muMuDeskChangeIdError('UUID_MISMATCH'), contains('设备身份校验失败'));
     expect(muMuDeskChangeIdError('Not available'), contains('已被占用'));
     expect(muMuDeskChangeIdError('ID_EXISTS'), contains('已被占用'));
     expect(muMuDeskChangeIdError('Invalid format'), contains('6–16'));

@@ -11,6 +11,8 @@ Map<String, dynamic>? decodeMuMuDeskAddressBookData(dynamic data) {
 
 String? muMuDeskChangeIdError(String status) {
   switch (status) {
+    case 'UUID_MISMATCH':
+      return '设备身份校验失败，无法修改 ID，请确认当前设备的注册信息';
     case 'Not available':
     case 'ID_EXISTS':
       return '该 ID 已被占用，请使用其他 ID';
