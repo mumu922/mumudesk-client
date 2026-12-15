@@ -46,18 +46,3 @@ pub fn init() {
         .map(|(key, value)| (key.to_owned(), value.to_owned())),
     );
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn deployment_uses_only_mumudesk_servers() {
-        init();
-        assert_eq!(config::Config::get_rendezvous_servers(), vec![SERVER]);
-        assert_eq!(config::Config::get_option(keys::OPTION_API_SERVER), API);
-        assert_eq!(config::Config::get_option(keys::OPTION_KEY), PUBLIC_KEY);
-        assert_eq!(crate::get_app_name(), NAME);
-        assert_eq!(crate::get_rs_pk(PUBLIC_KEY).map(|key| key.0.len()), Some(32));
-    }
-}

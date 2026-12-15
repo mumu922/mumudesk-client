@@ -18,6 +18,7 @@ $report = [ordered]@{
     startMenuShortcut = $false
     startupShortcut = $false
     idInitialized = $false
+    deploymentVerified = $false
     installedVersion = ''
 }
 
@@ -45,10 +46,6 @@ try {
     }
     if (!(Test-Path -LiteralPath $installedPath)) { throw 'Installed MuMuDesk.exe missing' }
     $report.installed = $true
-    $version = (& $installedPath --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $version -ne $env:VERSION) { throw "Installed version mismatch: $version" }
-    $report.installedVersion = $version
-
     $deadline = (Get-Date).AddSeconds(60)
     do {
         Start-Sleep -Seconds 2
@@ -58,6 +55,22 @@ try {
     $report.serviceRunning = $true
     $report.serviceAutomatic = $service.StartMode -eq 'Auto'
     if (!$report.serviceAutomatic) { throw 'MuMuDesk service does not start automatically' }
+    $version = (& $installedPath --version | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $version -ne $env:VERSION) { throw "Installed version mismatch: $version" }
+    $report.installedVersion = $version
+    $expectedOptions = @{
+        'custom-rendezvous-server' = '124.220.192.148'
+        'relay-server' = '124.220.192.148'
+        'api-server' = 'https://desk.521015.xyz'
+        'key' = 'EmriYtsTPIL2TTKHtjG+AuClg+U9QaNZ2+whDezyfFA='
+    }
+    foreach ($optionName in $expectedOptions.Keys) {
+        $optionValue = (& $installedPath --option $optionName | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $optionValue -ne $expectedOptions[$optionName]) {
+            throw "Installed deployment option mismatch: $optionName"
+        }
+    }
+    $report.deploymentVerified = $true
     $report.startMenuShortcut = Test-Path -LiteralPath "$env:ProgramData/Microsoft/Windows/Start Menu/Programs/MuMuDesk/MuMuDesk.lnk"
     $report.startupShortcut = Test-Path -LiteralPath "$env:ProgramData/Microsoft/Windows/Start Menu/Programs/Startup/MuMuDesk Tray.lnk"
     if (!$report.startMenuShortcut -or !$report.startupShortcut) { throw 'Start menu or startup shortcut missing' }

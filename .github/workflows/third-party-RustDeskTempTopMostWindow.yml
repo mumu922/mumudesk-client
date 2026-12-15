@@ -48,6 +48,10 @@ jobs:
       - name: Build the project
         run: |
           cd RustDeskTempTopMostWindow && git checkout ecd8d6a139eee76845ea66423fb739af450fda90
+          $sourcePath = 'WindowInjection/dllmain.cpp'
+          $source = Get-Content -LiteralPath $sourcePath -Raw
+          if (!$source.Contains('RustDeskPrivacyWindow') -or !$source.Contains('RustDeskPrivacyWindowClass')) { throw 'Privacy window patch no longer matches the pinned helper source' }
+          $source.Replace('RustDeskPrivacyWindow', 'MuMuDeskPrivacyWindow') | Set-Content -LiteralPath $sourcePath -NoNewline -Encoding utf8
           msbuild ${{ env.project_path }} -p:Configuration=${{ inputs.configuration }} -p:Platform=${{ inputs.platform }} /p:TargetVersion=${{ inputs.target_version }}
 
       - name: Archive build artifacts
