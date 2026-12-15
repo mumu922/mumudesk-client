@@ -33,7 +33,7 @@
 
 联系人在线状态保留上游 rendezvous 查询：客户端连接 `124.220.192.148:21115`，发送 `OnlineRequest`，解析 `OnlineResponse` 状态位。该路径不依赖 `/api/heartbeat`；必须在真实设备上下线时核对状态，不能用 API 请求成功代替验证。
 
-## 设备心跳与系统信息：需服务端确定独立认证
+## 后台设备心跳与系统信息：需服务端确定独立认证
 
 上游 Windows 后台服务会独立运行于 SYSTEM 账户，包括交互用户未登录的阶段。账号 Token 保存在交互用户配置中，不应复制给 SYSTEM 服务，或作为所有无人值守设备上报的长期凭据。
 
@@ -42,7 +42,7 @@
 - POST `/api/sysinfo`：JSON 含 `id`、Base64 编码的 `uuid`、`version`、`hostname`、`os`、`cpu`、`memory` 等。上游成功响应为纯文本 `SYSINFO_UPDATED`；设备不存在为 `ID_NOT_FOUND`。
 - POST `/api/heartbeat`：JSON 含 `id`、Base64 编码的 `uuid`、数值版本 `ver`、`modified_at`，有活动连接时附 `conns`。响应为 JSON，可含上游策略字段；没有附加指令时可为 `{}`。
 
-当前上游请求不携带账号 Bearer，也没有设备签名。如果现有服务端对这两个接口强制要求账号 Bearer，两者会被拒绝；此时不能声称控制台设备信息或 API 心跳已经联调通过。核心远控注册和客户端联系人在线查询仍使用独立的 rendezvous 协议，是否正常需分别实测。
+保留的上游后台请求不携带账号 Bearer，也没有设备签名。如果现有服务端对这两个接口强制要求账号 Bearer，后台请求会被拒绝；下方 GUI 适配仅在用户登录期间携带账号 Bearer。当前不能声称控制台设备信息或 API 心跳已经联调通过。核心远控注册和客户端联系人在线查询仍使用独立的 rendezvous 协议，是否正常需分别实测。
 
 建议由服务端为设备接口定义独立认证机制，例如经过验证的设备部署流程下发限定设备、限定接口且可撤销的凭据，或利用已注册设备公钥校验带时间戳、随机数及请求内容摘要的签名，并设计防重放与密钥轮换。待协议明确后由客户端适配。`id`、UUID 和公钥都不是秘密，不能仅因字段匹配就视为强认证；不建议取消认证或直接信任未验证上报。
 
@@ -58,26 +58,28 @@
 
 安装版的 ID 卡片目前位于上游“解锁安全设置”权限锁内。需要区分“普通账号可使用改 ID 功能”和“Windows 标准用户无需管理员凭据即可修改系统服务的设备 ID”；后者仍需单独调整界面权限范围，并验证服务端本机 IPC 的访问规则。不能仅凭改名按钮存在宣称标准用户验收通过。
 
-## GUI 登录期间使用 Bearer 上报的最小方案（设计，尚未实现）
+## GUI 登录期间使用 Bearer 上报（已实现，待运行联调）
 
-可以只在交互用户的 Windows 主窗口进程上报，不把账号 Token 复制给 SYSTEM。此方案覆盖登录后的账号设备关联与信息上报；GUI 退出或 Windows 用户尚未登录时不提供账号上报。后台远控注册仍由原有服务承担，无人值守的 API 上报仍需要独立设备凭据。
+`flutter/lib/utils/mumudesk_account_reporter.dart` 只在交互用户的 Windows 主窗口进程启用，不把账号 Token 复制给 SYSTEM。此适配覆盖登录后的账号设备关联与信息上报；GUI 退出或 Windows 用户尚未登录时不提供账号上报。后台远控注册仍由原有服务承担，无人值守的 API 上报仍需要独立设备凭据。
 
-现有可复用入口与限制：
+入口与限制：
 
-- `flutter/lib/main.dart` 的 `runMainApp` 已在初始化后调用 `refreshCurrentUser`。恢复已有登录状态时可从这里启动报告循环；只在 Windows 主窗口启用，避免远控子窗口、连接管理窗口重复上报。
-- `flutter/lib/common/widgets/login.dart` 在成功响应后先保存 `access_token`，然后刷新其他模型。启动上报必须放在 Token 保存完成之后，不能直接挂在 `userName.listen`：`UserModel.getLoginResponseFromAuthBody` 会先更新用户名，Token 此时可能尚未保存。
-- 现有 `mainGetMyId`、`mainGetUuid`、`mainGetVersion` 和 `versionToNumber` 足够构造心跳身份与版本字段。`getHttpHeaders` 从当前交互用户的 LocalConfig 读取 Bearer；增加 JSON Content-Type 后可复用 `http_service.post`。
-- 当前没有 `mainGetSysinfo` 桥接函数。`mainGetLoginDeviceInfo` 只有 `os`、`type`、`name`，不能冒充完整系统信息。最小 Rust 变更是在已有异步 `mainGetCommon` 中增加 MuMuDesk 专用 key，返回 `crate::get_sysinfo().to_string()`，继续使用现有 Dart 桥接签名；不需要新增依赖或重新设计 FFI。`get_sysinfo` 会读取系统信息，Dart 应调用异步入口，避免在界面线程使用同步入口。
+- `flutter/lib/main.dart` 的 `runMainApp` 已在初始化后调用 `refreshCurrentUser`。恢复已有 Token 时，只有 `/api/currentUser` 返回 HTTP 200、成功解析用户信息且当前 Token 未改变，才启动报告循环。只在 Windows 主窗口启用，避免远控子窗口、连接管理窗口重复上报。
+- `flutter/lib/common/widgets/login.dart` 在密码或验证码登录成功、`access_token` 持久化完成后启动；OIDC 分支沿用 Rust 侧已经保存的 Token。不能直接挂在 `userName.listen`：用户名更新时 Token 可能尚未保存。
+- 现有 `mainGetMyId`、`mainGetUuid`、`mainGetVersion` 和 `versionToNumber` 构造心跳身份与版本字段。请求通过既有 `http_service.post`，携带 JSON Content-Type 和当前交互用户 LocalConfig 中的 Bearer。
+- 在已有异步 `mainGetCommon` 中增加 Windows 专用 key `mumudesk-account-sysinfo`，返回 `crate::get_sysinfo().to_string()`；保留原有 FFI 签名，不新增依赖。Dart 调用异步入口，避免在界面线程使用同步入口。
 
-建议的最小生命周期：
+已实现的生命周期：
 
-1. 用户 Token 恢复验证成功、或交互登录 Token 持久化完成后，启动一次串行报告循环；重复启动保持幂等。先上报系统信息，再每 15 秒上报心跳；失败后的下一轮继续使用相同固定间隔，不创建并行请求或无限即时重试。
+1. 用户 Token 恢复验证成功、或交互登录 Token 持久化完成后，启动一次串行报告循环；重复启动保持幂等。先尝试系统信息，再发送心跳；本轮请求完成后等待 15 秒才开始下一轮，避免慢请求重叠。失败后不创建并行请求或即时重试。
 2. 系统信息使用现有 Rust 结果，加上 `id`、Base64 UUID 和 `version`；首次登录、设备 ID 改变或重新启动 GUI 时重新上报。成功响应按现有 `SYSINFO_UPDATED` 处理，普通失败等待至少 120 秒再尝试系统信息，避免每次心跳重复采集。
 3. 心跳使用当前 `id`、Base64 UUID、`ver = versionToNumber(version)` 及本地 `strategy_timestamp`。GUI 未掌握完整后台连接清单时省略可选 `conns`，不要伪造活动连接。此轻量账号上报不另行执行上游 SYSTEM 心跳的策略下发逻辑。
-4. 每次请求前即时读取 Token；Token 为空、退出账号、账号被服务端拒绝时停止该账号报告。`reset`/`logOut` 取消后续定时任务；已经发出的请求可能完成，但不得因此恢复已退出的登录状态。不得记录请求头、Token 或含敏感数据的完整响应。
-5. HTTP 401 表示认证失败，转入现有账号刷新/退出处理；连接超时和 5xx 不自动清除用户 Token。若服务端返回不同 sysinfo 成功格式或心跳字段，先以一次实际登录响应确认后适配。
+4. 每轮读取 Token，并在每次请求前及响应后核对 Token 仍有效且未改变。Token 为空、退出账号时停止报告；`reset`/`logOut` 取消后续定时任务。已经发出的请求可能完成，其结果不会用于恢复已退出的登录状态。新增上报日志只记录接口名、HTTP 状态或异常类型，不记录请求头、Token 或完整响应。
+5. HTTP 401 停止报告并通过现有 `reset(resetOther: true)` 清除登录状态；连接超时和 5xx 不自动清除用户 Token。若服务端返回不同 sysinfo 成功格式或心跳字段，先以一次实际登录响应确认后适配。
 
-此方案只需新增少量 GUI 报告状态和一个既有 FFI 分发分支；目前仅完成源码审查，没有实现或运行验证。服务端须继续验证 Bearer 所属账号是否有权关联或更新所报设备；不能让任意有效账号通过填写其他设备 ID/UUID 夺取其信息。
+回归测试位于 `flutter/test/mumudesk_account_reporter_test.dart`，使用已有桥接替身验证请求 Bearer 与身份字段、串行与重复启动、停止上报、系统信息失败不随每次心跳重试及 HTTP 401 退出。该测试仅在 Windows VM 运行；本机缺少 Flutter SDK 和 CI 生成的桥接文件，尚未执行，不能把测试源码作为通过证据。CI 生成桥接后可运行 `flutter test test/mumudesk_account_reporter_test.dart`。
+
+真实账号的系统信息成功、心跳成功、登出停止及重启恢复仍待手动登录联调。服务端须继续验证 Bearer 所属账号是否有权关联或更新所报设备；不能让任意有效账号通过填写其他设备 ID/UUID 夺取其信息。
 
 ## CI 与真实设备的改 ID 验收建议（尚未执行）
 

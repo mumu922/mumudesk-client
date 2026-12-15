@@ -18,11 +18,19 @@ $report = [ordered]@{
     startMenuShortcut = $false
     startupShortcut = $false
     idInitialized = $false
+    registrationConfirmedDuringRun = $false
+    customIdChanged = $false
+    invalidCustomIdRejected = $false
     deploymentVerified = $false
     installedVersion = ''
 }
 
 try {
+    $serviceConfig = Join-Path $env:windir 'ServiceProfiles/LocalService/AppData/Roaming/MuMuDesk/config/MuMuDesk.toml'
+    $userConfig = Join-Path $env:APPDATA 'MuMuDesk/config/MuMuDesk.toml'
+    if ((Test-Path -LiteralPath $serviceConfig) -or (Test-Path -LiteralPath $userConfig)) {
+        throw 'Fresh-runner registration check requires no existing MuMuDesk identity'
+    }
     $portablePath = (Resolve-Path -LiteralPath $Portable).Path
     $installerPath = (Resolve-Path -LiteralPath $Installer).Path
     $portableProcess = Start-Process -FilePath $portablePath -WindowStyle Hidden -PassThru
@@ -83,6 +91,32 @@ try {
     } until (($deviceId -match '^\d{6,16}$|^[a-zA-Z][\w-]{5,15}$') -or (Get-Date) -gt $deadline)
     $report.idInitialized = $deviceId -match '^\d{6,16}$|^[a-zA-Z][\w-]{5,15}$'
     if (!$report.idInitialized) { throw 'Device ID was not initialized' }
+    $deadline = (Get-Date).AddSeconds(120)
+    do {
+        if (Test-Path -LiteralPath $serviceConfig) {
+            try {
+                $configText = Get-Content -LiteralPath $serviceConfig -Raw
+                $hostTable = [regex]::Match($configText, '(?ms)^\[keys_confirmed\]\s*\r?\n(.*?)(?=^\[|\z)').Groups[1].Value
+                $report.registrationConfirmedDuringRun = ($configText -match '(?m)^key_confirmed\s*=\s*true\s*$') -and ($hostTable -match '(?m)^"124\.220\.192\.148:21116"\s*=\s*true\s*$')
+            } catch [System.IO.IOException] { }
+        }
+        if (!$report.registrationConfirmedDuringRun) { Start-Sleep -Seconds 2 }
+    } until ($report.registrationConfirmedDuringRun -or (Get-Date) -gt $deadline)
+    Remove-Variable configText, hostTable -ErrorAction SilentlyContinue
+    if (!$report.registrationConfirmedDuringRun) { throw 'The configured ID server did not confirm device registration during this run' }
+    $invalidIdResult = (& $installedPath --set-id '1bad' | Out-String).Trim()
+    $report.invalidCustomIdRejected = $invalidIdResult -eq 'Invalid format'
+    if (!$report.invalidCustomIdRejected) { throw 'Invalid custom ID was not rejected' }
+    $testId = 'MuMu' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $changeResult = (& $installedPath --set-id $testId | Out-String).Trim()
+    if ($changeResult -ne 'Done!') { throw "Custom ID change failed: $changeResult" }
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        $changedId = (& $installedPath --get-id | Out-String).Trim()
+        $report.customIdChanged = $changedId -eq $testId
+        if (!$report.customIdChanged) { Start-Sleep -Seconds 2 }
+    } until ($report.customIdChanged -or (Get-Date) -gt $deadline)
+    if (!$report.customIdChanged) { throw 'The service did not retain the changed custom ID' }
     $report | ConvertTo-Json | Set-Content (Join-Path $evidence 'windows-smoke.json')
     $report | ConvertTo-Json
 } catch {

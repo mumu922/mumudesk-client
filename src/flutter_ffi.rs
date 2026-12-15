@@ -2755,6 +2755,10 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
+    #[cfg(target_os = "windows")]
+    if key == "mumudesk-account-sysinfo" {
+        return crate::get_sysinfo().to_string();
+    }
     if key == "is-printer-installed" {
         #[cfg(target_os = "windows")]
         {

@@ -787,6 +787,7 @@ Future<bool?> _openLoginDialog() async {
               await bind.mainSetLocalOption(
                   key: 'user_info', value: jsonEncode(resp.user ?? {}));
             }
+            gFFI.userModel.startAccountReporting();
             if (close != null) {
               close(true);
             }
@@ -801,7 +802,7 @@ Future<bool?> _openLoginDialog() async {
           } else if (resp.tfa_type == HttpType.kAuthResTypeTfaCheck) {
             isEmailVerification = false;
           } else {
-            passwordMsg = "Failed, bad tfa type from server";
+            passwordMsg = "登录失败，服务器返回了无法识别的验证方式";
           }
           if (isEmailVerification != null) {
             if (isMobile) {
@@ -824,7 +825,7 @@ Future<bool?> _openLoginDialog() async {
           }
           break;
         default:
-          passwordMsg = "Failed, bad response from server";
+          passwordMsg = "登录失败，服务器返回的数据格式不正确";
           break;
       }
     }
@@ -856,7 +857,7 @@ Future<bool?> _openLoginDialog() async {
       } on RequestException catch (err) {
         passwordMsg = translate(err.cause);
       } catch (err) {
-        passwordMsg = "Unknown Error: $err";
+        passwordMsg = "登录失败，请检查网络或稍后重试";
       }
       curOP.value = '';
       setState(() => isInProgress = false);
@@ -1044,18 +1045,19 @@ Future<bool?> verificationCodeDialog(
             if (resp.access_token != null) {
               await bind.mainSetLocalOption(
                   key: 'access_token', value: resp.access_token!);
+              gFFI.userModel.startAccountReporting();
               close(true);
               return;
             }
             break;
           default:
-            errorText = "Failed, bad response from server";
+            errorText = "验证失败，服务器返回的数据格式不正确";
             break;
         }
       } on RequestException catch (err) {
         errorText = translate(err.cause);
       } catch (err) {
-        errorText = "Unknown Error: $err";
+        errorText = "验证失败，请检查网络或稍后重试";
       }
 
       setState(() => isInProgress = false);

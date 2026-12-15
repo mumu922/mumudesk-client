@@ -9,12 +9,18 @@ import 'package:get/get.dart';
 
 import '../common.dart';
 import '../utils/http_service.dart' as http;
+import '../utils/mumudesk_account_reporter.dart';
 import 'model.dart';
 import 'platform_model.dart';
 
 bool refreshingUser = false;
 
 class UserModel {
+  late final _accountReporter =
+      MuMuDeskAccountReporter(() => reset(resetOther: true));
+
+  void startAccountReporting() => _accountReporter.start();
+
   final RxString userName = ''.obs;
   final RxString displayName = ''.obs;
   final RxString avatar = ''.obs;
@@ -56,6 +62,7 @@ class UserModel {
     networkErrorFromServer.value = false;
     final token = bind.mainGetLocalOption(key: 'access_token');
     if (token == '') {
+      _accountReporter.stop();
       await updateOtherModels();
       return;
     }
@@ -86,6 +93,7 @@ class UserModel {
         reset(resetOther: status == 401);
         return;
       }
+      if (status != 200) throw RequestException(status, '账号信息获取失败');
       final data = json.decode(decode_http_response(response));
       final error = data['error'];
       if (error != null) {
@@ -98,6 +106,9 @@ class UserModel {
 
       final user = UserPayload.fromJson(data);
       _parseAndUpdateUser(user);
+      if (bind.mainGetLocalOption(key: 'access_token') == token) {
+        startAccountReporting();
+      }
     } catch (e) {
       debugPrint('Failed to refreshCurrentUser: $e');
       // Surface failures in the address book / group tabs, which offer a
@@ -136,6 +147,7 @@ class UserModel {
   }
 
   Future<void> reset({bool resetOther = false}) async {
+    _accountReporter.stop();
     await bind.mainSetLocalOption(key: 'access_token', value: '');
     await bind.mainSetLocalOption(key: 'user_info', value: '');
     if (resetOther) {
@@ -168,6 +180,7 @@ class UserModel {
   }
 
   Future<void> logOut({String? apiServer}) async {
+    _accountReporter.stop();
     final tag = gFFI.dialogManager.showLoading(translate('Waiting'));
     try {
       final url = apiServer ?? await bind.mainGetApiServer();

@@ -13,6 +13,7 @@
 - `POST /api/login-options`：HTTP 200，`[]`；客户端已改用 POST。
 - 无 Token 的 `POST /api/ab/get`：HTTP 401，`Invalid token`；没有冒用账号进行读写。
 - 无 Token 的 `POST /api/ab/personal`：HTTP 401，无法据此判断该接口是否存在。客户端针对本部署跳过新版探测，直接使用已承诺的旧地址簿接口。
+- 2026-12-15，从开发机连接 `124.220.192.148` 的 TCP `21115–21119` 均成功。另向 `21115` 发送 RustDesk 帧封装的 `OnlineRequest`，只查询一个不存在的探测 ID，收到 `OnlineResponse`（状态位 `0`，原始 protobuf `c201030a0100`）。这证明在线查询协议可达，不代表真实设备在线/离线切换已验收；没有注册或修改测试设备。
 
 ## 验收状态
 

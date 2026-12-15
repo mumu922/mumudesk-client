@@ -129,6 +129,7 @@ pub fn init_sodium() {
 }
 
 pub fn global_init() -> bool {
+    #[cfg(windows)]
     crate::mumudesk::init();
     init_sodium();
     #[cfg(all(target_os = "linux", feature = "drm"))]
@@ -2516,8 +2517,32 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
     ThrottledInterval::new(i)
 }
 
+#[cfg(windows)]
 pub fn load_custom_client() {
     crate::mumudesk::init();
+}
+
+#[cfg(not(windows))]
+pub fn load_custom_client() {
+    #[cfg(debug_assertions)]
+    if let Ok(data) = std::fs::read_to_string("./custom.txt") {
+        read_custom_client(data.trim());
+        return;
+    }
+    let Some(path) = std::env::current_exe().map_or(None, |x| x.parent().map(|x| x.to_path_buf()))
+    else {
+        return;
+    };
+    #[cfg(target_os = "macos")]
+    let path = path.join("../Resources");
+    let path = path.join("custom.txt");
+    if path.is_file() {
+        let Ok(data) = std::fs::read_to_string(&path) else {
+            log::error!("Failed to read custom client config");
+            return;
+        };
+        read_custom_client(&data.trim());
+    }
 }
 
 fn read_custom_client_advanced_settings(
@@ -3271,10 +3296,14 @@ mod tests {
     }
 
     #[test]
-    fn test_api_server_from_bare_ipv6_rendezvous_server() {
+    fn test_mumudesk_api_server_is_fixed_on_windows() {
         assert_eq!(
             get_api_server_("".to_owned(), "2001:db8::1".to_owned()),
-            "http://[2001:db8::1]:21114"
+            if cfg!(windows) {
+                "https://desk.521015.xyz"
+            } else {
+                "http://[2001:db8::1]:21114"
+            }
         );
     }
 
