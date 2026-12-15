@@ -152,7 +152,7 @@ jobs:
 
       - name: Package portable executable and installer
         run: |
-          $resource = Get-ChildItem ./flutter/build/windows -Filter Runner.res -Recurse | Select-Object -First 1
+          $resource = Get-ChildItem ./mumudesk-dist, ./flutter/build/windows -Filter Runner.res -Recurse | Select-Object -First 1
           if (!$resource) { throw 'Windows executable resource missing' }
           Copy-Item -LiteralPath $resource.FullName -Destination ./libs/portable/Runner.res
           Push-Location ./libs/portable

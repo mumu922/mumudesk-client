@@ -157,6 +157,9 @@ class _InstallPageBodyState extends State<_InstallPageBody>
   Widget build(BuildContext context) {
     final double em = 13;
     final isDarkTheme = MyTheme.currentThemeMode() == ThemeMode.dark;
+    final privacyUrl = isCustomClient
+        ? 'https://github.com/mumu922/mumudesk-client/blob/main/README.md'
+        : 'https://rustdesk.com/privacy.html';
     return Scaffold(
         backgroundColor: null,
         body: SingleChildScrollView(
@@ -232,10 +235,9 @@ class _InstallPageBodyState extends State<_InstallPageBody>
                               .marginOnly(bottom: em),
                           InkWell(
                             hoverColor: Colors.transparent,
-                            onTap: () => launchUrlString(
-                                'https://rustdesk.com/privacy.html'),
+                            onTap: () => launchUrlString(privacyUrl),
                             child: Tooltip(
-                              message: 'https://rustdesk.com/privacy.html',
+                              message: privacyUrl,
                               child: Row(children: [
                                 Icon(Icons.launch_outlined, size: 16)
                                     .marginOnly(right: 5),

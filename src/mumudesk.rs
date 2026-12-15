@@ -41,6 +41,7 @@ pub fn init() {
             (keys::OPTION_HIDE_SERVER_SETTINGS, "Y"),
             (keys::OPTION_HIDE_NETWORK_SETTINGS, "Y"),
             (keys::OPTION_ALLOW_DEEP_LINK_SERVER_SETTINGS, "N"),
+            (keys::OPTION_HIDE_POWERED_BY_ME, "Y"),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.to_owned())),

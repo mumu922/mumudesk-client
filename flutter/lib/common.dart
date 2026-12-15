@@ -3835,6 +3835,21 @@ class _LogoState extends State<_Logo> {
 
   @override
   Widget build(BuildContext context) {
+    if (bind.isCustomClient()) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SvgPicture.asset('assets/icon.svg', width: 48, height: 48),
+          const SizedBox(width: 10),
+          Text(
+            'MuMuDesk',
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+          ),
+        ],
+      ).marginOnly(left: 12, right: 12, top: 12);
+    }
     return FutureBuilder<String?>(
       future: _logoFutureFor(Theme.of(context).brightness),
       builder: (BuildContext context, AsyncSnapshot<String?> snapshot) {
