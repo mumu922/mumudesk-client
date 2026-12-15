@@ -24,6 +24,7 @@ class UserModel {
   final RxString userName = ''.obs;
   final RxString displayName = ''.obs;
   final RxString avatar = ''.obs;
+  final RxString email = ''.obs;
   final RxBool isAdmin = false.obs;
   final RxString networkError = ''.obs;
   // True when networkError carries a server-reported error rather than a
@@ -56,7 +57,7 @@ class UserModel {
     });
   }
 
-  void refreshCurrentUser() async {
+  Future<void> refreshCurrentUser() async {
     if (bind.isDisableAccount()) return;
     networkError.value = '';
     networkErrorFromServer.value = false;
@@ -143,6 +144,7 @@ class UserModel {
       userName.value = (userInfo['name'] ?? '').toString();
       displayName.value = (userInfo['display_name'] ?? '').toString();
       avatar.value = (userInfo['avatar'] ?? '').toString();
+      email.value = (userInfo['email'] ?? '').toString();
     }
   }
 
@@ -157,12 +159,14 @@ class UserModel {
     userName.value = '';
     displayName.value = '';
     avatar.value = '';
+    email.value = '';
   }
 
   _parseAndUpdateUser(UserPayload user) {
     userName.value = user.name;
     displayName.value = user.displayName;
     avatar.value = user.avatar;
+    email.value = user.email;
     isAdmin.value = user.isAdmin;
     bind.mainSetLocalOption(key: 'user_info', value: jsonEncode(user));
     if (isWeb) {
