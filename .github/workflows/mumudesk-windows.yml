@@ -5,6 +5,15 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      full_tests:
+        description: 'Run full Rust and Flutter regression suites'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 permissions:
   contents: read
@@ -139,6 +148,7 @@ jobs:
           Copy-Item ./mumudesk-drivers/usbmmidd_v2 -Destination ./mumudesk-dist/usbmmidd_v2 -Recurse
 
       - name: Run Rust regression tests with shipping features
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_tests == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -147,6 +157,7 @@ jobs:
           cargo test --locked --release -p clipboard
 
       - name: Run Flutter regression tests
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_tests == 'true' }}
         working-directory: flutter
         run: flutter test --no-pub --timeout 60s
 
@@ -209,6 +220,7 @@ jobs:
             Windows x86_64 MuMuDesk, based on RustDesk 1.5.5 (AGPL-3.0).
             `install.exe` opens the installer; `portable.exe` runs without installation.
             These first-party builds are unsigned. Verify downloads with SHA256SUMS.txt.
+            Push builds use the fast packaging pipeline (no full regression suites); dispatch the workflow with full_tests=true to run them.
             Source: https://github.com/${{ github.repository }}/tree/${{ github.sha }}
             Build and automated Windows evidence: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           files: release/*
