@@ -20,6 +20,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
 import '../../utils/multi_window_manager.dart';
+import '../mumudesk/mumudesk_shell.dart';
 
 const double _kTabBarHeight = kDesktopRemoteTabBarHeight;
 const double _kIconSize = 18;
@@ -523,6 +524,22 @@ class _DesktopTabState extends State<DesktopTab>
 
   @override
   Widget build(BuildContext context) {
+    final pageView = pageViewBuilder != null
+        ? pageViewBuilder!(_buildPageView())
+        : _buildPageView();
+    if (isCustomClient &&
+        tabType == DesktopTabType.main &&
+        isDesktop &&
+        !kUseCompatibleUiMode) {
+      return MuMuDeskShell(
+        controller: controller,
+        pageView: pageView,
+        showMinimize: showMinimize,
+        showMaximize: showMaximize,
+        showClose: showClose,
+        onCloseButton: onWindowCloseButton,
+      );
+    }
     return Column(children: [
       Obx(() {
         if (stateGlobal.showTabBar.isTrue &&
@@ -548,10 +565,7 @@ class _DesktopTabState extends State<DesktopTab>
           return Offstage();
         }
       }),
-      Expanded(
-          child: pageViewBuilder != null
-              ? pageViewBuilder!(_buildPageView())
-              : _buildPageView())
+      Expanded(child: pageView)
     ]);
   }
 
