@@ -6,7 +6,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/utils/mumudesk_account_reporter.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_test/flutter_test.dart' hide isWindows;
 
 class _Binding extends Fake implements RustdeskImpl {
   final requests = <Map<String, dynamic>>[];
