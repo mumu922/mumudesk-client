@@ -38,7 +38,7 @@ class _Binding extends Fake implements RustdeskImpl {
 
   @override
   Future<String> mainGetCommon({required String key, dynamic hint}) async {
-    expect(key, 'mumudesk-account-sysinfo');
+    expectSync(key, 'mumudesk-account-sysinfo');
     return '{"hostname":"test-device","os":"Windows"}';
   }
 
