@@ -1090,7 +1090,7 @@ function showDeviceDetail(dev) {
 /* ------------------------------------------------------------------ address book page */
 
 function peerName(peer) {
-  return peer.alias || peer.hostname || peer.username || (peer.id ? formatId(String(peer.id)) : '未命名设备');
+  return peer.alias || formatId(peer.id);
 }
 
 function parseAbResponse(resp) {
@@ -1098,12 +1098,16 @@ function parseAbResponse(resp) {
   if (resp && typeof resp === 'object' && resp.data !== undefined && resp.data !== null) {
     obj = typeof resp.data === 'string' ? JSON.parse(resp.data) : resp.data;
   }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-    obj = { tags: [], peers: [], tag_colors: '{}' };
-  }
-  if (!Array.isArray(obj.peers)) obj.peers = [];
-  if (!Array.isArray(obj.tags)) obj.tags = [];
-  return obj;
+  if (obj === null) return { tags: [], peers: [], tag_colors: '{}' };
+  if (!Array.isArray(obj.peers)) throw new Error('地址簿数据格式错误');
+  const peers = obj.peers.map((peer) => {
+    if (!peer || (typeof peer.id !== 'string' && !Number.isSafeInteger(peer.id))
+      || !String(peer.id).trim() || (peer.alias !== undefined && typeof peer.alias !== 'string')) {
+      throw new Error('地址簿设备格式错误');
+    }
+    return { id: String(peer.id).trim(), alias: peer.alias || '' };
+  });
+  return { tags: [], peers, tag_colors: '{}' };
 }
 
 function cloneJson(value) {
@@ -1169,11 +1173,6 @@ async function renderAddressBook(root) {
   function peerCard(peer) {
     const id = String(peer.id || '');
     const name = peerName(peer);
-    const subBits = [];
-    if (peer.alias && peer.hostname) subBits.push(peer.hostname);
-    else if (peer.alias && peer.username) subBits.push(peer.username);
-    const sub = subBits.join(' · ') || '地址簿设备';
-    const tags = Array.isArray(peer.tags) ? peer.tags.filter(Boolean) : [];
     return h('article', {
       class: 'peer-card',
       tabindex: '0',
@@ -1191,7 +1190,7 @@ async function renderAddressBook(root) {
         h('div', { class: 'peer-avatar' }, icon('monitor', 20)),
         h('div', { class: 'peer-title' },
           h('div', { class: 'peer-name' }, name),
-          h('div', { class: 'peer-sub' }, sub),
+          h('div', { class: 'peer-sub' }, '地址簿设备'),
         ),
         h('div', { class: 'peer-actions' },
           h('button', {
@@ -1220,7 +1219,6 @@ async function renderAddressBook(root) {
         h('span', { class: 'id-label' }, '设备 ID'),
         h('span', { class: 'id-mono' }, formatId(id)),
       ),
-      tags.length ? h('div', { class: 'peer-tags' }, tags.map((t) => h('span', { class: 'tag' }, `#${t}`))) : null,
       h('div', { class: 'peer-foot' },
         h('span', {}, '与客户端地址簿同步'),
         h('span', { class: 'peer-foot-link' }, '连接说明 ', icon('chevronRight', 13)),
@@ -1231,8 +1229,6 @@ async function renderAddressBook(root) {
   function showPeerDetail(peer) {
     const rows = [
       { label: '备注名称', value: peer.alias || '—' },
-      { label: '主机名', value: peer.hostname || '—' },
-      { label: '系统类型', value: peer.platform || '—' },
     ];
     connectionGuideModal({
       iconName: 'book',
@@ -1312,15 +1308,7 @@ async function renderAddressBook(root) {
       setButtonBusy(submitBtn, true, '保存设备', '保存中…');
       const nextAb = cloneJson(ab);
       nextAb.peers = Array.isArray(nextAb.peers) ? nextAb.peers : [];
-      nextAb.peers.push({
-        id,
-        username: '',
-        hostname: '',
-        platform: '',
-        alias,
-        tags: [],
-        hash: '',
-      });
+      nextAb.peers.push({ id, alias });
       try {
         await saveAb(nextAb, '设备已添加到地址簿');
         modal.close();

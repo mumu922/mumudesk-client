@@ -166,6 +166,7 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(status, 201, data)
         self.assertEqual(data["user"]["email"], "alice@gmail.com")
         self.assertEqual(data["user"]["name"], "alice")
+        alice_id = data["user"]["id"]
         self.assertEqual(data["user"]["status"], 1)
 
         # invite code is now exhausted
@@ -221,7 +222,8 @@ class ApiFlowTest(unittest.TestCase):
 
         ab = {
             "tags": ["办公室"],
-            "peers": [{"id": "123456789", "alias": "公司电脑", "tags": ["办公室"]}],
+            "peers": [{"id": "123456789", "alias": "公司电脑", "tags": ["办公室"],
+                       "password": "sample", "hash": "sample", "hostname": "private"}],
             "tag_colors": "{\"办公室\": 123}",
         }
         status, data, _ = self.srv.call("POST", "/api/ab", {"data": json.dumps(ab)}, token=alice_token)
@@ -230,7 +232,11 @@ class ApiFlowTest(unittest.TestCase):
         status, data, _ = self.srv.call("POST", "/api/ab/get", {}, token=alice_token)
         self.assertEqual(status, 200)
         fetched = json.loads(data["data"])
-        self.assertEqual(fetched["peers"][0]["id"], "123456789")
+        expected = {"peers": [{"id": "123456789", "alias": "公司电脑"}], "tags": [], "tag_colors": "{}"}
+        self.assertEqual(fetched, expected)
+        with sqlite3.connect(self.srv.cfg.db_path) as conn:
+            stored = conn.execute("SELECT data FROM address_books WHERE user_id = ?", (alice_id,)).fetchone()
+        self.assertEqual(json.loads(stored[0]), expected)
         self.assertEqual(data["licensed_devices"], 0)
 
         # device reporting (GUI reporter)

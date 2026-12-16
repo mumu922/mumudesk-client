@@ -176,7 +176,7 @@ node tests/e2e_console.mjs \
 | `POST /api/currentUser` | Bearer；返回 user 对象（含 `name`、`username`、`is_admin` 等） |
 | `POST /api/logout` | Bearer；删除当前 session |
 | `POST /api/ab/get` | Bearer；返回 `{"data":"<地址簿JSON字符串>","licensed_devices":0}`，无地址簿时返回字面 `null` |
-| `POST /api/ab` | Bearer；body `{data:"<地址簿JSON>"}`，写入并返回 `{"ok":true}` |
+| `POST /api/ab` | Bearer，body `{data:"<地址簿JSON>"}`，写入并返回 `{"ok":true}`。读写时每个设备只保留 `id` 和 `alias`，保留空的 `tags` 和 `tag_colors` 容器。连接密码与哈希不参与同步 |
 | `POST /api/sysinfo` | Bearer；记录/更新设备信息，返回纯文本 `SYSINFO_UPDATED` |
 | `POST /api/heartbeat` | Bearer；更新设备 `last_seen`，返回 `{}` |
 | `POST /api/devices/deploy` | 返回 `{"result":"OK"}`（带 Bearer 时记录设备） |

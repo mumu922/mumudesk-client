@@ -428,6 +428,26 @@ class Api:
 
     # ------------------------------------------------------------------ address book (client compatible)
 
+    @staticmethod
+    def _address_book_data(raw: str) -> str:
+        # Keep the legacy envelope, but never persist or return peer credentials.
+        try:
+            book = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise ApiError(400, "地址簿数据格式错误")
+        if not isinstance(book, dict) or not isinstance(book.get("peers"), list):
+            raise ApiError(400, "地址簿数据格式错误")
+        peers = []
+        for peer in book["peers"]:
+            if not isinstance(peer, dict):
+                raise ApiError(400, "地址簿设备格式错误")
+            device_id = peer.get("id")
+            alias = peer.get("alias", "")
+            if type(device_id) not in (str, int) or not str(device_id).strip() or not isinstance(alias, str):
+                raise ApiError(400, "地址簿设备格式错误")
+            peers.append({"id": str(device_id).strip(), "alias": alias})
+        return json.dumps({"peers": peers, "tags": [], "tag_colors": "{}"}, ensure_ascii=False, separators=(",", ":"))
+
     def ab_get(self, req: Request) -> Response:
         conn = self._db()
         try:
@@ -437,7 +457,7 @@ class Api:
             ).fetchone()
             if row is None or not row["data"]:
                 return Response(status=200, body=b"null", content_type="application/json; charset=utf-8")
-            return json_response({"data": row["data"], "licensed_devices": 0})
+            return json_response({"data": self._address_book_data(row["data"]), "licensed_devices": 0})
         finally:
             conn.close()
 
@@ -449,10 +469,7 @@ class Api:
                 data = json.dumps(data, ensure_ascii=False)
             if len(data.encode("utf-8")) > 2 * 1024 * 1024:
                 raise ApiError(413, "地址簿数据过大")
-            try:
-                json.loads(data)
-            except ValueError:
-                raise ApiError(400, "地址簿数据格式错误")
+            data = self._address_book_data(data)
         conn = self._db()
         try:
             user = self._auth(conn, req)
