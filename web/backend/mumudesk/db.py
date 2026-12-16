@@ -1,0 +1,170 @@
+"""SQLite storage for the MuMuDesk console backend."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import time
+from typing import Optional
+
+SCHEMA_VERSION = 1
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS schema_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  email TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  password_scheme TEXT NOT NULL DEFAULT 'pbkdf2_sha256',
+  legacy_salt TEXT NOT NULL DEFAULT '',
+  display_name TEXT NOT NULL DEFAULT '',
+  avatar TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  status INTEGER NOT NULL DEFAULT 1,
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
+  ON users(email) WHERE email != '';
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL,
+  info TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS address_books (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  data TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS devices (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  uuid TEXT NOT NULL DEFAULT '',
+  hostname TEXT NOT NULL DEFAULT '',
+  os TEXT NOT NULL DEFAULT '',
+  version TEXT NOT NULL DEFAULT '',
+  cpu TEXT NOT NULL DEFAULT '',
+  memory TEXT NOT NULL DEFAULT '',
+  conns INTEGER NOT NULL DEFAULT 0,
+  last_seen INTEGER,
+  last_sysinfo INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_devices_id ON devices(id);
+CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen);
+
+CREATE TABLE IF NOT EXISTS invite_codes (
+  code TEXT PRIMARY KEY COLLATE NOCASE,
+  owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  note TEXT NOT NULL DEFAULT '',
+  max_uses INTEGER NOT NULL DEFAULT 1,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER,
+  disabled INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS invite_redemptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  redeemed_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_codes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL COLLATE NOCASE,
+  purpose TEXT NOT NULL,
+  salt TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  consumed INTEGER NOT NULL DEFAULT 0,
+  ip TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_codes_email ON email_codes(email, purpose);
+CREATE INDEX IF NOT EXISTS idx_email_codes_ip ON email_codes(ip, created_at);
+"""
+
+
+def connect(db_path: str) -> sqlite3.Connection:
+    """Open a connection with row access by name and foreign keys enabled."""
+    parent = os.path.dirname(os.path.abspath(db_path))
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent, exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=15.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
+    return conn
+
+
+def init_db(db_path: str, *, wal: bool = True) -> None:
+    """Create the schema if needed. Safe to call repeatedly."""
+    conn = connect(db_path)
+    try:
+        if wal:
+            try:
+                conn.execute("PRAGMA journal_mode = WAL")
+            except sqlite3.Error:
+                pass
+        conn.executescript(SCHEMA_SQL)
+        row = conn.execute(
+            "SELECT value FROM schema_meta WHERE key = 'schema_version'"
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                "INSERT INTO schema_meta(key, value) VALUES('schema_version', ?)",
+                (str(SCHEMA_VERSION),),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def now_ts() -> int:
+    return int(time.time())
+
+
+def user_by_identifier(conn: sqlite3.Connection, identifier: str) -> Optional[sqlite3.Row]:
+    """Look up a user by email first (if it looks like one), then by username."""
+    ident = identifier.strip()
+    if not ident:
+        return None
+    if "@" in ident:
+        row = conn.execute(
+            "SELECT * FROM users WHERE email = ? COLLATE NOCASE", (ident,)
+        ).fetchone()
+        if row is not None:
+            return row
+    row = conn.execute(
+        "SELECT * FROM users WHERE username = ? COLLATE NOCASE", (ident,)
+    ).fetchone()
+    if row is not None:
+        return row
+    return conn.execute(
+        "SELECT * FROM users WHERE email = ? COLLATE NOCASE", (ident,)
+    ).fetchone()
+
+
+def user_by_email(conn: sqlite3.Connection, email: str) -> Optional[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM users WHERE email = ? COLLATE NOCASE", (email.strip(),)
+    ).fetchone()

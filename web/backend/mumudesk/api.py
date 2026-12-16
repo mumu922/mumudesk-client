@@ -1,0 +1,1096 @@
+"""HTTP API for the MuMuDesk account console.
+
+Compatible with the endpoints the MuMuDesk client already uses:
+  POST /api/login-options
+  POST /api/login
+  POST /api/currentUser
+  POST /api/logout
+  POST /api/ab/get
+  POST /api/ab
+  POST /api/sysinfo
+  POST /api/heartbeat
+  POST /api/devices/deploy
+"""
+
+from __future__ import annotations
+
+import collections
+import hmac
+import json
+import logging
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from . import db, mailer, security, turnstile
+from .config import Config
+
+log = logging.getLogger("mumudesk.api")
+
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,20}$")
+SESSION_TOUCH_INTERVAL = 60
+LOGIN_FAILURE_WINDOW = 600
+LOGIN_FAILURE_LIMIT = 10
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+@dataclass
+class Request:
+    method: str
+    path: str
+    query: Dict[str, List[str]] = field(default_factory=dict)
+    headers: Dict[str, str] = field(default_factory=dict)
+    body: bytes = b""
+    client_ip: str = ""
+
+
+@dataclass
+class Response:
+    status: int
+    body: bytes = b""
+    content_type: str = "application/json; charset=utf-8"
+    headers: Dict[str, str] = field(default_factory=dict)
+
+
+def json_response(payload: Any, status: int = 200) -> Response:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    return Response(status=status, body=body, content_type="application/json; charset=utf-8")
+
+
+def text_response(text: str, status: int = 200) -> Response:
+    return Response(status=status, body=text.encode("utf-8"), content_type="text/plain; charset=utf-8")
+
+
+def normalize_email(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+class Api:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self._fail_lock = threading.Lock()
+        self._login_failures: Dict[str, List[float]] = collections.defaultdict(list)
+        self.routes: List[Tuple[str, str, Callable[..., Response]]] = [
+            ("GET", r"/api/health", self.health),
+            ("GET", r"/api/config", self.get_config),
+            ("POST", r"/api/login-options", self.login_options),
+            ("POST", r"/api/login", self.login),
+            ("POST", r"/api/currentUser", self.current_user),
+            ("POST", r"/api/logout", self.logout),
+            ("POST", r"/api/ab/get", self.ab_get),
+            ("POST", r"/api/ab", self.ab_set),
+            ("POST", r"/api/sysinfo", self.sysinfo),
+            ("POST", r"/api/heartbeat", self.heartbeat),
+            ("POST", r"/api/devices/deploy", self.devices_deploy),
+            ("POST", r"/api/register/send_code", self.register_send_code),
+            ("POST", r"/api/register/code", self.register_send_code),
+            ("POST", r"/api/register", self.register),
+            ("GET", r"/api/console/devices", self.console_devices),
+            ("POST", r"/api/account/profile", self.account_profile),
+            ("POST", r"/api/account/password", self.account_password),
+            ("GET", r"/api/account/invite_codes", self.account_invite_codes),
+            ("GET", r"/api/admin/users", self.admin_users),
+            ("POST", r"/api/admin/users/(\d+)/status", self.admin_user_status),
+            ("POST", r"/api/admin/users/(\d+)/password", self.admin_user_password),
+            ("POST", r"/api/admin/users/(\d+)/admin", self.admin_user_admin),
+            ("GET", r"/api/admin/devices", self.admin_devices),
+            ("GET", r"/api/admin/invite_codes", self.admin_invite_codes),
+            ("POST", r"/api/admin/invite_codes", self.admin_invite_create),
+            ("POST", r"/api/admin/invite_codes/([^/]+)/disable", self.admin_invite_disable),
+            ("DELETE", r"/api/admin/invite_codes/([^/]+)", self.admin_invite_delete),
+        ]
+
+    # ------------------------------------------------------------------ plumbing
+
+    def dispatch(self, req: Request) -> Response:
+        try:
+            for method, pattern, handler in self.routes:
+                if method != req.method:
+                    continue
+                match = re.fullmatch(pattern, req.path)
+                if match:
+                    args = [urllib.parse.unquote(g) for g in match.groups()]
+                    return handler(req, *args)
+            if req.path.startswith("/api/"):
+                raise ApiError(404, "接口不存在")
+            raise ApiError(404, "Not found")
+        except ApiError as exc:
+            return json_response({"error": exc.message}, exc.status)
+        except turnstile.TurnstileError:
+            return json_response({"error": "人机验证服务暂不可用，请稍后重试"}, 503)
+        except Exception:  # pragma: no cover - safety net
+            log.exception("unhandled error for %s %s", req.method, req.path)
+            return json_response({"error": "服务器内部错误，请稍后重试"}, 500)
+
+    def _db(self):
+        return db.connect(self.cfg.db_path)
+
+    def _json(self, req: Request) -> Dict[str, Any]:
+        if not req.body:
+            return {}
+        if len(req.body) > self.cfg.max_body_bytes:
+            raise ApiError(413, "请求体过大")
+        try:
+            data = json.loads(req.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise ApiError(400, "请求格式错误")
+        if not isinstance(data, dict):
+            raise ApiError(400, "请求格式错误")
+        return data
+
+    def _auth(self, conn, req: Request):
+        header = req.headers.get("authorization", "")
+        if not header.lower().startswith("bearer "):
+            raise ApiError(401, "Invalid token")
+        token = header[7:].strip()
+        if not token:
+            raise ApiError(401, "Invalid token")
+        th = security.token_hash(token)
+        row = conn.execute(
+            "SELECT s.token_hash AS session_token_hash, s.expires_at AS session_expires_at,"
+            " s.last_used_at AS session_last_used_at, u.*"
+            " FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
+            (th,),
+        ).fetchone()
+        if row is None:
+            raise ApiError(401, "Invalid token")
+        now = db.now_ts()
+        if row["session_expires_at"] <= now:
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (th,))
+            conn.commit()
+            raise ApiError(401, "Invalid token")
+        if row["status"] == 0:
+            raise ApiError(403, "Account disabled")
+        if now - row["session_last_used_at"] > SESSION_TOUCH_INTERVAL:
+            conn.execute("UPDATE sessions SET last_used_at = ? WHERE token_hash = ?", (now, th))
+            conn.commit()
+        return row
+
+    def _require_admin(self, conn, req: Request):
+        user = self._auth(conn, req)
+        if not user["is_admin"]:
+            raise ApiError(403, "没有管理员权限")
+        return user
+
+    @staticmethod
+    def _user_payload(user) -> Dict[str, Any]:
+        return {
+            "id": user["id"],
+            "name": user["username"],
+            "username": user["username"],
+            "display_name": user["display_name"],
+            "avatar": user["avatar"],
+            "email": user["email"],
+            "note": user["note"],
+            "status": user["status"],
+            "is_admin": bool(user["is_admin"]),
+            "created_at": user["created_at"],
+        }
+
+    # ------------------------------------------------------------------ login throttling
+
+    @staticmethod
+    def _login_key(ip: str, ident: str) -> str:
+        return f"{ip}|{ident.strip().lower()}"
+
+    def _login_blocked(self, ip: str, ident: str) -> bool:
+        key = self._login_key(ip, ident)
+        cutoff = time.time() - LOGIN_FAILURE_WINDOW
+        with self._fail_lock:
+            attempts = [t for t in self._login_failures.get(key, []) if t >= cutoff]
+            if attempts:
+                self._login_failures[key] = attempts
+            else:
+                self._login_failures.pop(key, None)
+            return len(attempts) >= LOGIN_FAILURE_LIMIT
+
+    def _login_failed(self, ip: str, ident: str) -> None:
+        key = self._login_key(ip, ident)
+        with self._fail_lock:
+            self._login_failures[key].append(time.time())
+
+    def _login_clear(self, ip: str, ident: str) -> None:
+        with self._fail_lock:
+            self._login_failures.pop(self._login_key(ip, ident), None)
+
+    # ------------------------------------------------------------------ helpers
+
+    def _turnstile_token(self, body: Dict[str, Any]) -> str:
+        for key in ("turnstile_token", "turnstileToken", "cf-turnstile-response", "token"):
+            value = body.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return ""
+
+    def _validate_register_email(self, email: str) -> None:
+        if not email or len(email) > 254 or not EMAIL_RE.match(email):
+            raise ApiError(400, "邮箱格式不正确")
+        domain = email.rsplit("@", 1)[-1].lower()
+        if domain not in self.cfg.register_domains:
+            allowed = " / ".join(self.cfg.register_domains)
+            raise ApiError(400, f"仅支持 {allowed} 邮箱注册")
+
+    def _derive_username(self, conn, email: str) -> str:
+        base = email.split("@", 1)[0]
+        base = re.sub(r"[^A-Za-z0-9_.-]", "_", base).strip("._-") or "user"
+        base = base[:16]
+        if not conn.execute("SELECT 1 FROM users WHERE username = ? COLLATE NOCASE", (base,)).fetchone():
+            return base
+        for _ in range(30):
+            candidate = f"{base}{secrets.randbelow(9000) + 1000}"
+            if not conn.execute("SELECT 1 FROM users WHERE username = ? COLLATE NOCASE", (candidate,)).fetchone():
+                return candidate
+        return f"user{secrets.token_hex(4)}"
+
+    @staticmethod
+    def _to_text(value: Any, limit: int = 2000) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return value[:limit]
+        try:
+            return json.dumps(value, ensure_ascii=False)[:limit]
+        except (TypeError, ValueError):
+            return str(value)[:limit]
+
+    def _device_json(self, row, now: int, owner: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        last_seen = row["last_seen"]
+        online = bool(last_seen is not None and now - last_seen <= self.cfg.online_window)
+        data: Dict[str, Any] = {
+            "id": row["id"],
+            "uuid": row["uuid"],
+            "hostname": row["hostname"],
+            "os": row["os"],
+            "version": row["version"],
+            "cpu": row["cpu"],
+            "memory": row["memory"],
+            "conns": row["conns"],
+            "online": online,
+            "last_seen": last_seen,
+            "last_sysinfo": row["last_sysinfo"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+        if owner is not None:
+            data.update(owner)
+        return data
+
+    def _invite_json(self, row, now: int, owner: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        disabled = bool(row["disabled"])
+        expired = bool(row["expires_at"] is not None and row["expires_at"] <= now)
+        data: Dict[str, Any] = {
+            "code": row["code"],
+            "note": row["note"],
+            "owner_user_id": row["owner_user_id"],
+            "max_uses": row["max_uses"],
+            "used_count": row["used_count"],
+            "disabled": disabled,
+            "expired": expired,
+            "expires_at": row["expires_at"],
+            "created_at": row["created_at"],
+            "available": (not disabled) and (not expired) and row["used_count"] < row["max_uses"],
+        }
+        if owner is not None:
+            data.update(owner)
+        return data
+
+    # ------------------------------------------------------------------ public
+
+    def health(self, req: Request) -> Response:
+        return json_response({"ok": True, "time": db.now_ts()})
+
+    def get_config(self, req: Request) -> Response:
+        return json_response(
+            {
+                "site_name": self.cfg.site_name,
+                "public_url": self.cfg.public_url,
+                "version": self.cfg.app_version,
+                "dev_mode": self.cfg.dev_mode,
+                "turnstile_site_key": self.cfg.turnstile_site_key,
+                "turnstile_required": turnstile.turnstile_required(self.cfg),
+                "register_domains": list(self.cfg.register_domains),
+                "password_min_length": self.cfg.password_min_length,
+                "email_code_ttl": self.cfg.email_code_ttl,
+            }
+        )
+
+    def login_options(self, req: Request) -> Response:
+        return json_response([])
+
+    def login(self, req: Request) -> Response:
+        body = self._json(req)
+        login_type = str(body.get("type") or "account").strip()
+        if login_type != "account":
+            raise ApiError(400, "不支持的登录方式")
+        ident = str(body.get("username") or body.get("email") or "").strip()
+        password = str(body.get("password") or "")
+        if not ident or not password:
+            raise ApiError(400, "请输入账号和密码")
+        if self._login_blocked(req.client_ip, ident):
+            raise ApiError(429, "尝试次数过多，请稍后再试")
+        conn = self._db()
+        try:
+            user = db.user_by_identifier(conn, ident)
+            if user is None or not security.verify_password(
+                password, user["password_hash"], user["password_scheme"], user["legacy_salt"]
+            ):
+                self._login_failed(req.client_ip, ident)
+                raise ApiError(401, "Wrong username or password")
+            if user["status"] == 0:
+                raise ApiError(403, "Account disabled")
+            now = db.now_ts()
+            if user["password_scheme"] == "legacy":
+                # Upgrade a migrated legacy hash to the current scheme on first login.
+                conn.execute(
+                    "UPDATE users SET password_hash = ?, password_scheme = 'pbkdf2_sha256',"
+                    " legacy_salt = '', updated_at = ? WHERE id = ?",
+                    (security.hash_password(password), now, user["id"]),
+                )
+            token = security.new_token()
+            expires_at = now + self.cfg.session_days * 86400
+            info = json.dumps(
+                {"deviceInfo": body.get("deviceInfo") or {}, "ip": req.client_ip},
+                ensure_ascii=False,
+            )[:2000]
+            conn.execute(
+                "INSERT INTO sessions(token_hash, user_id, created_at, expires_at, last_used_at, info)"
+                " VALUES(?,?,?,?,?,?)",
+                (security.token_hash(token), user["id"], now, expires_at, now, info),
+            )
+            device_id = str(body.get("id") or "").strip()
+            device_uuid = str(body.get("uuid") or "").strip()
+            if device_id and len(device_id) <= 128:
+                self._touch_device(conn, user["id"], device_id, device_uuid, now)
+            conn.commit()
+            self._login_clear(req.client_ip, ident)
+            return json_response(
+                {
+                    "type": "access_token",
+                    "access_token": token,
+                    "user": self._user_payload(user),
+                }
+            )
+        finally:
+            conn.close()
+
+    def _touch_device(self, conn, user_id: int, device_id: str, device_uuid: str, now: int) -> None:
+        row = conn.execute(
+            "SELECT id FROM devices WHERE user_id = ? AND id = ?", (user_id, device_id)
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                "INSERT INTO devices(user_id, id, uuid, last_seen, created_at, updated_at)"
+                " VALUES(?,?,?,?,?,?)",
+                (user_id, device_id, device_uuid[:256], now, now, now),
+            )
+        else:
+            conn.execute(
+                "UPDATE devices SET uuid = CASE WHEN ? != '' THEN ? ELSE uuid END,"
+                " last_seen = ?, updated_at = ? WHERE user_id = ? AND id = ?",
+                (device_uuid[:256], device_uuid[:256], now, now, user_id, device_id),
+            )
+
+    def current_user(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            return json_response(self._user_payload(user))
+        finally:
+            conn.close()
+
+    def logout(self, req: Request) -> Response:
+        header = req.headers.get("authorization", "")
+        if header.lower().startswith("bearer "):
+            token = header[7:].strip()
+            if token:
+                conn = self._db()
+                try:
+                    conn.execute(
+                        "DELETE FROM sessions WHERE token_hash = ?",
+                        (security.token_hash(token),),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+        return json_response({})
+
+    # ------------------------------------------------------------------ address book (client compatible)
+
+    def ab_get(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            row = conn.execute(
+                "SELECT data FROM address_books WHERE user_id = ?", (user["id"],)
+            ).fetchone()
+            if row is None or not row["data"]:
+                return Response(status=200, body=b"null", content_type="application/json; charset=utf-8")
+            return json_response({"data": row["data"], "licensed_devices": 0})
+        finally:
+            conn.close()
+
+    def ab_set(self, req: Request) -> Response:
+        body = self._json(req)
+        data = body.get("data")
+        if data is not None:
+            if not isinstance(data, str):
+                data = json.dumps(data, ensure_ascii=False)
+            if len(data.encode("utf-8")) > 2 * 1024 * 1024:
+                raise ApiError(413, "地址簿数据过大")
+            try:
+                json.loads(data)
+            except ValueError:
+                raise ApiError(400, "地址簿数据格式错误")
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            now = db.now_ts()
+            if data is None or data == "":
+                conn.execute("DELETE FROM address_books WHERE user_id = ?", (user["id"],))
+            else:
+                conn.execute(
+                    "INSERT INTO address_books(user_id, data, updated_at) VALUES(?,?,?)"
+                    " ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+                    (user["id"], data, now),
+                )
+            conn.commit()
+            return json_response({"ok": True})
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------ device reporting (GUI reporter, Bearer)
+
+    def sysinfo(self, req: Request) -> Response:
+        body = self._json(req)
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            device_id = str(body.get("id") or "").strip()
+            device_uuid = str(body.get("uuid") or "").strip()
+            if not device_id or not device_uuid:
+                raise ApiError(400, "缺少设备 ID 或 UUID")
+            if len(device_id) > 128 or len(device_uuid) > 256:
+                raise ApiError(400, "设备信息格式错误")
+            now = db.now_ts()
+            fields = {
+                k: self._to_text(body.get(k))
+                for k in ("hostname", "os", "version", "cpu", "memory")
+            }
+            row = conn.execute(
+                "SELECT id FROM devices WHERE user_id = ? AND id = ?", (user["id"], device_id)
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    "INSERT INTO devices(user_id, id, uuid, hostname, os, version, cpu, memory,"
+                    " last_seen, last_sysinfo, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        user["id"], device_id, device_uuid, fields["hostname"], fields["os"],
+                        fields["version"], fields["cpu"], fields["memory"], now, now, now, now,
+                    ),
+                )
+            else:
+                conn.execute(
+                    "UPDATE devices SET uuid = ?, hostname = ?, os = ?, version = ?, cpu = ?,"
+                    " memory = ?, last_seen = ?, last_sysinfo = ?, updated_at = ?"
+                    " WHERE user_id = ? AND id = ?",
+                    (
+                        device_uuid, fields["hostname"], fields["os"], fields["version"],
+                        fields["cpu"], fields["memory"], now, now, now, user["id"], device_id,
+                    ),
+                )
+            conn.commit()
+            return text_response("SYSINFO_UPDATED")
+        finally:
+            conn.close()
+
+    def heartbeat(self, req: Request) -> Response:
+        body = self._json(req)
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            device_id = str(body.get("id") or "").strip()
+            device_uuid = str(body.get("uuid") or "").strip()
+            if not device_id:
+                raise ApiError(400, "缺少设备 ID")
+            if len(device_id) > 128:
+                raise ApiError(400, "设备 ID 格式错误")
+            conns = body.get("conns")
+            conn_count = len(conns) if isinstance(conns, list) else 0
+            now = db.now_ts()
+            row = conn.execute(
+                "SELECT id FROM devices WHERE user_id = ? AND id = ?", (user["id"], device_id)
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    "INSERT INTO devices(user_id, id, uuid, conns, last_seen, created_at, updated_at)"
+                    " VALUES(?,?,?,?,?,?,?)",
+                    (user["id"], device_id, device_uuid[:256], conn_count, now, now, now),
+                )
+            else:
+                conn.execute(
+                    "UPDATE devices SET last_seen = ?, conns = ?,"
+                    " uuid = CASE WHEN ? != '' THEN ? ELSE uuid END, updated_at = ?"
+                    " WHERE user_id = ? AND id = ?",
+                    (now, conn_count, device_uuid[:256], device_uuid[:256], now, user["id"], device_id),
+                )
+            conn.commit()
+            return json_response({})
+        finally:
+            conn.close()
+
+    def devices_deploy(self, req: Request) -> Response:
+        body = self._json(req)
+        device_id = str(body.get("id") or "").strip()
+        device_uuid = str(body.get("uuid") or "").strip()
+        if not device_id:
+            return json_response({"result": "ID_INVALID"})
+        header = req.headers.get("authorization", "")
+        if header.lower().startswith("bearer "):
+            conn = self._db()
+            try:
+                try:
+                    user = self._auth(conn, req)
+                except ApiError:
+                    user = None
+                if user is not None:
+                    now = db.now_ts()
+                    exists = conn.execute(
+                        "SELECT 1 FROM devices WHERE user_id = ? AND id = ?", (user["id"], device_id)
+                    ).fetchone()
+                    if exists is None:
+                        conn.execute(
+                            "INSERT INTO devices(user_id, id, uuid, created_at, updated_at) VALUES(?,?,?,?,?)",
+                            (user["id"], device_id, device_uuid[:256], now, now),
+                        )
+                        conn.commit()
+            finally:
+                conn.close()
+        return json_response({"result": "OK"})
+
+    # ------------------------------------------------------------------ registration
+
+    def register_send_code(self, req: Request) -> Response:
+        body = self._json(req)
+        email = normalize_email(body.get("email"))
+        self._validate_register_email(email)
+        token = self._turnstile_token(body)
+        if turnstile.turnstile_required(self.cfg) and not turnstile.verify_turnstile(self.cfg, token, req.client_ip):
+            raise ApiError(400, "人机验证失败，请刷新后重试")
+        conn = self._db()
+        try:
+            if db.user_by_email(conn, email) is not None:
+                raise ApiError(409, "该邮箱已注册，请直接登录")
+            now = db.now_ts()
+            last = conn.execute(
+                "SELECT created_at FROM email_codes WHERE email = ? AND purpose = 'register'"
+                " ORDER BY id DESC LIMIT 1",
+                (email,),
+            ).fetchone()
+            cooldown = self.cfg.email_code_cooldown
+            if last is not None and now - last["created_at"] < cooldown:
+                wait = cooldown - (now - last["created_at"])
+                raise ApiError(429, f"发送过于频繁，请 {wait} 秒后再试")
+            ip_count = conn.execute(
+                "SELECT COUNT(*) AS c FROM email_codes WHERE ip = ? AND created_at > ?",
+                (req.client_ip, now - 3600),
+            ).fetchone()["c"]
+            if ip_count >= 30:
+                raise ApiError(429, "请求过于频繁，请稍后再试")
+            code = security.new_email_code()
+            salt = secrets.token_hex(8)
+            conn.execute(
+                "UPDATE email_codes SET consumed = 1 WHERE email = ? AND purpose = 'register' AND consumed = 0",
+                (email,),
+            )
+            conn.execute(
+                "INSERT INTO email_codes(email, purpose, salt, code_hash, expires_at, ip, created_at)"
+                " VALUES(?,?,?,?,?,?,?)",
+                (
+                    email, "register", salt, security.hash_email_code(salt, email, code),
+                    now + self.cfg.email_code_ttl, req.client_ip, now,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        try:
+            mailer.send_register_code(self.cfg, email, code)
+        except mailer.MailError:
+            raise ApiError(503, "验证码邮件发送失败，请稍后重试")
+        payload: Dict[str, Any] = {"ok": True, "expires_in": self.cfg.email_code_ttl}
+        if self.cfg.dev_mode and not mailer.smtp_configured(self.cfg):
+            payload["dev_code"] = code
+        return json_response(payload)
+
+    def register(self, req: Request) -> Response:
+        body = self._json(req)
+        email = normalize_email(body.get("email"))
+        code = str(body.get("code") or "").strip()
+        password = str(body.get("password") or "")
+        invite_code = str(body.get("invite_code") or "").strip().upper()
+        username_in = str(body.get("username") or "").strip()
+        self._validate_register_email(email)
+        if not code:
+            raise ApiError(400, "请输入邮箱验证码")
+        if len(password) < self.cfg.password_min_length:
+            raise ApiError(400, f"密码长度至少 {self.cfg.password_min_length} 位")
+        if len(password) > 128:
+            raise ApiError(400, "密码过长")
+        if not invite_code:
+            raise ApiError(400, "请输入邀请码")
+        if username_in and not USERNAME_RE.match(username_in):
+            raise ApiError(400, "用户名仅支持 3–20 位字母、数字、下划线、点或短横线")
+
+        conn = self._db()
+        try:
+            if db.user_by_email(conn, email) is not None:
+                raise ApiError(409, "该邮箱已注册，请直接登录")
+            now = db.now_ts()
+            code_row = conn.execute(
+                "SELECT * FROM email_codes WHERE email = ? AND purpose = 'register' AND consumed = 0"
+                " ORDER BY id DESC LIMIT 1",
+                (email,),
+            ).fetchone()
+            if code_row is None:
+                raise ApiError(400, "请先获取邮箱验证码")
+            if code_row["expires_at"] < now:
+                raise ApiError(400, "验证码已过期，请重新获取")
+            if code_row["attempts"] >= self.cfg.email_code_max_attempts:
+                raise ApiError(400, "验证码错误次数过多，请重新获取")
+            calc = security.hash_email_code(code_row["salt"], email, code)
+            if not hmac.compare_digest(calc, code_row["code_hash"]):
+                conn.execute(
+                    "UPDATE email_codes SET attempts = attempts + 1 WHERE id = ?", (code_row["id"],)
+                )
+                conn.commit()
+                remaining = self.cfg.email_code_max_attempts - (code_row["attempts"] + 1)
+                suffix = f"，还可重试 {remaining} 次" if remaining > 0 else "，请重新获取"
+                raise ApiError(400, f"验证码不正确{suffix}")
+
+            token = self._turnstile_token(body)
+            if turnstile.turnstile_required(self.cfg) and not turnstile.verify_turnstile(self.cfg, token, req.client_ip):
+                raise ApiError(400, "人机验证失败，请刷新后重试")
+
+            invite = conn.execute(
+                "SELECT * FROM invite_codes WHERE code = ? COLLATE NOCASE", (invite_code,)
+            ).fetchone()
+            if (
+                invite is None
+                or invite["disabled"]
+                or invite["used_count"] >= invite["max_uses"]
+                or (invite["expires_at"] is not None and invite["expires_at"] <= now)
+            ):
+                raise ApiError(400, "邀请码无效、已停用或已用完")
+
+            if username_in:
+                clash = conn.execute(
+                    "SELECT id FROM users WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE",
+                    (username_in, username_in),
+                ).fetchone()
+                if clash is not None:
+                    raise ApiError(409, "用户名已被占用")
+                username = username_in
+            else:
+                username = self._derive_username(conn, email)
+
+            password_hash = security.hash_password(password)
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                cur = conn.execute(
+                    "UPDATE invite_codes SET used_count = used_count + 1"
+                    " WHERE code = ? COLLATE NOCASE AND disabled = 0 AND used_count < max_uses",
+                    (invite_code,),
+                )
+                if cur.rowcount != 1:
+                    raise ApiError(400, "邀请码无效、已停用或已用完")
+                cur = conn.execute(
+                    "UPDATE email_codes SET consumed = 1 WHERE id = ? AND consumed = 0",
+                    (code_row["id"],),
+                )
+                if cur.rowcount != 1:
+                    raise ApiError(400, "验证码已被使用，请重新获取")
+                cur = conn.execute(
+                    "INSERT INTO users(username, email, password_hash, status, is_admin, created_at, updated_at)"
+                    " VALUES(?,?,?,?,?,?,?)",
+                    (username, email, password_hash, 1, 0, now, now),
+                )
+                new_user_id = cur.lastrowid
+                conn.execute(
+                    "INSERT INTO invite_redemptions(code, user_id, redeemed_at) VALUES(?,?,?)",
+                    (invite["code"], new_user_id, now),
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            new_user = conn.execute("SELECT * FROM users WHERE id = ?", (new_user_id,)).fetchone()
+            return json_response({"ok": True, "user": self._user_payload(new_user)}, 201)
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------ console (authenticated)
+
+    def console_devices(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            rows = conn.execute(
+                "SELECT * FROM devices WHERE user_id = ?"
+                " ORDER BY (last_seen IS NULL), last_seen DESC, id ASC",
+                (user["id"],),
+            ).fetchall()
+            now = db.now_ts()
+            devices = [self._device_json(r, now) for r in rows]
+            return json_response({"devices": devices, "server_time": now})
+        finally:
+            conn.close()
+
+    def account_profile(self, req: Request) -> Response:
+        body = self._json(req)
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            updates: Dict[str, Any] = {}
+            if "display_name" in body:
+                display_name = str(body.get("display_name") or "").strip()
+                if len(display_name) > 40:
+                    raise ApiError(400, "昵称最长 40 个字符")
+                updates["display_name"] = display_name
+            if "avatar" in body:
+                avatar = str(body.get("avatar") or "").strip()
+                if avatar and not re.match(r"^https?://", avatar):
+                    raise ApiError(400, "头像链接必须以 http:// 或 https:// 开头")
+                if len(avatar) > 500:
+                    raise ApiError(400, "头像链接过长")
+                updates["avatar"] = avatar
+            if updates:
+                sets = ", ".join(f"{key} = ?" for key in updates)
+                conn.execute(
+                    f"UPDATE users SET {sets}, updated_at = ? WHERE id = ?",
+                    (*updates.values(), db.now_ts(), user["id"]),
+                )
+                conn.commit()
+            fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+            return json_response({"ok": True, "user": self._user_payload(fresh)})
+        finally:
+            conn.close()
+
+    def account_password(self, req: Request) -> Response:
+        body = self._json(req)
+        old_password = str(body.get("old_password") or "")
+        new_password = str(body.get("new_password") or "")
+        if not old_password or not new_password:
+            raise ApiError(400, "请填写当前密码和新密码")
+        if len(new_password) < self.cfg.password_min_length:
+            raise ApiError(400, f"新密码长度至少 {self.cfg.password_min_length} 位")
+        if len(new_password) > 128:
+            raise ApiError(400, "新密码过长")
+        if new_password == old_password:
+            raise ApiError(400, "新密码不能与当前密码相同")
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            if not security.verify_password(
+                old_password, user["password_hash"], user["password_scheme"], user["legacy_salt"]
+            ):
+                raise ApiError(400, "当前密码不正确")
+            now = db.now_ts()
+            conn.execute(
+                "UPDATE users SET password_hash = ?, password_scheme = 'pbkdf2_sha256',"
+                " legacy_salt = '', updated_at = ? WHERE id = ?",
+                (security.hash_password(new_password), now, user["id"]),
+            )
+            conn.execute(
+                "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+                (user["id"], user["session_token_hash"]),
+            )
+            conn.commit()
+            return json_response({"ok": True})
+        finally:
+            conn.close()
+
+    def account_invite_codes(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            now = db.now_ts()
+            rows = conn.execute(
+                "SELECT * FROM invite_codes WHERE owner_user_id = ? ORDER BY created_at DESC",
+                (user["id"],),
+            ).fetchall()
+            return json_response({"codes": [self._invite_json(r, now) for r in rows]})
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------ admin
+
+    def admin_users(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            rows = conn.execute(
+                "SELECT u.*,"
+                " (SELECT COUNT(*) FROM devices d WHERE d.user_id = u.id) AS device_count,"
+                " (SELECT MAX(d.last_seen) FROM devices d WHERE d.user_id = u.id) AS last_seen"
+                " FROM users u ORDER BY u.id ASC"
+            ).fetchall()
+            now = db.now_ts()
+            users = [
+                {
+                    "id": r["id"],
+                    "username": r["username"],
+                    "email": r["email"],
+                    "display_name": r["display_name"],
+                    "avatar": r["avatar"],
+                    "status": r["status"],
+                    "is_admin": bool(r["is_admin"]),
+                    "created_at": r["created_at"],
+                    "device_count": r["device_count"],
+                    "last_seen": r["last_seen"],
+                    "online": bool(r["last_seen"] is not None and now - r["last_seen"] <= self.cfg.online_window),
+                }
+                for r in rows
+            ]
+            return json_response({"users": users, "server_time": now})
+        finally:
+            conn.close()
+
+    def _load_target_user(self, conn, user_id: str):
+        try:
+            uid = int(user_id)
+        except (TypeError, ValueError):
+            raise ApiError(400, "用户不存在")
+        target = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        if target is None:
+            raise ApiError(404, "用户不存在")
+        return target
+
+    def admin_user_status(self, req: Request, user_id: str) -> Response:
+        body = self._json(req)
+        status = body.get("status")
+        if status not in (0, 1):
+            raise ApiError(400, "状态值无效")
+        conn = self._db()
+        try:
+            admin = self._require_admin(conn, req)
+            target = self._load_target_user(conn, user_id)
+            if target["id"] == admin["id"] and status == 0:
+                raise ApiError(400, "不能禁用当前登录的管理员账号")
+            conn.execute(
+                "UPDATE users SET status = ?, updated_at = ? WHERE id = ?",
+                (status, db.now_ts(), target["id"]),
+            )
+            if status == 0:
+                conn.execute("DELETE FROM sessions WHERE user_id = ?", (target["id"],))
+            conn.commit()
+            return json_response({"ok": True})
+        finally:
+            conn.close()
+
+    def admin_user_password(self, req: Request, user_id: str) -> Response:
+        body = self._json(req)
+        password = str(body.get("password") or "")
+        if len(password) < self.cfg.password_min_length:
+            raise ApiError(400, f"密码长度至少 {self.cfg.password_min_length} 位")
+        if len(password) > 128:
+            raise ApiError(400, "密码过长")
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            target = self._load_target_user(conn, user_id)
+            conn.execute(
+                "UPDATE users SET password_hash = ?, password_scheme = 'pbkdf2_sha256',"
+                " legacy_salt = '', updated_at = ? WHERE id = ?",
+                (security.hash_password(password), db.now_ts(), target["id"]),
+            )
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (target["id"],))
+            conn.commit()
+            return json_response({"ok": True})
+        finally:
+            conn.close()
+
+    def admin_user_admin(self, req: Request, user_id: str) -> Response:
+        body = self._json(req)
+        is_admin = body.get("is_admin")
+        if not isinstance(is_admin, bool):
+            raise ApiError(400, "参数无效")
+        conn = self._db()
+        try:
+            admin = self._require_admin(conn, req)
+            target = self._load_target_user(conn, user_id)
+            if target["id"] == admin["id"] and not is_admin:
+                raise ApiError(400, "不能取消自己的管理员权限")
+            if not is_admin:
+                admins = conn.execute(
+                    "SELECT COUNT(*) AS c FROM users WHERE is_admin = 1 AND status != 0"
+                ).fetchone()["c"]
+                if admins <= 1:
+                    raise ApiError(400, "至少需要保留一名管理员")
+            conn.execute(
+                "UPDATE users SET is_admin = ?, updated_at = ? WHERE id = ?",
+                (1 if is_admin else 0, db.now_ts(), target["id"]),
+            )
+            conn.commit()
+            return json_response({"ok": True})
+        finally:
+            conn.close()
+
+    def admin_devices(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            rows = conn.execute(
+                "SELECT d.*, u.username, u.email, u.display_name"
+                " FROM devices d JOIN users u ON u.id = d.user_id"
+                " ORDER BY (d.last_seen IS NULL), d.last_seen DESC, d.id ASC"
+            ).fetchall()
+            now = db.now_ts()
+            devices = []
+            for r in rows:
+                owner = {
+                    "user_id": r["user_id"],
+                    "username": r["username"],
+                    "email": r["email"],
+                    "display_name": r["display_name"],
+                }
+                devices.append(self._device_json(r, now, owner))
+            return json_response({"devices": devices, "server_time": now})
+        finally:
+            conn.close()
+
+    def admin_invite_codes(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            now = db.now_ts()
+            rows = conn.execute(
+                "SELECT i.*, u.username AS owner_username, u.email AS owner_email"
+                " FROM invite_codes i LEFT JOIN users u ON u.id = i.owner_user_id"
+                " ORDER BY i.created_at DESC, i.code ASC"
+            ).fetchall()
+            codes = []
+            for r in rows:
+                owner = {
+                    "owner_username": r["owner_username"],
+                    "owner_email": r["owner_email"],
+                }
+                codes.append(self._invite_json(r, now, owner))
+            return json_response({"codes": codes})
+        finally:
+            conn.close()
+
+    def admin_invite_create(self, req: Request) -> Response:
+        body = self._json(req)
+        note = str(body.get("note") or "").strip()[:100]
+        try:
+            max_uses = int(body.get("max_uses") or 1)
+        except (TypeError, ValueError):
+            raise ApiError(400, "最大使用次数无效")
+        if max_uses < 1 or max_uses > 10000:
+            raise ApiError(400, "最大使用次数需在 1–10000 之间")
+        try:
+            count = int(body.get("count") or 1)
+        except (TypeError, ValueError):
+            raise ApiError(400, "生成数量无效")
+        if count < 1 or count > 20:
+            raise ApiError(400, "一次最多生成 20 个邀请码")
+        owner_user_id = body.get("owner_user_id")
+        if owner_user_id in ("", None):
+            owner_user_id = None
+        elif not isinstance(owner_user_id, int):
+            try:
+                owner_user_id = int(owner_user_id)
+            except (TypeError, ValueError):
+                raise ApiError(400, "归属用户无效")
+        expires_in_days = body.get("expires_in_days")
+        expires_at = None
+        if expires_in_days not in (None, ""):
+            try:
+                days = int(expires_in_days)
+            except (TypeError, ValueError):
+                raise ApiError(400, "有效期无效")
+            if days < 1 or days > 3650:
+                raise ApiError(400, "有效期需在 1–3650 天之间")
+            expires_at = db.now_ts() + days * 86400
+        conn = self._db()
+        try:
+            admin = self._require_admin(conn, req)
+            if owner_user_id is not None:
+                self._load_target_user(conn, str(owner_user_id))
+            now = db.now_ts()
+            created: List[str] = []
+            for _ in range(count):
+                for _attempt in range(20):
+                    code = security.new_invite_code()
+                    try:
+                        conn.execute(
+                            "INSERT INTO invite_codes(code, owner_user_id, created_by, note, max_uses,"
+                            " expires_at, created_at) VALUES(?,?,?,?,?,?,?)",
+                            (code, owner_user_id, admin["id"], note, max_uses, expires_at, now),
+                        )
+                        created.append(code)
+                        break
+                    except Exception:
+                        continue
+            conn.commit()
+            rows = []
+            for code in created:
+                row = conn.execute(
+                    "SELECT i.*, u.username AS owner_username, u.email AS owner_email"
+                    " FROM invite_codes i LEFT JOIN users u ON u.id = i.owner_user_id WHERE i.code = ?",
+                    (code,),
+                ).fetchone()
+                if row is not None:
+                    rows.append(
+                        self._invite_json(
+                            row, now,
+                            {"owner_username": row["owner_username"], "owner_email": row["owner_email"]},
+                        )
+                    )
+            return json_response({"ok": True, "codes": rows}, 201)
+        finally:
+            conn.close()
+
+    def admin_invite_disable(self, req: Request, code: str) -> Response:
+        body = self._json(req)
+        disabled = body.get("disabled")
+        if not isinstance(disabled, bool):
+            raise ApiError(400, "参数无效")
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            cur = conn.execute(
+                "UPDATE invite_codes SET disabled = ? WHERE code = ? COLLATE NOCASE",
+                (1 if disabled else 0, code),
+            )
+            if cur.rowcount == 0:
+                raise ApiError(404, "邀请码不存在")
+            conn.commit()
+            return json_response({"ok": True})
+        finally:
+            conn.close()
+
+    def admin_invite_delete(self, req: Request, code: str) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            cur = conn.execute(
+                "DELETE FROM invite_codes WHERE code = ? COLLATE NOCASE", (code,)
+            )
+            if cur.rowcount == 0:
+                raise ApiError(404, "邀请码不存在")
+            conn.commit()
+            return json_response({"ok": True})
+        finally:
+            conn.close()

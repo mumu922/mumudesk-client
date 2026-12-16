@@ -1,0 +1,2057 @@
+// MuMuDesk account console — vanilla ES module frontend (no build step).
+
+import { api, ApiError, session, setToken, clearToken, onUnauthorized } from './api.js';
+
+const appEl = document.getElementById('app');
+
+/* ------------------------------------------------------------------ DOM helpers */
+
+function appendChildren(node, child) {
+  if (child === null || child === undefined || child === false) return;
+  if (Array.isArray(child)) {
+    child.forEach((c) => appendChildren(node, c));
+    return;
+  }
+  if (child instanceof Node) {
+    node.appendChild(child);
+    return;
+  }
+  node.appendChild(document.createTextNode(String(child)));
+}
+
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  const p = props || {};
+  for (const [key, value] of Object.entries(p)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'class') el.className = value;
+    else if (key === 'html') el.innerHTML = value;
+    else if (key === 'style' && typeof value === 'object') Object.assign(el.style, value);
+    else if (key === 'dataset') Object.assign(el.dataset, value);
+    else if (key.startsWith('on') && typeof value === 'function') {
+      el.addEventListener(key.slice(2).toLowerCase(), value);
+    } else if (key === 'value') el.value = value;
+    else if (key === 'checked' || key === 'disabled' || key === 'selected' || key === 'autofocus' || key === 'hidden') {
+      el[key] = Boolean(value);
+    } else el.setAttribute(key, value === true ? '' : String(value));
+  }
+  appendChildren(el, children);
+  return el;
+}
+
+const ICONS = {
+  monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
+  book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+  user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  refresh: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"/><path d="M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>',
+  edit: '<path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
+  close: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  menu: '<line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  mail: '<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
+  key: '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
+  ticket: '<path d="M2 9V7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/><line x1="13" y1="5" x2="13" y2="19"/>',
+  info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
+  search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+  arrowRight: '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  chevronRight: '<polyline points="9 18 15 12 9 6"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+  power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
+  userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>',
+};
+
+function icon(name, size = 18) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+  return tpl.content.firstChild;
+}
+
+function avatarBox(user, size = 36, extraClass = '') {
+  const display = String(
+    (user && (user.display_name || user.name || user.username || user.email)) || 'M'
+  ).trim();
+  const letter = (display.charAt(0) || 'M').toUpperCase();
+  const box = h('span', {
+    class: `avatar-box ${extraClass}`,
+    style: { width: `${size}px`, height: `${size}px`, fontSize: `${Math.round(size * 0.42)}px` },
+  });
+  const avatar = user && user.avatar ? String(user.avatar) : '';
+  if (/^https?:\/\//i.test(avatar)) {
+    const img = h('img', { class: 'avatar-img', src: avatar, alt: '', loading: 'lazy' });
+    img.addEventListener('error', () => {
+      img.remove();
+      box.textContent = letter;
+    }, { once: true });
+    box.appendChild(img);
+  } else {
+    box.textContent = letter;
+  }
+  return box;
+}
+
+function formatId(id) {
+  const s = String(id || '');
+  if (/^\d{6,}$/.test(s)) return s.replace(/(\d{3})(?=\d)/g, '$1 ');
+  return s;
+}
+
+function fullTime(ts) {
+  if (!ts) return '—';
+  const d = new Date(Number(ts) * 1000);
+  if (Number.isNaN(d.getTime())) return '—';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function relTime(ts) {
+  if (!ts) return '暂无记录';
+  const diff = Math.max(0, Date.now() / 1000 - Number(ts));
+  if (diff < 60) return '刚刚';
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)} 天前`;
+  return fullTime(ts);
+}
+
+const ERROR_TEXT = {
+  'Wrong username or password': '邮箱或密码错误',
+  'Invalid token': '登录状态已失效，请重新登录',
+  'Account disabled': '账号已被禁用，请联系管理员',
+};
+
+function errText(err) {
+  const msg = (err && err.message) || '';
+  return ERROR_TEXT[msg] || msg || '操作失败，请稍后重试';
+}
+
+function toast(message, type = 'ok') {
+  const container = document.getElementById('toasts');
+  if (!container) return;
+  const el = h('div', { class: `toast ${type === 'ok' ? '' : type}` }, message);
+  container.appendChild(el);
+  setTimeout(() => el.classList.add('out'), 2800);
+  setTimeout(() => el.remove(), 3150);
+}
+
+async function copyText(text, okMessage = '已复制') {
+  const value = String(text || '');
+  if (!value) return;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(value);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    toast(okMessage);
+  } catch (_) {
+    toast('复制失败，请手动选择复制', 'error');
+  }
+}
+
+function setButtonBusy(btn, busy, idleText, busyText, idleIcon) {
+  if (!btn) return;
+  if (busy) {
+    if (!btn.dataset.idleText) btn.dataset.idleText = idleText || '';
+    if (!btn.dataset.idleIcon) btn.dataset.idleIcon = idleIcon || '';
+    btn.disabled = true;
+    const light = btn.classList.contains('btn-primary') || btn.classList.contains('btn-danger-solid');
+    btn.replaceChildren(
+      h('span', { class: `spinner ${light ? 'light' : ''}` }),
+      document.createTextNode(busyText || '处理中…')
+    );
+  } else {
+    btn.disabled = false;
+    const text = idleText || btn.dataset.idleText || '确定';
+    const iconName = idleIcon || btn.dataset.idleIcon || '';
+    const nodes = [];
+    if (iconName) nodes.push(icon(iconName, 15));
+    nodes.push(document.createTextNode(text));
+    btn.replaceChildren(...nodes);
+  }
+}
+
+function showAlert(el, message) {
+  if (!message) {
+    el.hidden = true;
+    el.replaceChildren();
+    return;
+  }
+  el.hidden = false;
+  el.replaceChildren(icon('alert', 16), h('span', {}, message));
+}
+
+function loadingBlock(text) {
+  return h('div', { class: 'loading-block', role: 'status' }, h('span', { class: 'spinner' }), text);
+}
+
+function errorBlock(text, onRetry) {
+  const alert = h('div', { class: 'alert alert-error', style: { marginBottom: onRetry ? '12px' : '0' } }, icon('alert', 16), h('span', {}, text));
+  return h('div', { class: 'card card-pad' }, alert,
+    onRetry ? h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: onRetry }, icon('refresh', 14), '重试') : null);
+}
+
+function passwordInput(props) {
+  const input = h('input', {
+    class: 'input input-icon-left input-icon-right',
+    type: 'password',
+    ...props,
+  });
+  const eye = h('button', { class: 'pw-toggle', type: 'button', 'aria-label': '显示密码', title: '显示密码' }, icon('eye', 18));
+  eye.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    eye.replaceChildren(icon(show ? 'eyeOff' : 'eye', 18));
+    eye.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+    eye.title = show ? '隐藏密码' : '显示密码';
+    input.focus();
+  });
+  return { input, eye };
+}
+
+/* ------------------------------------------------------------------ modal helpers */
+
+function openModal({ icon: iconName = 'info', title, subtitle, body, footer, onClose, maxWidth = 460 }) {
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  const close = () => {
+    if (!scrim.isConnected) return;
+    scrim.remove();
+    document.removeEventListener('keydown', onKey);
+    if (typeof onClose === 'function') onClose();
+  };
+  const modalEl = h('div', {
+    class: 'modal',
+    role: 'dialog',
+    'aria-modal': 'true',
+    style: { maxWidth: `${maxWidth}px` },
+  },
+    h('div', { class: 'modal-head' },
+      h('div', { class: 'modal-icon' }, icon(iconName, 20)),
+      h('div', { class: 'modal-heading' },
+        h('h3', { class: 'modal-title' }, title),
+        subtitle ? h('p', { class: 'modal-sub' }, subtitle) : null,
+      ),
+      h('button', { class: 'icon-btn modal-close', type: 'button', 'aria-label': '关闭', onclick: () => close() }, icon('close', 16)),
+    ),
+    h('div', { class: 'modal-body' }, body),
+    footer && footer.length ? h('div', { class: 'modal-actions' }, footer) : null,
+  );
+  const scrim = h('div', {
+    class: 'modal-scrim',
+    onclick: (e) => {
+      if (e.target === scrim) close();
+    },
+  }, modalEl);
+  document.body.appendChild(scrim);
+  document.addEventListener('keydown', onKey);
+  return { close, modal: modalEl };
+}
+
+function confirmDialog({ title, message, confirmText = '确定', cancelText = '取消', danger = false }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      modal.close();
+      resolve(value);
+    };
+    const modal = openModal({
+      icon: danger ? 'alert' : 'info',
+      title,
+      body: h('p', { class: 'modal-text' }, message),
+      footer: [
+        h('button', { class: 'btn btn-outline', type: 'button', onclick: () => finish(false) }, cancelText),
+        h('button', { class: `btn ${danger ? 'btn-danger-solid' : 'btn-primary'}`, type: 'button', onclick: () => finish(true) }, confirmText),
+      ],
+      onClose: () => {
+        if (!settled) {
+          settled = true;
+          resolve(false);
+        }
+      },
+    });
+  });
+}
+
+function connectionGuideModal({ iconName = 'monitor', title, subtitle, id, rows = [] }) {
+  openModal({
+    icon: iconName,
+    title,
+    subtitle,
+    body: [
+      h('div', { class: 'detail-id-box' },
+        h('div', { class: 'detail-id-label' }, '设备 ID'),
+        h('div', { class: 'detail-id-value' }, formatId(id)),
+        h('button', { class: 'btn btn-primary', type: 'button', onclick: () => copyText(id, '已复制设备 ID') }, icon('copy', 15), '复制设备 ID'),
+      ),
+      rows.length
+        ? h('div', { class: 'detail-grid' }, rows.map((r) => h('div', { class: 'detail-item' },
+            h('span', { class: 'detail-label' }, r.label),
+            h('span', { class: 'detail-value' }, r.value),
+          )))
+        : null,
+      h('div', { class: 'steps-box' },
+        h('div', { class: 'steps-title' }, icon('link', 15), '如何连接这台设备'),
+        h('ol', { class: 'steps' },
+          h('li', {}, '打开 MuMuDesk 客户端，进入首页「远程控制」。'),
+          h('li', {}, '在「连接到另一台设备」输入上面的设备 ID。'),
+          h('li', {}, '点击「连接」，输入对方密码或等待对方确认。'),
+        ),
+        h('p', { class: 'steps-note' }, '如果对方离线，请先确认对方已开机并启动 MuMuDesk 服务。'),
+      ),
+    ],
+  });
+}
+
+/* ------------------------------------------------------------------ router state */
+
+let cleanupFns = [];
+function addCleanup(fn) {
+  cleanupFns.push(fn);
+}
+function runCleanup() {
+  const fns = cleanupFns;
+  cleanupFns = [];
+  fns.forEach((fn) => {
+    try {
+      fn();
+    } catch (_) {
+      /* ignore cleanup errors */
+    }
+  });
+}
+
+function normalizePath(pathname) {
+  let p = pathname || '/';
+  if (p.length > 1) p = p.replace(/\/+$/, '');
+  return p || '/';
+}
+
+let renderSeq = 0;
+
+function navigate(path, { replace = false } = {}) {
+  if (replace) history.replaceState(null, '', path);
+  else history.pushState(null, '', path);
+  render();
+}
+
+window.addEventListener('popstate', () => render());
+
+/* ------------------------------------------------------------------ auth helpers & pages */
+
+function hostFromConfig() {
+  try {
+    return new URL(session.config && session.config.public_url).host;
+  } catch (_) {
+    return 'desk.521015.xyz';
+  }
+}
+
+function authBrand() {
+  const feature = (iconName, title, desc) => h('div', { class: 'brand-feature' },
+    h('div', { class: 'brand-feature-icon' }, icon(iconName, 18)),
+    h('div', {},
+      h('div', { class: 'brand-feature-title' }, title),
+      h('div', { class: 'brand-feature-desc' }, desc),
+    ),
+  );
+  return h('section', { class: 'brand-panel' },
+    h('div', { class: 'brand-top' },
+      h('div', { class: 'brand-logo' }, h('img', { src: '/assets/icon.svg', alt: 'MuMuDesk' })),
+      h('div', { class: 'brand-heading' },
+        h('h1', {}, 'MuMuDesk'),
+        h('p', { class: 'brand-tag' }, '登录账号，让常用设备跟着你走'),
+      ),
+    ),
+    h('div', { class: 'brand-features' },
+      feature('monitor', '我的设备', '登录该账号的电脑自动出现在设备卡片里，在线状态一目了然。'),
+      feature('book', '地址簿同步', '与 MuMuDesk 客户端共享同一份地址簿，网页和客户端实时同步。'),
+      feature('shield', '安全远控', '复用 RustDesk 端到端加密与自有中转服务。'),
+    ),
+    h('div', { class: 'brand-foot' },
+      h('span', { class: 'brand-foot-chip' }, icon('globe', 14), `账号服务 ${hostFromConfig()}`),
+    ),
+  );
+}
+
+function buildAuthPage(cardChildren) {
+  return h('div', { class: 'auth-page' },
+    h('div', { class: 'auth-wrap' },
+      authBrand(),
+      h('section', { class: 'auth-card' }, cardChildren),
+    ),
+  );
+}
+
+function isValidEmail(email) {
+  return /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email);
+}
+
+function domainAllowed(email, domains) {
+  const domain = String(email).split('@').pop().toLowerCase();
+  return domains.includes(domain);
+}
+
+async function renderLogin(root) {
+  document.title = '登录 · MuMuDesk 控制台';
+  const params = new URLSearchParams(location.search);
+  const prefillEmail = params.get('email') || '';
+  let busy = false;
+
+  const errorBox = h('div', { class: 'alert alert-error', hidden: true });
+  const setError = (message) => showAlert(errorBox, message);
+
+  const emailInput = h('input', {
+    class: 'input input-icon-left',
+    type: 'email',
+    id: 'login-email',
+    name: 'email',
+    placeholder: 'name@gmail.com',
+    autocomplete: 'username',
+    spellcheck: 'false',
+    value: prefillEmail,
+    oninput: () => { if (!errorBox.hidden) setError(''); },
+  });
+  const pw = passwordInput({
+    id: 'login-password',
+    name: 'password',
+    placeholder: '请输入密码',
+    autocomplete: 'current-password',
+    oninput: () => { if (!errorBox.hidden) setError(''); },
+  });
+  const submitBtn = h('button', { class: 'btn btn-primary btn-block btn-lg', type: 'submit' }, '登录');
+
+  const submit = async () => {
+    if (busy) return;
+    const email = emailInput.value.trim();
+    const password = pw.input.value;
+    if (!email) { setError('请输入邮箱'); emailInput.focus(); return; }
+    if (!password) { setError('请输入密码'); pw.input.focus(); return; }
+    setError('');
+    busy = true;
+    setButtonBusy(submitBtn, true, '登录', '登录中…');
+    try {
+      const resp = await api('POST', '/api/login', {
+        username: email,
+        password,
+        id: '',
+        uuid: '',
+        autoLogin: true,
+        type: 'account',
+        deviceInfo: {},
+      }, { auth: false });
+      if (!resp || resp.type !== 'access_token' || !resp.access_token) {
+        throw new ApiError(0, '登录失败：服务器返回了异常数据');
+      }
+      setToken(resp.access_token);
+      session.user = await api('POST', '/api/currentUser', { id: '', uuid: '' }, { skipUnauthorized: true });
+      toast('登录成功');
+      navigate('/');
+    } catch (err) {
+      setError(errText(err));
+      busy = false;
+      setButtonBusy(submitBtn, false, '登录');
+    }
+  };
+
+  const form = h('form', {
+    class: 'auth-form',
+    novalidate: true,
+    onsubmit: (e) => {
+      e.preventDefault();
+      submit();
+    },
+  },
+    h('div', { class: 'field' },
+      h('label', { class: 'field-label', for: 'login-email' }, '邮箱'),
+      h('div', { class: 'input-wrap' },
+        h('span', { class: 'input-icon' }, icon('mail', 18)),
+        emailInput,
+      ),
+    ),
+    h('div', { class: 'field' },
+      h('label', { class: 'field-label', for: 'login-password' }, '密码'),
+      h('div', { class: 'input-wrap' },
+        h('span', { class: 'input-icon' }, icon('lock', 18)),
+        pw.input,
+        pw.eye,
+      ),
+    ),
+    errorBox,
+    h('div', { class: 'auth-actions' }, submitBtn),
+  );
+
+  root.replaceChildren(buildAuthPage([
+    h('div', { class: 'auth-head' },
+      h('div', { class: 'auth-title-row' },
+        h('div', {},
+          h('h2', { class: 'auth-title' }, '登录 MuMuDesk'),
+          h('p', { class: 'auth-sub' }, '使用注册邮箱和密码登录控制台'),
+        ),
+        h('div', { class: 'auth-badge' }, icon('lock', 20)),
+      ),
+    ),
+    form,
+    h('div', { class: 'auth-divider' }),
+    h('div', { class: 'auth-switch' },
+      h('span', {}, '还没有账号？'),
+      h('a', {
+        href: '/register',
+        onclick: (e) => {
+          e.preventDefault();
+          navigate('/register');
+        },
+      }, '立即注册'),
+    ),
+  ]));
+
+  if (prefillEmail) {
+    pw.input.focus();
+  } else {
+    emailInput.focus();
+  }
+}
+
+async function renderRegister(root) {
+  document.title = '注册 · MuMuDesk 控制台';
+  const cfg = session.config || {};
+  const siteKey = cfg.turnstile_site_key || '';
+  const turnstileRequired = Boolean(cfg.turnstile_required) && Boolean(siteKey);
+  const domains = Array.isArray(cfg.register_domains) && cfg.register_domains.length
+    ? cfg.register_domains
+    : ['gmail.com', 'qq.com'];
+  const minLen = Number(cfg.password_min_length) || 8;
+
+  let busy = false;
+  let sending = false;
+  let cooldown = 0;
+  let cooldownTimer = null;
+  let widgetId = null;
+  let turnstileToken = '';
+  let cancelled = false;
+
+  addCleanup(() => {
+    cancelled = true;
+    if (cooldownTimer) clearInterval(cooldownTimer);
+  });
+
+  const errorBox = h('div', { class: 'alert alert-error', hidden: true });
+  const setError = (message) => showAlert(errorBox, message);
+  const clearError = () => { if (!errorBox.hidden) setError(''); };
+  const devHint = h('div', { class: 'dev-hint', hidden: true });
+
+  const emailInput = h('input', {
+    class: 'input input-icon-left',
+    type: 'email',
+    id: 'reg-email',
+    name: 'email',
+    placeholder: `name@${domains[0]}`,
+    autocomplete: 'email',
+    spellcheck: 'false',
+    oninput: clearError,
+  });
+  const codeInput = h('input', {
+    class: 'input input-icon-left',
+    type: 'text',
+    id: 'reg-code',
+    name: 'code',
+    placeholder: '6 位验证码',
+    inputmode: 'numeric',
+    maxlength: '6',
+    autocomplete: 'one-time-code',
+    oninput: clearError,
+  });
+  const sendBtn = h('button', { class: 'btn btn-outline send-code-btn', type: 'button' }, '获取验证码');
+  const pw = passwordInput({
+    id: 'reg-password',
+    name: 'password',
+    placeholder: `至少 ${minLen} 位`,
+    autocomplete: 'new-password',
+    oninput: clearError,
+  });
+  const confirmPw = passwordInput({
+    id: 'reg-confirm',
+    name: 'confirm',
+    placeholder: '再次输入密码',
+    autocomplete: 'new-password',
+    oninput: clearError,
+  });
+  const inviteInput = h('input', {
+    class: 'input input-icon-left',
+    type: 'text',
+    id: 'reg-invite',
+    name: 'invite_code',
+    placeholder: 'MUMU-XXXX-XXXX',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    oninput: () => {
+      inviteInput.value = inviteInput.value.toUpperCase();
+      clearError();
+    },
+  });
+  const turnstileBox = h('div', { class: 'turnstile-box', id: 'turnstile-box' });
+  const submitBtn = h('button', { class: 'btn btn-primary btn-block btn-lg', type: 'submit' }, icon('userPlus', 17), '注册');
+
+  function paintCooldown() {
+    if (cooldown > 0) {
+      sendBtn.disabled = true;
+      sendBtn.textContent = `${cooldown} 秒后重发`;
+    } else {
+      sendBtn.disabled = false;
+      sendBtn.textContent = '获取验证码';
+    }
+  }
+
+  function startCooldown(seconds) {
+    cooldown = seconds;
+    paintCooldown();
+    if (cooldownTimer) clearInterval(cooldownTimer);
+    cooldownTimer = setInterval(() => {
+      cooldown -= 1;
+      if (cooldown <= 0) {
+        cooldown = 0;
+        clearInterval(cooldownTimer);
+        cooldownTimer = null;
+      }
+      paintCooldown();
+    }, 1000);
+  }
+
+  function resetTurnstile() {
+    turnstileToken = '';
+    if (widgetId !== null && window.turnstile) {
+      try {
+        window.turnstile.reset(widgetId);
+      } catch (_) {
+        /* ignore */
+      }
+    }
+  }
+
+  function mountTurnstile() {
+    if (!siteKey) return;
+    let tries = 0;
+    const attempt = () => {
+      if (cancelled) return;
+      const box = document.getElementById('turnstile-box');
+      if (!box) return;
+      if (window.turnstile && typeof window.turnstile.render === 'function') {
+        try {
+          widgetId = window.turnstile.render(box, {
+            sitekey: siteKey,
+            theme: 'light',
+            language: 'zh-CN',
+            callback: (token) => { turnstileToken = token; if (!errorBox.hidden) clearError(); },
+            'expired-callback': () => { turnstileToken = ''; },
+            'error-callback': () => { turnstileToken = ''; },
+          });
+        } catch (err) {
+          console.warn('Turnstile render failed', err);
+        }
+      } else if (tries++ < 120) {
+        setTimeout(attempt, 150);
+      }
+    };
+    attempt();
+  }
+
+  const checkTurnstile = () => {
+    if (siteKey && cfg.turnstile_required && !turnstileToken) {
+      setError('请先完成下方的人机验证');
+      return false;
+    }
+    return true;
+  };
+
+  sendBtn.addEventListener('click', async () => {
+    if (sending || cooldown > 0) return;
+    const email = emailInput.value.trim().toLowerCase();
+    if (!isValidEmail(email)) { setError('请输入正确的邮箱地址'); emailInput.focus(); return; }
+    if (!domainAllowed(email, domains)) { setError(`仅支持 ${domains.join(' / ')} 邮箱注册`); emailInput.focus(); return; }
+    if (!checkTurnstile()) return;
+    setError('');
+    devHint.hidden = true;
+    sending = true;
+    sendBtn.disabled = true;
+    sendBtn.textContent = '发送中…';
+    try {
+      const resp = await api('POST', '/api/register/send_code', { email, turnstile_token: turnstileToken }, { auth: false });
+      toast('验证码已发送，请查收邮箱');
+      if (resp && resp.dev_code) {
+        devHint.hidden = false;
+        devHint.textContent = `本地开发模式：验证码 ${resp.dev_code}（仅在未配置 SMTP 的调试环境显示）`;
+      }
+      resetTurnstile();
+      startCooldown(60);
+      codeInput.focus();
+    } catch (err) {
+      setError(errText(err));
+      sendBtn.disabled = false;
+      sendBtn.textContent = '获取验证码';
+    } finally {
+      sending = false;
+    }
+  });
+
+  const submit = async () => {
+    if (busy) return;
+    const email = emailInput.value.trim().toLowerCase();
+    const code = codeInput.value.trim();
+    const password = pw.input.value;
+    const confirm = confirmPw.input.value;
+    const invite = inviteInput.value.trim().toUpperCase();
+    if (!email) { setError('请输入邮箱'); emailInput.focus(); return; }
+    if (!isValidEmail(email)) { setError('请输入正确的邮箱地址'); emailInput.focus(); return; }
+    if (!domainAllowed(email, domains)) { setError(`仅支持 ${domains.join(' / ')} 邮箱注册`); emailInput.focus(); return; }
+    if (!/^\d{6}$/.test(code)) { setError('请输入 6 位邮箱验证码'); codeInput.focus(); return; }
+    if (password.length < minLen) { setError(`密码长度至少 ${minLen} 位`); pw.input.focus(); return; }
+    if (password !== confirm) { setError('两次输入的密码不一致'); confirmPw.input.focus(); return; }
+    if (!invite) { setError('请输入邀请码'); inviteInput.focus(); return; }
+    if (!checkTurnstile()) return;
+    setError('');
+    busy = true;
+    setButtonBusy(submitBtn, true, '注册', '注册中…');
+    try {
+      await api('POST', '/api/register', {
+        email,
+        code,
+        password,
+        invite_code: invite,
+        turnstile_token: turnstileToken,
+      }, { auth: false });
+      toast('注册成功，请使用邮箱和密码登录');
+      navigate(`/login?email=${encodeURIComponent(email)}`);
+    } catch (err) {
+      setError(errText(err));
+      resetTurnstile();
+      busy = false;
+      setButtonBusy(submitBtn, false, '注册', undefined, 'userPlus');
+    }
+  };
+
+  const form = h('form', {
+    class: 'auth-form',
+    novalidate: true,
+    onsubmit: (e) => {
+      e.preventDefault();
+      submit();
+    },
+  },
+    h('div', { class: 'field' },
+      h('label', { class: 'field-label', for: 'reg-email' }, '邮箱'),
+      h('div', { class: 'input-wrap' },
+        h('span', { class: 'input-icon' }, icon('mail', 18)),
+        emailInput,
+      ),
+      h('div', { class: 'field-hint' }, `仅支持 ${domains.join(' / ')} 邮箱注册`),
+    ),
+    h('div', { class: 'field' },
+      h('label', { class: 'field-label', for: 'reg-code' }, '邮箱验证码'),
+      h('div', { class: 'input-row' },
+        h('div', { class: 'input-wrap' },
+          h('span', { class: 'input-icon' }, icon('key', 18)),
+          codeInput,
+        ),
+        sendBtn,
+      ),
+      h('div', { class: 'field-hint' }, '验证码 10 分钟内有效，请先点击「获取验证码」'),
+    ),
+    h('div', { class: 'field' },
+      h('label', { class: 'field-label', for: 'reg-password' }, '密码'),
+      h('div', { class: 'input-wrap' },
+        h('span', { class: 'input-icon' }, icon('lock', 18)),
+        pw.input,
+        pw.eye,
+      ),
+      h('div', { class: 'field-hint' }, `至少 ${minLen} 位，包含字母和数字更安全`),
+    ),
+    h('div', { class: 'field' },
+      h('label', { class: 'field-label', for: 'reg-confirm' }, '确认密码'),
+      h('div', { class: 'input-wrap' },
+        h('span', { class: 'input-icon' }, icon('lock', 18)),
+        confirmPw.input,
+        confirmPw.eye,
+      ),
+    ),
+    h('div', { class: 'field' },
+      h('label', { class: 'field-label', for: 'reg-invite' }, '邀请码 ', h('span', { class: 'req' }, '*')),
+      h('div', { class: 'input-wrap' },
+        h('span', { class: 'input-icon' }, icon('ticket', 18)),
+        inviteInput,
+      ),
+      h('div', { class: 'field-hint' }, '由管理员发放；注册完成后可回到 MuMuDesk 客户端登录'),
+    ),
+    turnstileBox,
+    devHint,
+    errorBox,
+    h('div', { class: 'auth-actions' }, submitBtn),
+  );
+
+  root.replaceChildren(buildAuthPage([
+    h('div', { class: 'auth-head' },
+      h('div', { class: 'auth-title-row' },
+        h('div', {},
+          h('h2', { class: 'auth-title' }, '注册 MuMuDesk 账号'),
+          h('p', { class: 'auth-sub' }, '邮箱验证码 + 邀请码注册，注册后可在网页端和客户端登录'),
+        ),
+        h('div', { class: 'auth-badge' }, icon('userPlus', 20)),
+      ),
+    ),
+    form,
+    h('div', { class: 'auth-divider' }),
+    h('div', { class: 'auth-switch' },
+      h('span', {}, '已有账号？'),
+      h('a', {
+        href: '/login',
+        onclick: (e) => {
+          e.preventDefault();
+          navigate('/login');
+        },
+      }, '返回登录'),
+    ),
+  ]));
+
+  mountTurnstile();
+}
+
+/* ------------------------------------------------------------------ app shell */
+
+function buildTopbar(shell) {
+  return h('header', { class: 'topbar-mobile' },
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': '打开菜单', onclick: () => shell.classList.add('nav-open') }, icon('menu', 20)),
+    h('img', { class: 'topbar-logo', src: '/assets/icon.svg', alt: '' }),
+    h('span', { class: 'topbar-title' }, 'MuMuDesk'),
+    h('span', { class: 'topbar-spacer' }),
+    avatarBox(session.user, 32),
+  );
+}
+
+async function doLogout() {
+  const ok = await confirmDialog({
+    title: '退出登录',
+    message: '退出后需要重新登录才能查看设备与地址簿。',
+    confirmText: '退出登录',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api('POST', '/api/logout', { id: '', uuid: '' });
+  } catch (_) {
+    /* local logout still proceeds */
+  }
+  clearToken();
+  try {
+    session.user = null;
+  } catch (_) {
+    /* ignore */
+  }
+  toast('已退出登录');
+  navigate('/login');
+}
+
+function buildSidebar(shell) {
+  const current = normalizePath(location.pathname);
+  const user = session.user || {};
+  const items = [
+    { path: '/', label: '我的设备', icon: 'monitor', active: current === '/' || current === '/devices' },
+    { path: '/ab', label: '地址簿', icon: 'book', active: current === '/ab' },
+    { path: '/account', label: '账户', icon: 'user', active: current === '/account' },
+  ];
+  if (user.is_admin) {
+    items.push({ path: '/admin', label: '管理员', icon: 'shield', active: current === '/admin' });
+  }
+  const nav = h('nav', { class: 'nav' }, items.map((item) => h('a', {
+    class: `nav-item ${item.active ? 'active' : ''}`,
+    href: item.path,
+    onclick: (e) => {
+      e.preventDefault();
+      shell.classList.remove('nav-open');
+      if (normalizePath(location.pathname) !== item.path) navigate(item.path);
+    },
+  }, icon(item.icon, 18), h('span', {}, item.label))));
+
+  return h('aside', { class: 'sidebar' },
+    h('div', { class: 'sidebar-brand' },
+      h('div', { class: 'sidebar-brand-logo' }, h('img', { src: '/assets/icon.svg', alt: '' })),
+      h('div', {},
+        h('div', { class: 'sidebar-brand-name' }, 'MuMuDesk'),
+        h('div', { class: 'sidebar-brand-sub' }, '账号控制台'),
+      ),
+    ),
+    h('div', { class: 'nav-section-title' }, '控制台'),
+    nav,
+    h('div', { class: 'nav-spacer' }),
+    h('div', { class: 'sidebar-user' },
+      avatarBox(user, 34),
+      h('div', { class: 'sidebar-user-info' },
+        h('div', { class: 'sidebar-user-name' }, user.display_name || user.name || '用户'),
+        h('div', { class: 'sidebar-user-email' }, user.email || ''),
+      ),
+    ),
+    h('button', { class: 'btn btn-outline sidebar-logout', type: 'button', onclick: doLogout }, icon('logout', 16), '退出登录'),
+  );
+}
+
+function buildShell(root) {
+  const shell = h('div', { class: 'shell' });
+  const sidebar = buildSidebar(shell);
+  const scrim = h('div', { class: 'drawer-scrim', onclick: () => shell.classList.remove('nav-open') });
+  const content = h('div', { class: 'page' });
+  const main = h('div', { class: 'main' }, buildTopbar(shell), content);
+  shell.append(sidebar, scrim, main);
+  root.replaceChildren(shell);
+  return { shell, content };
+}
+
+function pageHead(title, subtitle, actions = []) {
+  return h('div', { class: 'page-head' },
+    h('div', { class: 'page-head-text' },
+      h('h1', { class: 'page-title' }, title),
+      subtitle ? h('p', { class: 'page-sub' }, subtitle) : null,
+    ),
+    actions && actions.length ? h('div', { class: 'head-actions' }, actions) : null,
+  );
+}
+
+function sectionCard({ icon: iconName, title, subtitle, children, className = '' }) {
+  return h('section', { class: `card card-pad ${className}` },
+    h('div', { class: 'card-head' },
+      h('div', { class: 'card-head-icon' }, icon(iconName, 18)),
+      h('div', {},
+        h('h3', { class: 'card-title' }, title),
+        subtitle ? h('p', { class: 'card-sub' }, subtitle) : null,
+      ),
+    ),
+    children,
+  );
+}
+
+/* ------------------------------------------------------------------ devices page */
+
+async function renderDevices(root) {
+  document.title = '我的设备 · MuMuDesk 控制台';
+  const { content } = buildShell(root);
+  const refreshBtn = h('button', { class: 'btn btn-outline btn-sm', type: 'button' }, icon('refresh', 15), '刷新');
+  content.appendChild(pageHead('我的设备', '登录到此账号的 MuMuDesk 客户端会自动显示在这里。', [refreshBtn]));
+
+  const statsRow = h('div', { class: 'chip-row' });
+  const body = h('div');
+  content.append(statsRow, body);
+
+  let cancelled = false;
+  let loading = false;
+  let lastDevices = null;
+  addCleanup(() => {
+    cancelled = true;
+  });
+
+  const renderList = (devices) => {
+    const online = devices.filter((d) => d.online).length;
+    statsRow.replaceChildren(
+      h('span', { class: 'stat-chip' }, icon('monitor', 13), '共 ', h('strong', {}, String(devices.length)), ' 台设备'),
+      h('span', { class: 'stat-chip' }, h('span', { class: `dot ${online ? 'online' : ''}` }), h('strong', {}, String(online)), ' 台在线'),
+    );
+    if (!devices.length) {
+      body.replaceChildren(h('div', { class: 'card empty-state' },
+        h('div', { class: 'empty-icon' }, icon('monitor', 30)),
+        h('h3', { class: 'empty-title' }, '还没有设备登录这个账号'),
+        h('p', { class: 'empty-text' }, '在 MuMuDesk 客户端「账号」页登录同一个账号后，这台电脑会自动出现在这里；在线状态每 15 秒自动刷新。'),
+        h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => load(true) }, icon('refresh', 15), '刷新看看'),
+      ));
+      return;
+    }
+    body.replaceChildren(h('div', { class: 'device-grid' }, devices.map(deviceCard)));
+  };
+
+  async function load(manual = false) {
+    if (loading) return;
+    loading = true;
+    if (manual) setButtonBusy(refreshBtn, true, '刷新', '刷新中…', 'refresh');
+    try {
+      const data = await api('GET', '/api/console/devices');
+      if (cancelled) return;
+      const devices = (data && data.devices) || [];
+      lastDevices = devices;
+      renderList(devices);
+      if (manual) toast('设备列表已刷新');
+    } catch (err) {
+      if (cancelled) return;
+      if (err.status === 401) return;
+      if (lastDevices === null) {
+        body.replaceChildren(errorBlock(errText(err), () => load(true)));
+      } else if (manual) {
+        toast(errText(err), 'error');
+      }
+    } finally {
+      loading = false;
+      if (manual && !cancelled) setButtonBusy(refreshBtn, false, '刷新', undefined, 'refresh');
+    }
+  }
+
+  refreshBtn.addEventListener('click', () => load(true));
+  body.appendChild(loadingBlock('正在加载设备…'));
+  const timer = setInterval(() => {
+    if (!document.hidden) load(false);
+  }, 15000);
+  addCleanup(() => clearInterval(timer));
+  await load();
+}
+
+function deviceCard(dev) {
+  const name = dev.hostname || '未命名设备';
+  const meta = [dev.os, dev.version ? `v${dev.version}` : ''].filter(Boolean).join(' · ') || 'MuMuDesk 设备';
+  return h('article', {
+    class: `device-card ${dev.online ? 'is-online' : ''}`,
+    tabindex: '0',
+    role: 'button',
+    'aria-label': `查看设备 ${name} 详情`,
+    onclick: () => showDeviceDetail(dev),
+    onkeydown: (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        showDeviceDetail(dev);
+      }
+    },
+  },
+    h('div', { class: 'device-head' },
+      h('div', { class: 'device-avatar' }, icon('monitor', 21)),
+      h('div', { class: 'device-title' },
+        h('h3', { class: 'device-name' }, name),
+        h('div', { class: 'device-meta' }, meta),
+      ),
+      h('span', { class: `status-pill ${dev.online ? 'online' : ''}` },
+        h('span', { class: `dot ${dev.online ? 'online' : ''}` }),
+        dev.online ? '在线' : '离线',
+      ),
+    ),
+    h('div', { class: 'id-row' },
+      h('span', { class: 'id-label' }, '设备 ID'),
+      h('span', { class: 'id-mono' }, formatId(dev.id)),
+      h('button', {
+        class: 'icon-btn',
+        type: 'button',
+        title: '复制 ID',
+        'aria-label': '复制设备 ID',
+        onclick: (e) => {
+          e.stopPropagation();
+          copyText(dev.id, '已复制设备 ID');
+        },
+      }, icon('copy', 15)),
+    ),
+    h('div', { class: 'device-foot' },
+      icon('clock', 13),
+      h('span', {}, `最后在线：${relTime(dev.last_seen)}`),
+      h('span', { class: 'foot-spacer' }),
+      icon('chevronRight', 14),
+    ),
+  );
+}
+
+function showDeviceDetail(dev) {
+  const rows = [
+    { label: '在线状态', value: dev.online ? '在线' : '离线' },
+    { label: '最后在线', value: dev.last_seen ? `${relTime(dev.last_seen)} · ${fullTime(dev.last_seen)}` : '暂无记录' },
+    { label: '操作系统', value: dev.os || '—' },
+    { label: '客户端版本', value: dev.version ? `v${dev.version}` : '—' },
+  ];
+  connectionGuideModal({
+    iconName: 'monitor',
+    title: dev.hostname || '未命名设备',
+    subtitle: 'MuMuDesk 设备详情',
+    id: dev.id,
+    rows,
+  });
+}
+
+/* ------------------------------------------------------------------ address book page */
+
+function peerName(peer) {
+  return peer.alias || peer.hostname || peer.username || (peer.id ? formatId(String(peer.id)) : '未命名设备');
+}
+
+function parseAbResponse(resp) {
+  let obj = null;
+  if (resp && typeof resp === 'object' && resp.data !== undefined && resp.data !== null) {
+    obj = typeof resp.data === 'string' ? JSON.parse(resp.data) : resp.data;
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    obj = { tags: [], peers: [], tag_colors: '{}' };
+  }
+  if (!Array.isArray(obj.peers)) obj.peers = [];
+  if (!Array.isArray(obj.tags)) obj.tags = [];
+  return obj;
+}
+
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+async function renderAddressBook(root) {
+  document.title = '地址簿 · MuMuDesk 控制台';
+  const { content } = buildShell(root);
+  const addBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('plus', 15), '添加设备');
+  content.appendChild(pageHead('设备地址簿', '与 MuMuDesk 客户端同步的常用设备；添加或删除后会立即同步到账号。', [addBtn]));
+  const body = h('div');
+  content.appendChild(body);
+
+  let ab = { tags: [], peers: [], tag_colors: '{}' };
+  let loaded = false;
+  let cancelled = false;
+  addCleanup(() => {
+    cancelled = true;
+  });
+
+  function renderList() {
+    const peers = Array.isArray(ab.peers) ? ab.peers : [];
+    if (!peers.length) {
+      body.replaceChildren(h('div', { class: 'card empty-state' },
+        h('div', { class: 'empty-icon' }, icon('book', 30)),
+        h('h3', { class: 'empty-title' }, '地址簿里还没有设备'),
+        h('p', { class: 'empty-text' }, '添加常用电脑的 MuMuDesk ID 和备注名称，之后在客户端和这里都能快速找到并连接。'),
+        h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: openAddDialog }, icon('plus', 15), '添加第一台设备'),
+      ));
+      return;
+    }
+    body.replaceChildren(
+      h('div', { class: 'chip-row' },
+        h('span', { class: 'stat-chip' }, icon('book', 13), '共 ', h('strong', {}, String(peers.length)), ' 台设备'),
+      ),
+      h('div', { class: 'peer-grid' }, peers.map(peerCard)),
+    );
+  }
+
+  async function load() {
+    body.replaceChildren(loadingBlock('正在加载地址簿…'));
+    try {
+      const resp = await api('POST', '/api/ab/get', {});
+      if (cancelled) return;
+      ab = parseAbResponse(resp);
+      loaded = true;
+      renderList();
+    } catch (err) {
+      if (cancelled) return;
+      if (err.status === 401) return;
+      body.replaceChildren(errorBlock(errText(err), () => load()));
+    }
+  }
+
+  async function saveAb(nextAb, okMessage) {
+    await api('POST', '/api/ab', { data: JSON.stringify(nextAb) });
+    ab = nextAb;
+    renderList();
+    if (okMessage) toast(okMessage);
+  }
+
+  function peerCard(peer) {
+    const id = String(peer.id || '');
+    const name = peerName(peer);
+    const subBits = [];
+    if (peer.alias && peer.hostname) subBits.push(peer.hostname);
+    else if (peer.alias && peer.username) subBits.push(peer.username);
+    const sub = subBits.join(' · ') || '地址簿设备';
+    const tags = Array.isArray(peer.tags) ? peer.tags.filter(Boolean) : [];
+    return h('article', {
+      class: 'peer-card',
+      tabindex: '0',
+      role: 'button',
+      'aria-label': `查看设备 ${name}`,
+      onclick: () => showPeerDetail(peer),
+      onkeydown: (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          showPeerDetail(peer);
+        }
+      },
+    },
+      h('div', { class: 'peer-head' },
+        h('div', { class: 'peer-avatar' }, icon('monitor', 20)),
+        h('div', { class: 'peer-title' },
+          h('div', { class: 'peer-name' }, name),
+          h('div', { class: 'peer-sub' }, sub),
+        ),
+        h('div', { class: 'peer-actions' },
+          h('button', {
+            class: 'icon-btn',
+            type: 'button',
+            title: '复制 ID',
+            'aria-label': '复制设备 ID',
+            onclick: (e) => {
+              e.stopPropagation();
+              copyText(id, '已复制设备 ID');
+            },
+          }, icon('copy', 15)),
+          h('button', {
+            class: 'icon-btn danger',
+            type: 'button',
+            title: '从地址簿删除',
+            'aria-label': '从地址簿删除',
+            onclick: (e) => {
+              e.stopPropagation();
+              removePeer(peer);
+            },
+          }, icon('trash', 15)),
+        ),
+      ),
+      h('div', { class: 'id-row' },
+        h('span', { class: 'id-label' }, '设备 ID'),
+        h('span', { class: 'id-mono' }, formatId(id)),
+      ),
+      tags.length ? h('div', { class: 'peer-tags' }, tags.map((t) => h('span', { class: 'tag' }, `#${t}`))) : null,
+      h('div', { class: 'peer-foot' },
+        h('span', {}, '与客户端地址簿同步'),
+        h('span', { class: 'peer-foot-link' }, '连接说明 ', icon('chevronRight', 13)),
+      ),
+    );
+  }
+
+  function showPeerDetail(peer) {
+    const rows = [
+      { label: '备注名称', value: peer.alias || '—' },
+      { label: '主机名', value: peer.hostname || '—' },
+      { label: '系统类型', value: peer.platform || '—' },
+    ];
+    connectionGuideModal({
+      iconName: 'book',
+      title: peerName(peer),
+      subtitle: '地址簿设备',
+      id: String(peer.id || ''),
+      rows,
+    });
+  }
+
+  function openAddDialog() {
+    const idInput = h('input', {
+      class: 'input',
+      type: 'text',
+      id: 'ab-peer-id',
+      placeholder: '例如 123456789',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      maxlength: '64',
+    });
+    const aliasInput = h('input', {
+      class: 'input',
+      type: 'text',
+      id: 'ab-peer-alias',
+      placeholder: '例如 公司电脑（可选）',
+      autocomplete: 'off',
+      maxlength: '40',
+    });
+    const errBox = h('div', { class: 'alert alert-error', hidden: true });
+    let busy = false;
+    const submitBtn = h('button', { class: 'btn btn-primary', type: 'button' }, '保存设备');
+    const cancelBtn = h('button', { class: 'btn btn-outline', type: 'button', onclick: () => modal.close() }, '取消');
+    const modal = openModal({
+      icon: 'plus',
+      title: '添加设备到地址簿',
+      subtitle: '保存后会同步到 MuMuDesk 客户端的地址簿。',
+      body: h('div', { class: 'modal-form' },
+        errBox,
+        h('div', { class: 'field' },
+          h('label', { class: 'field-label', for: 'ab-peer-id' }, '设备 ID ', h('span', { class: 'req' }, '*')),
+          idInput,
+          h('div', { class: 'field-hint' }, '对方 MuMuDesk 首页「本机设备 ID」中的号码'),
+        ),
+        h('div', { class: 'field' },
+          h('label', { class: 'field-label', for: 'ab-peer-alias' }, '备注名称'),
+          aliasInput,
+          h('div', { class: 'field-hint' }, '可选，方便在地址簿中认出这台设备'),
+        ),
+      ),
+      footer: [cancelBtn, submitBtn],
+    });
+    idInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitBtn.click();
+    });
+    idInput.addEventListener('input', () => { if (!errBox.hidden) errBox.hidden = true; });
+    submitBtn.addEventListener('click', async () => {
+      if (busy) return;
+      const id = idInput.value.replace(/\s+/g, '').trim();
+      const alias = aliasInput.value.trim();
+      if (!id) {
+        showAlert(errBox, '请输入设备 ID');
+        idInput.focus();
+        return;
+      }
+      if (!/^[A-Za-z0-9_-]{3,64}$/.test(id)) {
+        showAlert(errBox, '设备 ID 仅支持字母、数字、下划线和短横线');
+        idInput.focus();
+        return;
+      }
+      if ((ab.peers || []).some((p) => String(p.id) === id)) {
+        showAlert(errBox, '该设备已在地址簿中');
+        idInput.focus();
+        return;
+      }
+      busy = true;
+      errBox.hidden = true;
+      setButtonBusy(submitBtn, true, '保存设备', '保存中…');
+      const nextAb = cloneJson(ab);
+      nextAb.peers = Array.isArray(nextAb.peers) ? nextAb.peers : [];
+      nextAb.peers.push({
+        id,
+        username: '',
+        hostname: '',
+        platform: '',
+        alias,
+        tags: [],
+        hash: '',
+      });
+      try {
+        await saveAb(nextAb, '设备已添加到地址簿');
+        modal.close();
+      } catch (err) {
+        showAlert(errBox, errText(err));
+        busy = false;
+        setButtonBusy(submitBtn, false, '保存设备');
+      }
+    });
+    setTimeout(() => idInput.focus(), 30);
+  }
+
+  async function removePeer(peer) {
+    const name = peerName(peer);
+    const ok = await confirmDialog({
+      title: '删除设备',
+      message: `确定从地址簿移除“${name}”吗？不会影响对方设备，也不会断开正在进行的远控。`,
+      confirmText: '删除设备',
+      danger: true,
+    });
+    if (!ok) return;
+    const nextAb = cloneJson(ab);
+    nextAb.peers = (nextAb.peers || []).filter((p) => String(p.id) !== String(peer.id));
+    try {
+      await saveAb(nextAb, '已从地址簿移除');
+    } catch (err) {
+      toast(errText(err), 'error');
+    }
+  }
+
+  addBtn.addEventListener('click', () => {
+    if (!loaded) {
+      toast('地址簿还在加载，请稍候', 'info');
+      return;
+    }
+    openAddDialog();
+  });
+
+  await load();
+}
+
+/* ------------------------------------------------------------------ account page */
+
+function profileHero(user) {
+  return h('section', { class: 'profile-hero' },
+    avatarBox(user, 72, 'avatar-hero'),
+    h('div', { class: 'profile-main' },
+      h('div', { class: 'profile-name-row' },
+        h('h2', { class: 'profile-name' }, user.display_name || user.name || '未设置昵称'),
+        h('span', { class: 'pill pill-light' }, h('span', { class: 'dot online' }), '已登录'),
+        user.is_admin ? h('span', { class: 'pill pill-amber' }, '管理员') : null,
+      ),
+      h('div', { class: 'profile-handle' }, `@${user.name || user.username || ''}`),
+      user.email ? h('div', { class: 'profile-email' }, icon('mail', 14), user.email) : null,
+    ),
+    h('div', { class: 'profile-meta' }, '注册时间', h('strong', {}, fullTime(user.created_at))),
+  );
+}
+
+function inviteRow(code) {
+  const label = code.disabled
+    ? ['已停用', 'badge-danger']
+    : code.expired
+      ? ['已过期', 'badge-warn']
+      : code.used_count >= code.max_uses
+        ? ['已用完', 'badge-warn']
+        : ['可用', 'badge-ok'];
+  return h('div', { class: 'invite-item' },
+    h('span', { class: 'invite-code' }, code.code),
+    h('button', {
+      class: 'icon-btn',
+      type: 'button',
+      title: '复制邀请码',
+      'aria-label': '复制邀请码',
+      onclick: () => copyText(code.code, '已复制邀请码'),
+    }, icon('copy', 14)),
+    code.note ? h('span', { class: 'invite-note' }, code.note) : null,
+    h('div', { class: 'invite-meta' },
+      h('span', { class: `badge ${label[1]}` }, label[0]),
+      h('span', { class: 'invite-note' }, `已使用 ${code.used_count} / ${code.max_uses} 次`),
+    ),
+  );
+}
+
+async function renderAccount(root) {
+  document.title = '账户 · MuMuDesk 控制台';
+  const { content } = buildShell(root);
+  content.appendChild(pageHead('账户', '管理个人资料、登录密码和你的邀请码。'));
+
+  let cancelled = false;
+  addCleanup(() => {
+    cancelled = true;
+  });
+
+  const heroSlot = h('div');
+  heroSlot.appendChild(profileHero(session.user));
+  content.appendChild(heroSlot);
+
+  const grid = h('div', { class: 'account-grid' });
+  content.appendChild(grid);
+
+  /* 基本资料 */
+  const profileErr = h('div', { class: 'alert alert-error', hidden: true });
+  const displayInput = h('input', {
+    class: 'input',
+    type: 'text',
+    id: 'acc-display-name',
+    maxlength: '40',
+    placeholder: '设置一个显示昵称',
+    value: session.user.display_name || '',
+    oninput: () => { if (!profileErr.hidden) profileErr.hidden = true; },
+  });
+  const avatarInput = h('input', {
+    class: 'input',
+    type: 'url',
+    id: 'acc-avatar',
+    placeholder: 'https://example.com/avatar.png（可选）',
+    value: session.user.avatar || '',
+    oninput: () => { if (!profileErr.hidden) profileErr.hidden = true; },
+  });
+  const profileSave = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('check', 15), '保存资料');
+  profileSave.addEventListener('click', async () => {
+    if (profileSave.disabled) return;
+    profileErr.hidden = true;
+    const avatar = avatarInput.value.trim();
+    if (avatar && !/^https?:\/\//i.test(avatar)) {
+      showAlert(profileErr, '头像链接必须以 http:// 或 https:// 开头');
+      return;
+    }
+    setButtonBusy(profileSave, true, '保存资料', '保存中…', 'check');
+    try {
+      const resp = await api('POST', '/api/account/profile', {
+        display_name: displayInput.value.trim(),
+        avatar,
+      });
+      session.user = resp.user;
+      toast('资料已保存');
+      render();
+    } catch (err) {
+      showAlert(profileErr, errText(err));
+      setButtonBusy(profileSave, false, '保存资料', undefined, 'check');
+    }
+  });
+  grid.appendChild(sectionCard({
+    icon: 'edit',
+    title: '基本资料',
+    subtitle: '昵称会显示在控制台和客户端账号页，头像支持图片链接。',
+    children: h('div', { class: 'form-grid' },
+      h('div', { class: 'field' },
+        h('label', { class: 'field-label', for: 'acc-display-name' }, '昵称'),
+        displayInput,
+      ),
+      h('div', { class: 'field' },
+        h('label', { class: 'field-label', for: 'acc-avatar' }, '头像链接'),
+        avatarInput,
+      ),
+      h('div', { class: 'field', style: { gridColumn: '1 / -1', marginBottom: '0' } },
+        profileErr,
+        h('div', { class: 'form-actions' }, profileSave),
+      ),
+    ),
+  }));
+
+  /* 修改密码 */
+  const pwErr = h('div', { class: 'alert alert-error', hidden: true });
+  const minLen = Number(session.config && session.config.password_min_length) || 8;
+  const oldPw = passwordInput({ id: 'acc-old-pw', type: 'password', placeholder: '当前登录密码', autocomplete: 'current-password', oninput: () => { if (!pwErr.hidden) pwErr.hidden = true; } });
+  const newPw = passwordInput({ id: 'acc-new-pw', type: 'password', placeholder: `新密码（至少 ${minLen} 位）`, autocomplete: 'new-password', oninput: () => { if (!pwErr.hidden) pwErr.hidden = true; } });
+  const confirmPw = passwordInput({ id: 'acc-confirm-pw', type: 'password', placeholder: '再次输入新密码', autocomplete: 'new-password', oninput: () => { if (!pwErr.hidden) pwErr.hidden = true; } });
+  const pwSave = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('key', 15), '修改密码');
+  pwSave.addEventListener('click', async () => {
+    if (pwSave.disabled) return;
+    pwErr.hidden = true;
+    const oldPassword = oldPw.input.value;
+    const newPassword = newPw.input.value;
+    const confirm = confirmPw.input.value;
+    if (!oldPassword) { showAlert(pwErr, '请输入当前密码'); oldPw.input.focus(); return; }
+    if (newPassword.length < minLen) { showAlert(pwErr, `新密码长度至少 ${minLen} 位`); newPw.input.focus(); return; }
+    if (newPassword !== confirm) { showAlert(pwErr, '两次输入的新密码不一致'); confirmPw.input.focus(); return; }
+    setButtonBusy(pwSave, true, '修改密码', '提交中…', 'key');
+    try {
+      await api('POST', '/api/account/password', { old_password: oldPassword, new_password: newPassword });
+      oldPw.input.value = '';
+      newPw.input.value = '';
+      confirmPw.input.value = '';
+      toast('密码已修改，其他设备需要重新登录');
+      setButtonBusy(pwSave, false, '修改密码', undefined, 'key');
+    } catch (err) {
+      showAlert(pwErr, errText(err));
+      setButtonBusy(pwSave, false, '修改密码', undefined, 'key');
+    }
+  });
+  grid.appendChild(sectionCard({
+    icon: 'lock',
+    title: '修改密码',
+    subtitle: '修改后，除当前浏览器外的其他登录会话会立即失效。',
+    children: [
+      h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'acc-old-pw' }, '当前密码'), h('div', { class: 'input-wrap' }, h('span', { class: 'input-icon' }, icon('lock', 18)), oldPw.input, oldPw.eye)),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'acc-new-pw' }, '新密码'), h('div', { class: 'input-wrap' }, h('span', { class: 'input-icon' }, icon('key', 18)), newPw.input, newPw.eye)),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'acc-confirm-pw' }, '确认新密码'), h('div', { class: 'input-wrap' }, h('span', { class: 'input-icon' }, icon('key', 18)), confirmPw.input, confirmPw.eye)),
+      pwErr,
+      h('div', { class: 'form-actions' }, pwSave),
+    ],
+  }));
+
+  /* 我的邀请码 */
+  const inviteBody = h('div', {}, loadingBlock('正在加载邀请码…'));
+  grid.appendChild(sectionCard({
+    icon: 'ticket',
+    title: '我的邀请码',
+    subtitle: '管理员分配给你的邀请码，可分享给朋友注册 MuMuDesk。',
+    className: 'card-wide',
+    children: inviteBody,
+  }));
+
+  api('GET', '/api/account/invite_codes').then((data) => {
+    if (cancelled || !inviteBody.isConnected) return;
+    const codes = (data && data.codes) || [];
+    if (!codes.length) {
+      inviteBody.replaceChildren(h('div', { class: 'muted-note' }, '暂未分配邀请码。如需邀请朋友注册，请联系管理员为你分配。'));
+      return;
+    }
+    inviteBody.replaceChildren(h('div', { class: 'invite-list' }, codes.map(inviteRow)));
+  }).catch((err) => {
+    if (cancelled || !inviteBody.isConnected) return;
+    inviteBody.replaceChildren(h('div', { class: 'alert alert-error', style: { marginBottom: '0' } }, icon('alert', 16), h('span', {}, errText(err))));
+  });
+}
+
+/* ------------------------------------------------------------------ admin page */
+
+async function renderAdmin(root) {
+  document.title = '管理后台 · MuMuDesk 控制台';
+  const { content } = buildShell(root);
+  content.appendChild(pageHead('管理后台', '管理用户、查看全部设备、分配邀请码。'));
+
+  const state = { active: 'users', users: [], userSearch: '', deviceSearch: '' };
+  const tabBar = h('div', { class: 'tabs' });
+  const pane = h('div', { class: 'tab-pane' });
+  content.append(tabBar, pane);
+  let paneGen = 0;
+
+  const tabs = [
+    { key: 'users', label: '用户列表', icon: 'users' },
+    { key: 'devices', label: '设备总览', icon: 'monitor' },
+    { key: 'invites', label: '邀请码管理', icon: 'ticket' },
+  ];
+
+  function renderTabs() {
+    tabBar.replaceChildren(...tabs.map((t) => h('button', {
+      class: `tab-btn ${state.active === t.key ? 'active' : ''}`,
+      type: 'button',
+      role: 'tab',
+      'aria-selected': state.active === t.key ? 'true' : 'false',
+      onclick: () => {
+        if (state.active !== t.key) {
+          state.active = t.key;
+          renderTabs();
+          loadPane();
+        }
+      },
+    }, icon(t.icon, 16), t.label)));
+  }
+
+  async function loadPane() {
+    const gen = ++paneGen;
+    pane.replaceChildren(loadingBlock('正在加载…'));
+    try {
+      if (state.active === 'users') await loadUsersTab(gen);
+      else if (state.active === 'devices') await loadDevicesTab(gen);
+      else await loadInvitesTab(gen);
+    } catch (err) {
+      if (gen !== paneGen) return;
+      if (err.status === 403) {
+        toast('没有管理员权限', 'error');
+        navigate('/');
+        return;
+      }
+      pane.replaceChildren(errorBlock(errText(err), () => loadPane()));
+    }
+  }
+
+  /* ---------- 用户列表 */
+
+  async function loadUsersTab(gen) {
+    const data = await api('GET', '/api/admin/users');
+    if (gen !== paneGen) return;
+    state.users = (data && data.users) || [];
+    renderUsersTab();
+  }
+
+  function renderUsersTab() {
+    const all = state.users;
+    const tbody = h('tbody');
+    const countChip = h('span', { class: 'stat-chip' });
+    const searchInput = h('input', {
+      class: 'input search-input',
+      type: 'search',
+      placeholder: '搜索用户名或邮箱',
+      value: state.userSearch,
+      oninput: (e) => {
+        state.userSearch = e.target.value;
+        fillUserRows();
+      },
+    });
+    const toolbar = h('div', { class: 'toolbar' },
+      h('div', { class: 'search-wrap' }, h('span', { class: 'search-icon' }, icon('search', 16)), searchInput),
+      countChip,
+      h('span', { class: 'toolbar-spacer' }),
+      h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => loadPane() }, icon('refresh', 14), '刷新'),
+    );
+    const table = h('table', { class: 'data-table' },
+      h('thead', {}, h('tr', {}, ['用户', '邮箱', '设备数', '状态', '注册时间', '操作'].map((t) => h('th', {}, t)))),
+      tbody,
+    );
+    pane.replaceChildren(toolbar, h('div', { class: 'table-card' }, h('div', { class: 'table-wrap' }, table)));
+
+    function fillUserRows() {
+      const q = state.userSearch.trim().toLowerCase();
+      const list = q
+        ? all.filter((u) => [u.username, u.email, u.display_name].some((v) => String(v || '').toLowerCase().includes(q)))
+        : all;
+      countChip.replaceChildren(h('span', {}, '共 '), h('strong', {}, String(list.length)), h('span', {}, ' 位用户'));
+      if (!list.length) {
+        tbody.replaceChildren(h('tr', {}, h('td', { colspan: '6' }, h('div', { class: 'table-empty' }, '没有匹配的用户'))));
+        return;
+      }
+      tbody.replaceChildren(...list.map(buildUserRow));
+    }
+    fillUserRows();
+  }
+
+  function buildUserRow(u) {
+    const isSelf = session.user && u.id === session.user.id;
+    const statusBadge = u.status === 1
+      ? h('span', { class: 'badge badge-ok' }, '正常')
+      : h('span', { class: 'badge badge-danger' }, '已禁用');
+    const actions = h('div', { class: 'row-actions' });
+    actions.appendChild(h('button', { class: 'btn btn-outline btn-xs', type: 'button', onclick: () => openResetPassword(u) }, icon('key', 13), '重置密码'));
+    if (!isSelf) {
+      actions.appendChild(h('button', { class: 'btn btn-outline btn-xs', type: 'button', onclick: () => toggleAdmin(u) }, icon('shield', 13), u.is_admin ? '取消管理员' : '设为管理员'));
+      actions.appendChild(u.status === 1
+        ? h('button', { class: 'btn btn-danger btn-xs', type: 'button', onclick: () => toggleStatus(u) }, icon('power', 13), '禁用')
+        : h('button', { class: 'btn btn-outline btn-xs', type: 'button', onclick: () => toggleStatus(u) }, icon('check', 13), '启用'));
+    }
+    return h('tr', {},
+      h('td', { 'data-label': '用户' }, h('div', { class: 'cell-user' },
+        avatarBox(u, 30),
+        h('div', { style: { minWidth: '0' } },
+          h('div', { class: 'cell-name' }, u.display_name || u.username,
+            u.is_admin ? h('span', { class: 'badge badge-admin', style: { marginLeft: '6px' } }, '管理员') : null,
+          ),
+          h('div', { class: 'cell-sub' }, `@${u.username}`),
+        ),
+      )),
+      h('td', { 'data-label': '邮箱' }, u.email || '—'),
+      h('td', { 'data-label': '设备数' }, String(u.device_count ?? 0)),
+      h('td', { 'data-label': '状态' }, statusBadge,
+        u.online ? h('span', { class: 'badge badge-online', style: { marginLeft: '5px' } }, '在线') : null,
+      ),
+      h('td', { 'data-label': '注册时间' }, fullTime(u.created_at)),
+      h('td', { 'data-label': '操作' }, actions),
+    );
+  }
+
+  async function toggleStatus(u) {
+    const disabling = u.status === 1;
+    if (disabling) {
+      const ok = await confirmDialog({
+        title: '禁用账号',
+        message: `禁用“${u.display_name || u.username}”后，该账号将无法登录客户端和网页端，已登录的会话会立即失效。`,
+        confirmText: '禁用账号',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      await api('POST', `/api/admin/users/${u.id}/status`, { status: disabling ? 0 : 1 });
+      toast(disabling ? '账号已禁用' : '账号已启用');
+      loadPane();
+    } catch (err) {
+      toast(errText(err), 'error');
+    }
+  }
+
+  async function toggleAdmin(u) {
+    const promote = !u.is_admin;
+    const ok = await confirmDialog({
+      title: promote ? '设为管理员' : '取消管理员',
+      message: promote
+        ? `确定将“${u.display_name || u.username}”设为管理员吗？管理员可以查看所有用户、设备和邀请码。`
+        : `确定取消“${u.display_name || u.username}”的管理员权限吗？`,
+      confirmText: promote ? '设为管理员' : '取消管理员',
+      danger: !promote,
+    });
+    if (!ok) return;
+    try {
+      await api('POST', `/api/admin/users/${u.id}/admin`, { is_admin: promote });
+      toast(promote ? '已设为管理员' : '已取消管理员');
+      if (u.id === session.user.id) {
+        session.user = await api('POST', '/api/currentUser', { id: '', uuid: '' });
+        render();
+        return;
+      }
+      loadPane();
+    } catch (err) {
+      toast(errText(err), 'error');
+    }
+  }
+
+  function openResetPassword(u) {
+    const minLen = Number(session.config && session.config.password_min_length) || 8;
+    const input = h('input', { class: 'input', type: 'text', placeholder: `输入新密码（至少 ${minLen} 位）`, autocomplete: 'new-password', spellcheck: 'false' });
+    const errBox = h('div', { class: 'alert alert-error', hidden: true });
+    let busy = false;
+    const submitBtn = h('button', { class: 'btn btn-primary', type: 'button' }, '重置密码');
+    const modal = openModal({
+      icon: 'key',
+      title: '重置密码',
+      subtitle: `为 ${u.display_name || u.username} (@${u.username}) 设置新密码`,
+      body: h('div', { class: 'modal-form' },
+        errBox,
+        h('div', { class: 'field' },
+          h('label', { class: 'field-label' }, '新密码'),
+          input,
+          h('div', { class: 'field-hint' }, '重置后该用户已登录的会话会全部失效。'),
+        ),
+      ),
+      footer: [
+        h('button', { class: 'btn btn-outline', type: 'button', onclick: () => modal.close() }, '取消'),
+        submitBtn,
+      ],
+    });
+    submitBtn.addEventListener('click', async () => {
+      if (busy) return;
+      const password = input.value;
+      if (password.length < minLen) {
+        showAlert(errBox, `密码长度至少 ${minLen} 位`);
+        input.focus();
+        return;
+      }
+      busy = true;
+      errBox.hidden = true;
+      setButtonBusy(submitBtn, true, '重置密码', '提交中…');
+      try {
+        await api('POST', `/api/admin/users/${u.id}/password`, { password });
+        modal.close();
+        toast('密码已重置');
+      } catch (err) {
+        showAlert(errBox, errText(err));
+        busy = false;
+        setButtonBusy(submitBtn, false, '重置密码');
+      }
+    });
+    setTimeout(() => input.focus(), 30);
+  }
+
+  /* ---------- 设备总览 */
+
+  async function loadDevicesTab(gen) {
+    const data = await api('GET', '/api/admin/devices');
+    if (gen !== paneGen) return;
+    const all = (data && data.devices) || [];
+    const tbody = h('tbody');
+    const countChip = h('span', { class: 'stat-chip' });
+    const searchInput = h('input', {
+      class: 'input search-input',
+      type: 'search',
+      placeholder: '搜索设备名、ID 或用户',
+      value: state.deviceSearch,
+      oninput: (e) => {
+        state.deviceSearch = e.target.value;
+        fill();
+      },
+    });
+    const toolbar = h('div', { class: 'toolbar' },
+      h('div', { class: 'search-wrap' }, h('span', { class: 'search-icon' }, icon('search', 16)), searchInput),
+      countChip,
+      h('span', { class: 'toolbar-spacer' }),
+      h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => loadPane() }, icon('refresh', 14), '刷新'),
+    );
+    const table = h('table', { class: 'data-table' },
+      h('thead', {}, h('tr', {}, ['设备', '设备 ID', '所属用户', '状态', '最后在线'].map((t) => h('th', {}, t)))),
+      tbody,
+    );
+    pane.replaceChildren(toolbar, h('div', { class: 'table-card' }, h('div', { class: 'table-wrap' }, table)));
+
+    function fill() {
+      const q = state.deviceSearch.trim().toLowerCase();
+      const list = q
+        ? all.filter((d) => [d.hostname, d.id, d.username, d.email, d.display_name].some((v) => String(v || '').toLowerCase().includes(q)))
+        : all;
+      const onlineCount = list.filter((d) => d.online).length;
+      countChip.replaceChildren(
+        h('span', {}, '共 '), h('strong', {}, String(list.length)), h('span', {}, ' 台设备 · 在线 '),
+        h('strong', {}, String(onlineCount)), h('span', {}, ' 台'),
+      );
+      if (!list.length) {
+        tbody.replaceChildren(h('tr', {}, h('td', { colspan: '5' }, h('div', { class: 'table-empty' }, '暂无设备'))));
+        return;
+      }
+      tbody.replaceChildren(...list.map((d) => h('tr', {},
+        h('td', { 'data-label': '设备' }, h('div', {},
+          h('div', { class: 'cell-device-name' }, d.hostname || '未命名设备'),
+          h('div', { class: 'cell-sub' }, [d.os, d.version ? `v${d.version}` : ''].filter(Boolean).join(' · ') || '—'),
+        )),
+        h('td', { 'data-label': '设备 ID' }, h('span', { class: 'cell-mono' }, formatId(d.id))),
+        h('td', { 'data-label': '所属用户' }, h('div', {},
+          h('div', { class: 'cell-name' }, d.display_name || d.username || '—'),
+          h('div', { class: 'cell-sub' }, d.email || `@${d.username || ''}`),
+        )),
+        h('td', { 'data-label': '状态' }, h('span', { class: `badge ${d.online ? 'badge-ok' : ''}` },
+          h('span', { class: `dot ${d.online ? 'online' : ''}`, style: { marginRight: '5px' } }),
+          d.online ? '在线' : '离线',
+        )),
+        h('td', { 'data-label': '最后在线' }, relTime(d.last_seen)),
+      )));
+    }
+    fill();
+  }
+
+  /* ---------- 邀请码管理 */
+
+  async function loadInvitesTab(gen) {
+    const inviteData = await api('GET', '/api/admin/invite_codes');
+    if (!state.users.length) {
+      const usersData = await api('GET', '/api/admin/users');
+      state.users = (usersData && usersData.users) || [];
+    }
+    if (gen !== paneGen) return;
+    const codes = (inviteData && inviteData.codes) || [];
+
+    const noteInput = h('input', { class: 'input', type: 'text', maxlength: '100', placeholder: '备注（可选）' });
+    const maxInput = h('input', { class: 'input', type: 'number', min: '1', max: '10000', value: '1' });
+    const ownerSelect = h('select', { class: 'input' },
+      h('option', { value: '' }, '不指定（仅管理员可见）'),
+      ...state.users.map((u) => h('option', { value: String(u.id) }, `${u.display_name || u.username} (@${u.username})`)),
+    );
+    const createBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus', 15), '生成邀请码');
+    const createForm = h('form', {
+      class: 'invite-form',
+      onsubmit: (e) => {
+        e.preventDefault();
+        createInvite();
+      },
+    },
+      h('div', { class: 'field' }, h('label', { class: 'field-label' }, '备注'), noteInput),
+      h('div', { class: 'field' }, h('label', { class: 'field-label' }, '最大使用次数'), maxInput),
+      h('div', { class: 'field' }, h('label', { class: 'field-label' }, '归属用户'), ownerSelect),
+      createBtn,
+    );
+
+    const tbody = h('tbody');
+    if (!codes.length) {
+      tbody.appendChild(h('tr', {}, h('td', { colspan: '7' }, h('div', { class: 'table-empty' }, '还没有邀请码。填写备注和次数，点击「生成邀请码」创建第一个。'))));
+    } else {
+      tbody.replaceChildren(...codes.map(inviteAdminRow));
+    }
+    const table = h('table', { class: 'data-table' },
+      h('thead', {}, h('tr', {}, ['邀请码', '归属用户', '使用情况', '备注', '创建时间', '状态', '操作'].map((t) => h('th', {}, t)))),
+      tbody,
+    );
+    pane.replaceChildren(
+      h('div', { class: 'card card-pad', style: { marginBottom: '14px' } }, createForm),
+      h('div', { class: 'table-card' }, h('div', { class: 'table-wrap' }, table)),
+    );
+
+    async function createInvite() {
+      if (createBtn.disabled) return;
+      const maxUses = parseInt(maxInput.value, 10);
+      if (!Number.isFinite(maxUses) || maxUses < 1 || maxUses > 10000) {
+        toast('最大使用次数需在 1–10000 之间', 'error');
+        maxInput.focus();
+        return;
+      }
+      const ownerVal = ownerSelect.value;
+      setButtonBusy(createBtn, true, '生成邀请码', '生成中…', 'plus');
+      try {
+        const resp = await api('POST', '/api/admin/invite_codes', {
+          note: noteInput.value.trim(),
+          max_uses: maxUses,
+          owner_user_id: ownerVal ? Number(ownerVal) : null,
+        });
+        const created = (resp && resp.codes) || [];
+        toast(created.length ? `已生成邀请码 ${created[0].code}` : '邀请码已生成');
+        loadPane();
+      } catch (err) {
+        toast(errText(err), 'error');
+        setButtonBusy(createBtn, false, '生成邀请码', undefined, 'plus');
+      }
+    }
+
+    function inviteAdminRow(c) {
+      const label = c.disabled
+        ? ['已停用', 'badge-danger']
+        : c.expired
+          ? ['已过期', 'badge-warn']
+          : c.used_count >= c.max_uses
+            ? ['已用完', 'badge-warn']
+            : ['可用', 'badge-ok'];
+      return h('tr', {},
+        h('td', { 'data-label': '邀请码' }, h('div', { class: 'row-actions' },
+          h('span', { class: 'cell-mono' }, c.code),
+          h('button', {
+            class: 'icon-btn',
+            type: 'button',
+            title: '复制邀请码',
+            'aria-label': '复制邀请码',
+            onclick: () => copyText(c.code, '已复制邀请码'),
+          }, icon('copy', 14)),
+        )),
+        h('td', { 'data-label': '归属用户' }, c.owner_username ? `@${c.owner_username}` : '—'),
+        h('td', { 'data-label': '使用情况' }, `${c.used_count} / ${c.max_uses}`),
+        h('td', { 'data-label': '备注' }, c.note || '—'),
+        h('td', { 'data-label': '创建时间' }, fullTime(c.created_at)),
+        h('td', { 'data-label': '状态' }, h('span', { class: `badge ${label[1]}` }, label[0])),
+        h('td', { 'data-label': '操作' }, h('div', { class: 'row-actions' },
+          h('button', { class: 'btn btn-outline btn-xs', type: 'button', onclick: () => toggleInvite(c) }, icon('power', 13), c.disabled ? '启用' : '停用'),
+          h('button', { class: 'btn btn-danger btn-xs', type: 'button', onclick: () => deleteInvite(c) }, icon('trash', 13), '删除'),
+        )),
+      );
+    }
+
+    async function toggleInvite(c) {
+      try {
+        await api('POST', `/api/admin/invite_codes/${encodeURIComponent(c.code)}/disable`, { disabled: !c.disabled });
+        toast(c.disabled ? '邀请码已启用' : '邀请码已停用');
+        loadPane();
+      } catch (err) {
+        toast(errText(err), 'error');
+      }
+    }
+
+    async function deleteInvite(c) {
+      const ok = await confirmDialog({
+        title: '删除邀请码',
+        message: `确定删除邀请码 ${c.code} 吗？已使用该邀请码注册的用户不受影响。`,
+        confirmText: '删除',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await api('DELETE', `/api/admin/invite_codes/${encodeURIComponent(c.code)}`);
+        toast('邀请码已删除');
+        loadPane();
+      } catch (err) {
+        toast(errText(err), 'error');
+      }
+    }
+  }
+
+  renderTabs();
+  await loadPane();
+}
+
+/* ------------------------------------------------------------------ routing */
+
+const ROUTES = {
+  '/login': { render: renderLogin, public: true },
+  '/register': { render: renderRegister, public: true },
+  '/': { render: renderDevices },
+  '/devices': { render: renderDevices },
+  '/ab': { render: renderAddressBook },
+  '/account': { render: renderAccount },
+  '/admin': { render: renderAdmin, admin: true },
+};
+
+async function render() {
+  const seq = ++renderSeq;
+  runCleanup();
+  const path = normalizePath(location.pathname);
+  const route = ROUTES[path];
+
+  if (!route) {
+    navigate(session.user ? '/' : '/login', { replace: true });
+    return;
+  }
+  if (!session.user && !route.public) {
+    navigate('/login', { replace: true });
+    return;
+  }
+  if (session.user && route.public) {
+    navigate('/', { replace: true });
+    return;
+  }
+  if (route.admin && !(session.user && session.user.is_admin)) {
+    toast('没有管理员权限', 'error');
+    navigate('/', { replace: true });
+    return;
+  }
+
+  try {
+    await route.render(appEl, { seq });
+  } catch (err) {
+    if (seq !== renderSeq) return;
+    console.error(err);
+    appEl.replaceChildren(h('div', { class: 'fatal-error' }, `页面加载失败：${(err && err.message) || err}`));
+  }
+}
+
+async function boot() {
+  try {
+    session.config = await api('GET', '/api/config', undefined, { auth: false });
+  } catch (_) {
+    session.config = {
+      site_name: 'MuMuDesk',
+      public_url: 'https://desk.521015.xyz',
+      dev_mode: false,
+      turnstile_site_key: '',
+      turnstile_required: false,
+      register_domains: ['gmail.com', 'qq.com'],
+      password_min_length: 8,
+    };
+  }
+  if (session.token) {
+    try {
+      session.user = await api('POST', '/api/currentUser', { id: '', uuid: '' }, { skipUnauthorized: true });
+    } catch (err) {
+      if (err && (err.status === 401 || err.status === 400)) clearToken();
+      session.user = null;
+    }
+  }
+  render();
+}
+
+onUnauthorized(() => {
+  session.user = null;
+  if (normalizePath(location.pathname) !== '/login') {
+    toast('登录状态已失效，请重新登录', 'error');
+    navigate('/login', { replace: true });
+  }
+});
+
+boot();

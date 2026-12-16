@@ -1,0 +1,646 @@
+#!/usr/bin/env node
+// MuMuDesk console end-to-end UI flow + screenshots, driven through headless
+// Chrome's DevTools protocol (no npm dependencies; Node 22+ / Node 26).
+//
+// Usage (against a fresh dev server started with MUMUDESK_DEV_MODE=1):
+//   node tests/e2e_console.mjs --base http://127.0.0.1:8787 \
+//        --db <path to dev.db> --out docs/screenshots \
+//        --admin-email admin@gmail.com --admin-password AdminPass123
+//
+// The script registers a user through the UI (email code shown in dev mode),
+// logs in, simulates device heartbeats, adds/deletes address book entries,
+// changes the password, visits every admin tab and captures desktop + mobile
+// screenshots. Exits non-zero if any step fails.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+
+const args = {};
+for (let i = 2; i < process.argv.length; i++) {
+  const a = process.argv[i];
+  if (a.startsWith('--')) {
+    const key = a.slice(2);
+    const next = process.argv[i + 1];
+    if (next === undefined || next.startsWith('--')) args[key] = true;
+    else { args[key] = next; i++; }
+  }
+}
+const BASE = (args.base || 'http://127.0.0.1:8787').replace(/\/$/, '');
+const OUT_DIR = path.resolve(args.out || path.join(import.meta.dirname, '..', 'docs', 'screenshots'));
+const DB_PATH = args.db || '';
+const ADMIN_EMAIL = args['admin-email'] || 'admin@gmail.com';
+const ADMIN_PASSWORD = args['admin-password'] || 'AdminPass123';
+const TEST_EMAIL = args['test-email'] || 'e2euser@gmail.com';
+const TEST_PASSWORD = args['test-password'] || 'E2ePass1234';
+const NEW_PASSWORD = args['new-password'] || 'E2ePassNew5678';
+
+fs.mkdirSync(OUT_DIR, { recursive: true });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const shots = [];
+const failures = [];
+const checks = [];
+function check(cond, message) {
+  if (cond) {
+    checks.push(message);
+    console.log('  [ok]', message);
+  } else {
+    failures.push(message);
+    console.log('  [FAIL]', message);
+  }
+}
+
+/* -------------------------------------------------------------- Chrome + CDP */
+
+function findChrome() {
+  const candidates = [
+    args.chrome,
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  throw new Error('Chrome/Edge not found; pass --chrome <path>');
+}
+
+class CDP {
+  constructor(wsUrl) {
+    this.wsUrl = wsUrl;
+    this.nextId = 1;
+    this.pending = new Map();
+  }
+  open() {
+    return new Promise((resolve, reject) => {
+      this.ws = new WebSocket(this.wsUrl);
+      this.ws.onopen = () => resolve();
+      this.ws.onerror = () => reject(new Error('CDP websocket error'));
+      this.ws.onmessage = (ev) => {
+        let msg;
+        try { msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString('utf8')); } catch { return; }
+        if (msg.id && this.pending.has(msg.id)) {
+          const { resolve: res, reject: rej } = this.pending.get(msg.id);
+          this.pending.delete(msg.id);
+          if (msg.error) rej(new Error(msg.error.message || JSON.stringify(msg.error)));
+          else res(msg.result);
+        }
+      };
+    });
+  }
+  send(method, params = {}, timeoutMs = 30000) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error(`CDP timeout: ${method}`));
+        }
+      }, timeoutMs);
+      this.pending.set(id, {
+        resolve: (v) => { clearTimeout(timer); resolve(v); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  close() {
+    try { this.ws.close(); } catch { /* ignore */ }
+  }
+}
+
+async function launchBrowser() {
+  const chromePath = findChrome();
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mumudesk-e2e-chrome-'));
+  const child = spawn(chromePath, [
+    '--headless=new',
+    '--disable-gpu',
+    '--hide-scrollbars',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
+    '--window-size=1440,1000',
+    'about:blank',
+  ], { stdio: 'ignore' });
+  const portFile = path.join(profile, 'DevToolsActivePort');
+  let port = null;
+  for (let i = 0; i < 150; i++) {
+    if (fs.existsSync(portFile)) {
+      const lines = fs.readFileSync(portFile, 'utf8').split(/\r?\n/);
+      if (lines[0]) { port = Number(lines[0]); break; }
+    }
+    await sleep(100);
+  }
+  if (!port) throw new Error('Chrome DevTools port not found');
+  let targets = [];
+  for (let i = 0; i < 60; i++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+      targets = await res.json();
+      if (targets.some((t) => t.type === 'page')) break;
+    } catch { /* retry */ }
+    await sleep(150);
+  }
+  const page = targets.find((t) => t.type === 'page');
+  if (!page) throw new Error('No page target');
+  const cdp = new CDP(page.webSocketDebuggerUrl);
+  await cdp.open();
+  await cdp.send('Page.enable');
+  await cdp.send('Runtime.enable');
+  return { child, cdp, profile };
+}
+
+/* -------------------------------------------------------------- page helpers */
+
+function makePage(cdp) {
+  async function evaluate(expression) {
+    const res = await cdp.send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+      userGesture: true,
+    });
+    if (res.exceptionDetails) {
+      const ex = res.exceptionDetails.exception;
+      const desc = (ex && ex.description) || res.exceptionDetails.text || 'evaluation failed';
+      throw new Error(`page error: ${desc} | expr: ${expression.slice(0, 160)}`);
+    }
+    return res.result ? res.result.value : undefined;
+  }
+
+  async function waitFor(expression, label = expression, timeout = 12000) {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      try {
+        const ok = await evaluate(`Boolean(${expression})`);
+        if (ok) return true;
+      } catch { /* page may be navigating */ }
+      await sleep(120);
+    }
+    throw new Error(`waitFor timeout: ${label}`);
+  }
+
+  async function navigate(url) {
+    await cdp.send('Page.navigate', { url });
+    await sleep(150);
+    await waitFor("document.readyState === 'complete'", 'document ready', 15000);
+    await sleep(200);
+  }
+
+  async function setViewport(width, height, mobile = false) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile,
+      screenWidth: width,
+      screenHeight: height,
+    });
+    await sleep(250);
+  }
+
+  async function screenshot(name, { fullPage = false } = {}) {
+    let params = { format: 'png' };
+    if (fullPage) {
+      const metrics = await cdp.send('Page.getLayoutMetrics');
+      const size = metrics.cssContentSize || metrics.contentSize;
+      params = {
+        format: 'png',
+        captureBeyondViewport: true,
+        clip: { x: 0, y: 0, width: Math.ceil(size.width), height: Math.ceil(size.height), scale: 1 },
+      };
+    }
+    const res = await cdp.send('Page.captureScreenshot', params);
+    fs.writeFileSync(path.join(OUT_DIR, name), Buffer.from(res.data, 'base64'));
+    shots.push(name);
+    console.log('  [shot]', name);
+  }
+
+  async function click(selector) {
+    const ok = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`);
+    if (!ok) throw new Error(`click: selector not found: ${selector}`);
+  }
+
+  async function clickByText(text, selector = 'button') {
+    const needle = text.replace(/\s+/g, '');
+    const ok = await evaluate(`(() => {
+      const els = [...document.querySelectorAll(${JSON.stringify(selector)})];
+      const el = els.find((e) => (e.textContent || '').replace(/\\s+/g, '').includes(${JSON.stringify(needle)}));
+      if (!el) return false;
+      el.click();
+      return true;
+    })()`);
+    if (!ok) throw new Error(`clickByText: not found "${text}" in ${selector}`);
+  }
+
+  async function typeInto(selector, value) {
+    const ok = await evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return false;
+      const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype
+        : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+      setter.call(el, ${JSON.stringify(value)});
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    if (!ok) throw new Error(`typeInto: selector not found: ${selector}`);
+  }
+
+  async function textOf(selector) {
+    return evaluate(`(document.querySelector(${JSON.stringify(selector)}) || {}).textContent || ''`);
+  }
+
+  async function pathIs(pathname) {
+    return evaluate(`location.pathname === ${JSON.stringify(pathname)}`);
+  }
+
+  async function assertNoOverflow(label) {
+    const res = await evaluate(`({ sw: document.documentElement.scrollWidth, bsw: document.body.scrollWidth, iw: window.innerWidth })`);
+    check(res.sw <= res.iw + 1 && res.bsw <= res.iw + 1, `${label}: 无横向滚动 (scrollWidth=${res.sw}, innerWidth=${res.iw})`);
+  }
+
+  return { evaluate, waitFor, navigate, setViewport, screenshot, click, clickByText, typeInto, textOf, pathIs, assertNoOverflow };
+}
+
+/* -------------------------------------------------------------- API helpers */
+
+async function apiCall(method, pathname, body, token) {
+  const headers = { Accept: 'application/json' };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(BASE + pathname, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { /* not json */ }
+  if (!res.ok) throw new Error(`API ${method} ${pathname} -> ${res.status}: ${text}`);
+  return data;
+}
+
+function backdateDevice(deviceId, ageSeconds) {
+  if (!DB_PATH) return false;
+  const db = new DatabaseSync(DB_PATH);
+  try {
+    const stmt = db.prepare('UPDATE devices SET last_seen = ?, last_sysinfo = ? WHERE id = ?');
+    const ts = Math.floor(Date.now() / 1000) - ageSeconds;
+    stmt.run(ts, ts, deviceId);
+    return true;
+  } finally {
+    db.close();
+  }
+}
+
+/* -------------------------------------------------------------- main flow */
+
+async function main() {
+  console.log(`MuMuDesk console e2e against ${BASE}`);
+  console.log(`screenshots -> ${OUT_DIR}`);
+
+  // 0) Admin-side setup through the API (same endpoints the console uses).
+  const adminLogin = await apiCall('POST', '/api/login', {
+    username: ADMIN_EMAIL, password: ADMIN_PASSWORD, type: 'account', autoLogin: true,
+  });
+  const adminToken = adminLogin.access_token;
+  if (!adminToken) throw new Error('admin login failed (check --admin-email/--admin-password)');
+  const userList0 = await apiCall('GET', '/api/admin/users', undefined, adminToken);
+  if (userList0.users.some((u) => u.email === TEST_EMAIL.toLowerCase())) {
+    throw new Error(`test user ${TEST_EMAIL} already exists; run against a fresh dev database`);
+  }
+  const inviteResp = await apiCall('POST', '/api/admin/invite_codes', {
+    note: 'e2e 注册邀请码', max_uses: 1, owner_user_id: adminLogin.user.id,
+  }, adminToken);
+  const inviteCode = inviteResp.codes[0].code;
+  console.log('  invite code for registration:', inviteCode);
+
+  const { child, cdp, profile } = await launchBrowser();
+  const page = makePage(cdp);
+
+  try {
+    await page.setViewport(1440, 1000, false);
+
+    // 1) Login page
+    await page.navigate(`${BASE}/login`);
+    await page.waitFor("document.querySelector('.auth-card')", 'login card');
+    await page.screenshot('01-login-desktop.png');
+
+    // 2) Register page
+    await page.clickByText('立即注册', 'a');
+    await page.waitFor("location.pathname === '/register' && document.querySelector('#reg-email')", 'register page');
+    await page.screenshot('02-register-desktop.png');
+
+    // 3) Registration flow (email code + invite code)
+    await page.typeInto('#reg-email', TEST_EMAIL);
+    await page.clickByText('获取验证码', 'button');
+    await page.waitFor("document.querySelector('.dev-hint') && !document.querySelector('.dev-hint').hidden", 'dev hint with code', 15000);
+    const devHintText = await page.textOf('.dev-hint');
+    const codeMatch = devHintText.match(/(\d{6})/);
+    if (!codeMatch) throw new Error(`could not read dev code from: ${devHintText}`);
+    const emailCode = codeMatch[1];
+    console.log('  dev email code:', emailCode);
+    await page.screenshot('03-register-code-sent.png');
+
+    await page.typeInto('#reg-code', emailCode);
+    await page.typeInto('#reg-password', TEST_PASSWORD);
+    await page.typeInto('#reg-confirm', TEST_PASSWORD);
+    await page.typeInto('#reg-invite', inviteCode);
+    await page.clickByText('注册', 'button[type=submit]');
+    await page.waitFor("location.pathname === '/login'", 'redirect to login after register', 15000);
+    await page.waitFor("document.querySelector('#login-email') && document.querySelector('#login-email').value.length > 0", 'prefilled email');
+    await page.screenshot('04-after-register-login.png');
+
+    // 4) Login through the UI
+    await page.typeInto('#login-password', TEST_PASSWORD);
+    await page.clickByText('登录', 'button[type=submit]');
+    await page.waitFor("location.pathname === '/' && document.querySelector('.page-title')", 'dashboard after login', 15000);
+    await page.waitFor("document.querySelector('.empty-state, .device-grid')", 'dashboard content');
+    await page.screenshot('05-dashboard-empty.png');
+
+    // 5) Simulate the MuMuDesk client reporter (Bearer sysinfo + heartbeat)
+    const simResult = await page.evaluate(`(async () => {
+      const token = localStorage.getItem('mumudesk_console_token');
+      const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
+      const sysinfo = await fetch('/api/sysinfo', { method: 'POST', headers, body: JSON.stringify({
+        id: '998877665', uuid: 'ZTJlLXV1aWQtMQ==', version: '1.0.0', hostname: 'MuMu-Studio-Desktop',
+        os: 'Windows 11', cpu: 'x64', memory: 16,
+      }) }).then((r) => r.text());
+      const hb1 = await fetch('/api/heartbeat', { method: 'POST', headers, body: JSON.stringify({
+        id: '998877665', uuid: 'ZTJlLXV1aWQtMQ==', ver: 1000000000, modified_at: 0,
+      }) }).then((r) => r.status);
+      const sysinfo2 = await fetch('/api/sysinfo', { method: 'POST', headers, body: JSON.stringify({
+        id: '112233445', uuid: 'ZTJlLXV1aWQtMg==', version: '1.0.0', hostname: 'Home-Laptop',
+        os: 'Windows 10', cpu: 'x64', memory: 8,
+      }) }).then((r) => r.text());
+      const hb2 = await fetch('/api/heartbeat', { method: 'POST', headers, body: JSON.stringify({
+        id: '112233445', uuid: 'ZTJlLXV1aWQtMg==', ver: 1000000000, modified_at: 0,
+      }) }).then((r) => r.status);
+      return { sysinfo, hb1, sysinfo2, hb2 };
+    })()`);
+    check(simResult.sysinfo === 'SYSINFO_UPDATED', '客户端上报 /api/sysinfo 返回 SYSINFO_UPDATED');
+    check(simResult.hb1 === 200 && simResult.hb2 === 200, '客户端心跳 /api/heartbeat 返回 200');
+    const backdated = backdateDevice('112233445', 7200);
+    console.log('  backdated second device:', backdated);
+    await page.navigate(`${BASE}/`);
+    await page.waitFor("document.querySelectorAll('.device-card').length === 2", 'two device cards', 15000);
+    await page.screenshot('06-dashboard-devices.png');
+    check((await page.evaluate("document.querySelectorAll('.device-card.is-online').length")) === 1, '设备卡片显示 1 台在线、1 台离线');
+
+    // Device detail modal (copy ID + connection guide)
+    await page.click('.device-card');
+    await page.waitFor("document.querySelector('.modal .detail-id-value')", 'device detail modal');
+    const detailText = await page.textOf('.modal');
+    check(detailText.includes('如何连接这台设备') && detailText.includes('复制设备 ID'), '设备详情弹窗包含复制 ID 与连接说明');
+    await page.screenshot('07-device-detail-modal.png');
+    await page.click('.modal-close');
+    await page.waitFor("!document.querySelector('.modal-scrim')", 'modal closed');
+
+    // 6) Address book: empty state, add two devices, delete one
+    await page.navigate(`${BASE}/ab`);
+    await page.waitFor("document.querySelector('.empty-state, .peer-grid')", 'address book page');
+    await page.screenshot('08-ab-empty.png');
+
+    await page.clickByText('添加第一台设备', 'button');
+    await page.waitFor("document.querySelector('#ab-peer-id')", 'add device modal');
+    await page.typeInto('#ab-peer-id', '123456789');
+    await page.typeInto('#ab-peer-alias', '公司电脑');
+    await page.clickByText('保存设备', 'button');
+    await page.waitFor("document.querySelectorAll('.peer-card').length === 1", 'first peer card');
+    await page.screenshot('09-ab-added-first.png');
+
+    await page.clickByText('添加设备', 'button');
+    await page.waitFor("document.querySelector('#ab-peer-id')", 'add device modal 2');
+    await page.typeInto('#ab-peer-id', '556677889');
+    await page.typeInto('#ab-peer-alias', '家里的台式机');
+    await page.clickByText('保存设备', 'button');
+    await page.waitFor("document.querySelectorAll('.peer-card').length === 2", 'second peer card');
+    await page.screenshot('10-ab-two-devices.png');
+
+    // Verify client-compatible /api/ab/get returns the peers
+    const abCheck = await page.evaluate(`(async () => {
+      const token = localStorage.getItem('mumudesk_console_token');
+      const resp = await fetch('/api/ab/get', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: '{}' });
+      const json = await resp.json();
+      const data = typeof json.data === 'string' ? JSON.parse(json.data) : json.data;
+      return { status: resp.status, peers: (data && data.peers || []).map((p) => p.id + ':' + p.alias) };
+    })()`);
+    check(abCheck.status === 200 && abCheck.peers.includes('123456789:公司电脑') && abCheck.peers.includes('556677889:家里的台式机'),
+      `地址簿通过 /api/ab/get 可被客户端读取 (${abCheck.peers.join(', ')})`);
+
+    // Delete second device through the confirmation dialog
+    const deleteClicked = await page.evaluate(`(() => {
+      const cards = [...document.querySelectorAll('.peer-card')];
+      const card = cards.find((c) => c.textContent.includes('家里的台式机'));
+      if (!card) return false;
+      const btn = card.querySelector('.icon-btn.danger');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`);
+    check(deleteClicked, '地址簿卡片上点击了删除按钮');
+    await page.waitFor("document.querySelector('.modal .btn-danger-solid')", 'delete confirm dialog');
+    await page.screenshot('11-ab-delete-confirm.png');
+    await page.click('.modal .btn-danger-solid');
+    await page.waitFor("document.querySelectorAll('.peer-card').length === 1", 'peer deleted');
+    await page.screenshot('12-ab-after-delete.png');
+    const abCheck2 = await page.evaluate(`(async () => {
+      const token = localStorage.getItem('mumudesk_console_token');
+      const resp = await fetch('/api/ab/get', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: '{}' });
+      const json = await resp.json();
+      const data = typeof json.data === 'string' ? JSON.parse(json.data) : json.data;
+      return (data && data.peers || []).map((p) => p.id);
+    })()`);
+    check(abCheck2.length === 1 && abCheck2[0] === '123456789', '删除地址簿设备后服务端仅保留 1 台设备');
+
+    // 7) Account page: profile, invite code, password change
+    const userList1 = await apiCall('GET', '/api/admin/users', undefined, adminToken);
+    const testUser = userList1.users.find((u) => u.email === TEST_EMAIL.toLowerCase());
+    if (!testUser) throw new Error('registered test user missing in admin users list');
+    await apiCall('POST', '/api/admin/invite_codes', {
+      note: '给测试用户的邀请码', max_uses: 2, owner_user_id: testUser.id,
+    }, adminToken);
+    await page.navigate(`${BASE}/account`);
+    await page.waitFor("document.querySelector('.profile-hero') && document.querySelectorAll('.invite-item').length >= 1", 'account page with invite code');
+    await page.screenshot('13-account-desktop.png');
+    check((await page.textOf('.profile-hero')).includes(TEST_EMAIL), '账户页显示用户邮箱与资料');
+
+    // Update display name through UI
+    await page.typeInto('#acc-display-name', '测试用户小木');
+    await page.clickByText('保存资料', 'button');
+    await page.waitFor("document.querySelector('.profile-name') && document.querySelector('.profile-name').textContent.includes('测试用户小木')", 'display name updated');
+    check(true, '账户页昵称保存成功');
+
+    // Change password through UI
+    await page.typeInto('#acc-old-pw', TEST_PASSWORD);
+    await page.typeInto('#acc-new-pw', NEW_PASSWORD);
+    await page.typeInto('#acc-confirm-pw', NEW_PASSWORD);
+    await page.clickByText('修改密码', 'button');
+    await page.waitFor("document.querySelector('#toasts').textContent.includes('密码已修改')", 'password changed toast', 15000);
+    check(true, '账户页修改密码成功');
+    await page.screenshot('14-account-password-changed.png');
+
+    // Logout -> login with new password
+    await page.click('.sidebar-logout');
+    await page.waitFor("document.querySelector('.modal .btn-danger-solid')", 'logout confirm');
+    await page.click('.modal .btn-danger-solid');
+    await page.waitFor("location.pathname === '/login'", 'logout lands on login');
+    await page.typeInto('#login-email', TEST_EMAIL);
+    await page.typeInto('#login-password', NEW_PASSWORD);
+    await page.clickByText('登录', 'button[type=submit]');
+    await page.waitFor("location.pathname === '/' && document.querySelector('.device-grid')", 'login with new password', 15000);
+    check(true, '修改密码后可用新密码重新登录');
+
+    // Capture test user's fresh token (used later for mobile screenshots)
+    const userLogin = await apiCall('POST', '/api/login', { username: TEST_EMAIL, password: NEW_PASSWORD, type: 'account' });
+    const userToken = userLogin.access_token;
+
+    // 8) Admin flow (login as admin, visit tabs, create/disable/delete invite through UI)
+    await page.navigate(`${BASE}/account`);
+    await page.waitFor("document.querySelector('.sidebar-logout')", 'account page for logout');
+    await page.click('.sidebar-logout');
+    await page.waitFor("document.querySelector('.modal .btn-danger-solid')", 'logout confirm 2');
+    await page.click('.modal .btn-danger-solid');
+    await page.waitFor("location.pathname === '/login'", 'logout 2 lands on login');
+    await page.typeInto('#login-email', ADMIN_EMAIL);
+    await page.typeInto('#login-password', ADMIN_PASSWORD);
+    await page.clickByText('登录', 'button[type=submit]');
+    await page.waitFor("location.pathname === '/' && document.querySelector('.page-title')", 'admin logged in', 15000);
+    await page.waitFor("document.querySelector('a.nav-item[href=\"/admin\"]')", 'admin nav item visible');
+    await page.click('a.nav-item[href="/admin"]');
+    await page.waitFor("location.pathname === '/admin' && document.querySelector('.data-table tbody tr')", 'admin users tab', 15000);
+    await page.screenshot('15-admin-users.png');
+    check((await page.textOf('.tab-pane')).includes(TEST_EMAIL), '管理员用户列表包含新注册用户');
+
+    // Devices tab
+    await page.clickByText('设备总览', '.tab-btn');
+    await page.waitFor("document.querySelector('.tab-btn.active').textContent.includes('设备总览') && document.querySelector('.tab-pane').textContent.includes('所属用户')", 'admin devices tab', 15000);
+    await page.waitFor("document.querySelector('.data-table tbody tr')", 'device rows');
+    await page.screenshot('16-admin-devices.png');
+    const deviceTabText = await page.textOf('.tab-pane');
+    check(deviceTabText.includes('MuMu-Studio-Desktop') && deviceTabText.includes(TEST_EMAIL), '管理员设备总览显示设备与所属用户');
+
+    // Invites tab
+    await page.clickByText('邀请码管理', '.tab-btn');
+    await page.waitFor("document.querySelector('.invite-form')", 'admin invites tab', 15000);
+    await page.screenshot('17-admin-invites.png');
+
+    // Create an invite code through the form
+    await page.typeInto('.invite-form input[type=text]', 'ui 创建的邀请码');
+    await page.typeInto('.invite-form input[type=number]', '3');
+    await page.evaluate(`(() => { const sel = document.querySelector('.invite-form select'); sel.value = ${JSON.stringify(String(testUser.id))}; sel.dispatchEvent(new Event('change', { bubbles: true })); return sel.value; })()`);
+    await page.clickByText('生成邀请码', '.invite-form button');
+    await page.waitFor("document.querySelector('#toasts').textContent.includes('已生成邀请码')", 'invite created toast', 15000);
+    await page.waitFor("document.querySelector('.tab-pane').textContent.includes('ui 创建的邀请码')", 'invite row appears');
+    await page.screenshot('18-admin-invite-created.png');
+    const invList = await apiCall('GET', '/api/admin/invite_codes', undefined, adminToken);
+    const uiInvite = invList.codes.find((c) => c.note === 'ui 创建的邀请码');
+    check(Boolean(uiInvite) && uiInvite.max_uses === 3 && uiInvite.owner_username === 'e2euser', '管理员页面创建邀请码成功（归属 e2euser，次数 3）');
+
+    // Disable then delete that invite through row buttons
+    if (uiInvite) {
+      const rowAction = async (buttonText) => {
+        const ok = await page.evaluate(`(() => {
+          const rows = [...document.querySelectorAll('.data-table tbody tr')];
+          const row = rows.find((r) => r.textContent.includes(${JSON.stringify(uiInvite.code)}));
+          if (!row) return false;
+          const btn = [...row.querySelectorAll('button')].find((b) => b.textContent.replace(/\\s+/g, '').includes(${JSON.stringify(buttonText)}));
+          if (!btn) return false;
+          btn.click();
+          return true;
+        })()`);
+        if (!ok) throw new Error(`row action not found: ${buttonText}`);
+      };
+      await rowAction('停用');
+      await page.waitFor("document.querySelector('#toasts').textContent.includes('邀请码已停用')", 'invite disabled toast', 15000);
+      await page.waitFor(`document.querySelector('.tab-pane').textContent.includes('已停用')`, 'disabled badge');
+      const afterDisable = await apiCall('GET', '/api/admin/invite_codes', undefined, adminToken);
+      check(afterDisable.codes.find((c) => c.code === uiInvite.code).disabled === true, '管理员页面停用邀请码成功');
+      await page.screenshot('19-admin-invite-disabled.png');
+
+      await rowAction('删除');
+      await page.waitFor("document.querySelector('.modal .btn-danger-solid')", 'delete invite confirm');
+      await page.click('.modal .btn-danger-solid');
+      await page.waitFor("document.querySelector('#toasts').textContent.includes('邀请码已删除')", 'invite deleted toast', 15000);
+      const afterDelete = await apiCall('GET', '/api/admin/invite_codes', undefined, adminToken);
+      check(!afterDelete.codes.some((c) => c.code === uiInvite.code), '管理员页面删除邀请码成功');
+    }
+
+    // 9) Mobile responsiveness (390x844)
+    await page.setViewport(390, 844, true);
+    await page.evaluate(`localStorage.setItem('mumudesk_console_token', ${JSON.stringify(userToken)})`);
+    await page.navigate(`${BASE}/`);
+    await page.waitFor("document.querySelectorAll('.device-card').length === 2", 'mobile dashboard devices', 15000);
+    await page.screenshot('20-mobile-dashboard.png');
+    await page.assertNoOverflow('移动端 我的设备');
+
+    await page.navigate(`${BASE}/ab`);
+    await page.waitFor("document.querySelectorAll('.peer-card').length === 1", 'mobile ab peer');
+    await page.screenshot('21-mobile-addressbook.png');
+    await page.assertNoOverflow('移动端 地址簿');
+
+    await page.navigate(`${BASE}/account`);
+    await page.waitFor("document.querySelector('.profile-hero') && document.querySelectorAll('.invite-item').length >= 1", 'mobile account');
+    await page.screenshot('22-mobile-account.png');
+    await page.assertNoOverflow('移动端 账户');
+
+    await page.evaluate(`localStorage.setItem('mumudesk_console_token', ${JSON.stringify(adminToken)})`);
+    await page.navigate(`${BASE}/admin`);
+    await page.waitFor("document.querySelector('.data-table tbody tr')", 'mobile admin users', 15000);
+    await page.screenshot('23-mobile-admin-users.png');
+    await page.assertNoOverflow('移动端 管理员-用户列表');
+
+    await page.clickByText('邀请码管理', '.tab-btn');
+    await page.waitFor("document.querySelector('.invite-form')", 'mobile admin invites', 15000);
+    await page.screenshot('24-mobile-admin-invites.png');
+    await page.assertNoOverflow('移动端 管理员-邀请码管理');
+
+    await page.evaluate('localStorage.removeItem("mumudesk_console_token")');
+    await page.navigate(`${BASE}/login`);
+    await page.waitFor("document.querySelector('.auth-card')", 'mobile login');
+    await page.screenshot('25-mobile-login.png');
+    await page.assertNoOverflow('移动端 登录页');
+
+    await page.navigate(`${BASE}/register`);
+    await page.waitFor("document.querySelector('#reg-email')", 'mobile register');
+    await page.screenshot('26-mobile-register.png');
+    await page.assertNoOverflow('移动端 注册页');
+
+    // Non-admin cannot open the admin page (route guard)
+    await page.evaluate(`localStorage.setItem('mumudesk_console_token', ${JSON.stringify(userToken)})`);
+    await page.navigate(`${BASE}/admin`);
+    await page.waitFor("location.pathname === '/'", 'non-admin redirected from /admin', 10000);
+    check(true, '普通用户访问 /admin 会被重定向到首页');
+  } finally {
+    try { cdp.close(); } catch { /* ignore */ }
+    try { child.kill(); } catch { /* ignore */ }
+    try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+
+  console.log('\n================ summary ================');
+  console.log(`checks passed: ${checks.length}, failures: ${failures.length}`);
+  console.log(`screenshots: ${shots.length}`);
+  if (failures.length) {
+    console.log('failures:');
+    failures.forEach((f) => console.log('  -', f));
+    process.exitCode = 1;
+  } else {
+    console.log('ALL CHECKS PASSED');
+  }
+}
+
+main().catch((err) => {
+  console.error('E2E FAILED:', err);
+  process.exitCode = 1;
+});

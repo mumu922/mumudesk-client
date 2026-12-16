@@ -1,0 +1,614 @@
+"""End-to-end tests for the MuMuDesk console backend (stdlib unittest only).
+
+Run:
+    cd web/backend
+    python -m unittest discover -s tests -v
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BACKEND_DIR))
+
+from app import bootstrap, create_server  # noqa: E402
+from mumudesk import db, security, turnstile  # noqa: E402
+from mumudesk.config import Config  # noqa: E402
+from migrate import run_migration  # noqa: E402
+
+
+class ServerHarness:
+    def __init__(self, tmpdir: str, *, frontend_dir: str | None = None):
+        self.cfg = Config()
+        self.cfg.host = "127.0.0.1"
+        self.cfg.port = 0
+        self.cfg.db_path = os.path.join(tmpdir, "test.db")
+        if frontend_dir:
+            self.cfg.frontend_dir = frontend_dir
+        self.cfg.dev_mode = True
+        self.cfg.email_code_cooldown = 0
+        self.cfg.bootstrap_admin_email = "admin@gmail.com"
+        self.cfg.bootstrap_admin_password = "AdminPass123"
+        db.init_db(self.cfg.db_path)
+        bootstrap(self.cfg)
+        self.httpd = create_server(self.cfg)
+        self.port = self.httpd.server_address[1]
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def call(self, method: str, path: str, body=None, token: str | None = None):
+        url = self.base + path
+        data = None
+        headers = {}
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                raw = resp.read()
+                status = resp.status
+                ctype = resp.headers.get("Content-Type", "")
+        except urllib.error.HTTPError as err:
+            raw = err.read()
+            status = err.code
+            ctype = err.headers.get("Content-Type", "")
+        text = raw.decode("utf-8", "replace")
+        parsed = None
+        if "application/json" in ctype:
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                parsed = None
+        return status, parsed, text
+
+
+class ApiFlowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        frontend = os.path.join(cls.tmp.name, "frontend")
+        os.makedirs(os.path.join(frontend, "assets"), exist_ok=True)
+        Path(frontend, "index.html").write_text("<!doctype html><title>MuMuDesk</title>", encoding="utf-8")
+        Path(frontend, "assets", "icon.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+        cls.frontend = frontend
+        cls.srv = ServerHarness(cls.tmp.name, frontend_dir=frontend)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.close()
+        cls.tmp.cleanup()
+
+    def login_admin(self) -> str:
+        status, data, _ = self.srv.call(
+            "POST", "/api/login",
+            {"username": "admin@gmail.com", "password": "AdminPass123", "type": "account", "autoLogin": True},
+        )
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["type"], "access_token")
+        self.assertTrue(data["access_token"])
+        self.assertTrue(data["user"]["is_admin"])
+        return data["access_token"]
+
+    def test_01_public_endpoints(self):
+        status, data, _ = self.srv.call("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        status, data, _ = self.srv.call("GET", "/api/config")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["register_domains"], ["gmail.com", "qq.com"])
+        self.assertTrue(data["dev_mode"])
+        status, data, _ = self.srv.call("POST", "/api/login-options", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(data, [])
+        status, data, _ = self.srv.call("GET", "/api/does-not-exist")
+        self.assertEqual(status, 404)
+
+    def test_02_full_register_login_ab_admin_flow(self):
+        admin_token = self.login_admin()
+
+        # admin creates invite code owned by admin (shows up as "我的邀请码")
+        status, data, _ = self.srv.call(
+            "POST", "/api/admin/invite_codes",
+            {"note": "测试邀请码", "max_uses": 1, "owner_user_id": 1},
+            token=admin_token,
+        )
+        self.assertEqual(status, 201, data)
+        invite_code = data["codes"][0]["code"]
+        self.assertRegex(invite_code, r"^MUMU-[A-Z2-9]{4}-[A-Z2-9]{4}$")
+
+        # wrong email domain is rejected
+        status, data, _ = self.srv.call("POST", "/api/register/send_code", {"email": "bob@outlook.com"})
+        self.assertEqual(status, 400)
+        self.assertIn("gmail.com", data["error"])
+
+        # send verification code (dev mode returns dev_code)
+        status, data, _ = self.srv.call("POST", "/api/register/send_code", {"email": "alice@gmail.com"})
+        self.assertEqual(status, 200, data)
+        code = data["dev_code"]
+        self.assertRegex(code, r"^\d{6}$")
+
+        # wrong code -> 400 and attempts counted
+        status, data, _ = self.srv.call(
+            "POST", "/api/register",
+            {"email": "alice@gmail.com", "code": "000000" if code != "000000" else "111111",
+             "password": "AlicePass123", "invite_code": invite_code},
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("验证码不正确", data["error"])
+
+        # correct registration
+        status, data, _ = self.srv.call(
+            "POST", "/api/register",
+            {"email": "alice@gmail.com", "code": code, "password": "AlicePass123", "invite_code": invite_code},
+        )
+        self.assertEqual(status, 201, data)
+        self.assertEqual(data["user"]["email"], "alice@gmail.com")
+        self.assertEqual(data["user"]["name"], "alice")
+        self.assertEqual(data["user"]["status"], 1)
+
+        # invite code is now exhausted
+        status, data, _ = self.srv.call("POST", "/api/register/send_code", {"email": "carol@qq.com"})
+        self.assertEqual(status, 200, data)
+        code2 = data["dev_code"]
+        status, data, _ = self.srv.call(
+            "POST", "/api/register",
+            {"email": "carol@qq.com", "code": code2, "password": "CarolPass123", "invite_code": invite_code},
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("邀请码", data["error"])
+
+        # duplicate email
+        status, data, _ = self.srv.call("POST", "/api/register/send_code", {"email": "alice@gmail.com"})
+        self.assertEqual(status, 409)
+
+        # login with email and with auto-derived username
+        status, data, _ = self.srv.call(
+            "POST", "/api/login", {"username": "alice@gmail.com", "password": "AlicePass123", "type": "account"}
+        )
+        self.assertEqual(status, 200, data)
+        alice_token = data["access_token"]
+        self.assertFalse(data["user"]["is_admin"])
+        status, data, _ = self.srv.call(
+            "POST", "/api/login", {"username": "alice", "password": "AlicePass123", "type": "account"}
+        )
+        self.assertEqual(status, 200, data)
+
+        # wrong password
+        status, data, _ = self.srv.call(
+            "POST", "/api/login", {"username": "alice@gmail.com", "password": "nope", "type": "account"}
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(data["error"], "Wrong username or password")
+
+        # currentUser (client-compatible payload)
+        status, data, _ = self.srv.call(
+            "POST", "/api/currentUser", {"id": "", "uuid": ""}, token=alice_token
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["name"], "alice")
+        self.assertEqual(data["email"], "alice@gmail.com")
+        self.assertIn("display_name", data)
+        status, data, _ = self.srv.call("POST", "/api/currentUser", {"id": "", "uuid": ""})
+        self.assertEqual(status, 401)
+        self.assertEqual(data["error"], "Invalid token")
+
+        # address book: empty returns literal null
+        status, data, text = self.srv.call("POST", "/api/ab/get", {}, token=alice_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(text.strip(), "null")
+
+        ab = {
+            "tags": ["办公室"],
+            "peers": [{"id": "123456789", "alias": "公司电脑", "tags": ["办公室"]}],
+            "tag_colors": "{\"办公室\": 123}",
+        }
+        status, data, _ = self.srv.call("POST", "/api/ab", {"data": json.dumps(ab)}, token=alice_token)
+        self.assertEqual(status, 200)
+        self.assertTrue(data.get("ok"))
+        status, data, _ = self.srv.call("POST", "/api/ab/get", {}, token=alice_token)
+        self.assertEqual(status, 200)
+        fetched = json.loads(data["data"])
+        self.assertEqual(fetched["peers"][0]["id"], "123456789")
+        self.assertEqual(data["licensed_devices"], 0)
+
+        # device reporting (GUI reporter)
+        status, data, text = self.srv.call(
+            "POST", "/api/sysinfo",
+            {"id": "111222333", "uuid": "dXVpZA==", "hostname": "DESKTOP-ALICE",
+             "os": "Windows", "version": "1.0.0", "cpu": "x64", "memory": 16},
+            token=alice_token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(text.strip(), "SYSINFO_UPDATED")
+        status, data, _ = self.srv.call(
+            "POST", "/api/heartbeat",
+            {"id": "111222333", "uuid": "dXVpZA==", "ver": 1000000000, "modified_at": 0},
+            token=alice_token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {})
+
+        status, data, _ = self.srv.call("GET", "/api/console/devices", token=alice_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["devices"]), 1)
+        dev = data["devices"][0]
+        self.assertEqual(dev["hostname"], "DESKTOP-ALICE")
+        self.assertTrue(dev["online"])
+        self.assertIsNotNone(dev["last_seen"])
+
+        # account profile
+        status, data, _ = self.srv.call(
+            "POST", "/api/account/profile",
+            {"display_name": "爱丽丝", "avatar": "https://example.com/a.png"},
+            token=alice_token,
+        )
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["user"]["display_name"], "爱丽丝")
+        status, data, _ = self.srv.call(
+            "POST", "/api/account/profile", {"avatar": "javascript:alert(1)"}, token=alice_token
+        )
+        self.assertEqual(status, 400)
+
+        # invite codes owned by admin are listed on the account page
+        status, data, _ = self.srv.call("GET", "/api/account/invite_codes", token=admin_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["codes"]), 1)
+        self.assertEqual(data["codes"][0]["used_count"], 1)
+        self.assertFalse(data["codes"][0]["available"])
+        status, data, _ = self.srv.call("GET", "/api/account/invite_codes", token=alice_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["codes"], [])
+
+        # password change
+        status, data, _ = self.srv.call(
+            "POST", "/api/account/password",
+            {"old_password": "wrong-old", "new_password": "AlicePass456"},
+            token=alice_token,
+        )
+        self.assertEqual(status, 400)
+        status, data, _ = self.srv.call(
+            "POST", "/api/account/password",
+            {"old_password": "AlicePass123", "new_password": "AlicePass456"},
+            token=alice_token,
+        )
+        self.assertEqual(status, 200)
+        status, _, _ = self.srv.call(
+            "POST", "/api/login", {"username": "alice@gmail.com", "password": "AlicePass123", "type": "account"}
+        )
+        self.assertEqual(status, 401)
+        status, data, _ = self.srv.call(
+            "POST", "/api/login", {"username": "alice@gmail.com", "password": "AlicePass456", "type": "account"}
+        )
+        self.assertEqual(status, 200)
+        alice_token = data["access_token"]
+
+        # non-admin is rejected from admin endpoints
+        for method, path in (
+            ("GET", "/api/admin/users"),
+            ("GET", "/api/admin/devices"),
+            ("GET", "/api/admin/invite_codes"),
+        ):
+            status, data, _ = self.srv.call(method, path, token=alice_token)
+            self.assertEqual(status, 403, path)
+
+        # admin views
+        status, data, _ = self.srv.call("GET", "/api/admin/users", token=admin_token)
+        self.assertEqual(status, 200)
+        usernames = {u["username"]: u for u in data["users"]}
+        self.assertIn("admin", usernames)
+        self.assertIn("alice", usernames)
+        self.assertEqual(usernames["alice"]["device_count"], 1)
+        self.assertTrue(usernames["alice"]["online"])
+
+        status, data, _ = self.srv.call("GET", "/api/admin/devices", token=admin_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["devices"][0]["username"], "alice")
+        self.assertEqual(data["devices"][0]["id"], "111222333")
+
+        status, data, _ = self.srv.call("GET", "/api/admin/invite_codes", token=admin_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["codes"][0]["used_count"], 1)
+        self.assertEqual(data["codes"][0]["owner_username"], "admin")
+
+        # admin cannot disable self
+        status, data, _ = self.srv.call(
+            "POST", "/api/admin/users/1/status", {"status": 0}, token=admin_token
+        )
+        self.assertEqual(status, 400)
+
+        # disable alice -> sessions revoked, login rejected
+        status, data, _ = self.srv.call(
+            "POST", "/api/admin/users/2/status", {"status": 0}, token=admin_token
+        )
+        self.assertEqual(status, 200)
+        status, data, _ = self.srv.call("POST", "/api/currentUser", {}, token=alice_token)
+        self.assertIn(status, (401, 403))
+        status, data, _ = self.srv.call(
+            "POST", "/api/login", {"username": "alice@gmail.com", "password": "AlicePass456", "type": "account"}
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("disabled", data["error"].lower())
+        # re-enable
+        status, _, _ = self.srv.call("POST", "/api/admin/users/2/status", {"status": 1}, token=admin_token)
+        self.assertEqual(status, 200)
+
+        # admin creates a second invite owned by alice, then alice sees it
+        status, data, _ = self.srv.call(
+            "POST", "/api/admin/invite_codes",
+            {"note": "给 alice", "max_uses": 3, "owner_user_id": 2, "count": 2},
+            token=admin_token,
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(len(data["codes"]), 2)
+        status, data, _ = self.srv.call(
+            "POST", "/api/login", {"username": "alice@gmail.com", "password": "AlicePass456", "type": "account"}
+        )
+        alice_token = data["access_token"]
+        status, data, _ = self.srv.call("GET", "/api/account/invite_codes", token=alice_token)
+        self.assertEqual(len(data["codes"]), 2)
+        self.assertTrue(data["codes"][0]["available"])
+
+        # disable + delete invite
+        code3 = data["codes"][0]["code"]
+        status, data, _ = self.srv.call(
+            "POST", f"/api/admin/invite_codes/{code3}/disable", {"disabled": True}, token=admin_token
+        )
+        self.assertEqual(status, 200)
+        status, data, _ = self.srv.call("DELETE", f"/api/admin/invite_codes/{code3}", token=admin_token)
+        self.assertEqual(status, 200)
+
+        # admin password reset for a user
+        status, data, _ = self.srv.call(
+            "POST", "/api/admin/users/2/password", {"password": "ResetPass789"}, token=admin_token
+        )
+        self.assertEqual(status, 200)
+        status, _, _ = self.srv.call("POST", "/api/currentUser", {}, token=alice_token)
+        self.assertEqual(status, 401)
+
+        # logout revokes the admin token
+        status, data, _ = self.srv.call("POST", "/api/logout", {}, token=admin_token)
+        self.assertEqual(status, 200)
+        status, _, _ = self.srv.call("POST", "/api/currentUser", {}, token=admin_token)
+        self.assertEqual(status, 401)
+
+    def test_03_register_attempt_limit_and_cooldown(self):
+        admin_token = self.login_admin()
+        status, data, _ = self.srv.call(
+            "POST", "/api/admin/invite_codes", {"note": "limit", "max_uses": 5}, token=admin_token
+        )
+        invite = data["codes"][0]["code"]
+        status, data, _ = self.srv.call("POST", "/api/register/send_code", {"email": "dave@qq.com"})
+        self.assertEqual(status, 200)
+        code = data["dev_code"]
+        wrong = "000000" if code != "000000" else "111111"
+        for _ in range(5):
+            status, data, _ = self.srv.call(
+                "POST", "/api/register",
+                {"email": "dave@qq.com", "code": wrong, "password": "DavePass123", "invite_code": invite},
+            )
+            self.assertEqual(status, 400)
+            self.assertIn("验证码不正确", data["error"])
+        status, data, _ = self.srv.call(
+            "POST", "/api/register",
+            {"email": "dave@qq.com", "code": code, "password": "DavePass123", "invite_code": invite},
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("次数过多", data["error"])
+
+    def test_04_static_and_security_headers(self):
+        status, _, text = self.srv.call("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("MuMuDesk", text)
+        status, _, text = self.srv.call("GET", "/register")
+        self.assertEqual(status, 200)
+        self.assertIn("MuMuDesk", text)
+        status, _, _ = self.srv.call("GET", "/assets/icon.svg")
+        self.assertEqual(status, 200)
+        status, _, _ = self.srv.call("GET", "/../backend/app.py")
+        self.assertEqual(status, 404)
+        status, _, _ = self.srv.call("POST", "/api/register")
+        self.assertEqual(status, 400)
+
+
+class PasswordAndTurnstileTest(unittest.TestCase):
+    def test_hash_roundtrip(self):
+        stored = security.hash_password("Secret123")
+        self.assertTrue(stored.startswith("pbkdf2_sha256$"))
+        self.assertTrue(security.verify_password("Secret123", stored))
+        self.assertFalse(security.verify_password("Secret124", stored))
+        self.assertFalse(security.verify_password("Secret123", "garbage"))
+
+    def test_legacy_formats(self):
+        # raw sha256 hex
+        raw = hashlib.sha256(b"pass1234").hexdigest()
+        self.assertTrue(security.verify_password("pass1234", raw, "legacy"))
+        self.assertFalse(security.verify_password("wrong", raw, "legacy"))
+        # salt$sha256(salt+password)
+        salt = "abc123"
+        hashed = hashlib.sha256((salt + "pass1234").encode()).hexdigest()
+        self.assertTrue(security.verify_password("pass1234", f"{salt}${hashed}", "legacy"))
+        self.assertTrue(security.verify_password("pass1234", hashed, "legacy", salt))
+        # pbkdf2_sha256$iter$salt$hex
+        dk = hashlib.pbkdf2_hmac("sha256", b"pass1234", b"somesalt", 1000).hex()
+        self.assertTrue(security.verify_password("pass1234", f"pbkdf2_sha256$1000$somesalt${dk}", "legacy"))
+        self.assertTrue(security.verify_password("pass1234", f"pbkdf2:sha256:1000$somesalt${dk}", "legacy"))
+
+    def test_turnstile_verify(self):
+        captured = {}
+
+        class FakeHandler(urllib.request.BaseHandler):
+            pass
+
+        # tiny local siteverify stub
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class Stub(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length).decode()
+                captured["body"] = body
+                ok = "response=good-token" in body and "secret=test-secret" in body
+                payload = json.dumps({"success": ok}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        stub = HTTPServer(("127.0.0.1", 0), Stub)
+        thread = threading.Thread(target=stub.serve_forever, daemon=True)
+        thread.start()
+        try:
+            cfg = Config()
+            cfg.dev_mode = False
+            cfg.turnstile_secret_key = "test-secret"
+            cfg.turnstile_verify_url = f"http://127.0.0.1:{stub.server_address[1]}/siteverify"
+            self.assertTrue(turnstile.turnstile_required(cfg))
+            self.assertTrue(turnstile.verify_turnstile(cfg, "good-token", "1.2.3.4"))
+            self.assertIn("secret=test-secret", captured["body"])
+            self.assertFalse(turnstile.verify_turnstile(cfg, "bad-token", "1.2.3.4"))
+            self.assertFalse(turnstile.verify_turnstile(cfg, "", "1.2.3.4"))
+            # dev mode without a secret skips verification
+            dev = Config()
+            dev.dev_mode = True
+            self.assertFalse(turnstile.turnstile_required(dev))
+            self.assertTrue(turnstile.verify_turnstile(dev, ""))
+            # non-dev without a secret fails closed
+            prod = Config()
+            prod.dev_mode = False
+            self.assertTrue(turnstile.turnstile_required(prod))
+            self.assertFalse(turnstile.verify_turnstile(prod, "anything"))
+        finally:
+            stub.shutdown()
+            stub.server_close()
+
+
+class MigrationTest(unittest.TestCase):
+    def _make_old_db(self, path: str):
+        conn = sqlite3.connect(path)
+        conn.executescript(
+            """
+            CREATE TABLE users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE,
+                email TEXT,
+                password TEXT,
+                salt TEXT,
+                is_admin INTEGER DEFAULT 0,
+                created_at TEXT
+            );
+            CREATE TABLE address_books (
+                user_id INTEGER PRIMARY KEY,
+                data TEXT
+            );
+            CREATE TABLE invite_codes (
+                code TEXT PRIMARY KEY,
+                used_by INTEGER,
+                max_uses INTEGER,
+                note TEXT
+            );
+            """
+        )
+        pw1 = hashlib.sha256(b"oldpass1").hexdigest()
+        salt2 = "s4lt"
+        pw2 = hashlib.sha256((salt2 + "oldpass2").encode()).hexdigest()
+        conn.execute(
+            "INSERT INTO users(id, username, email, password, salt, is_admin, created_at) VALUES(1,'oldadmin','oldadmin@qq.com',?, '', 1, '2026-01-02 03:04:05')",
+            (pw1,),
+        )
+        conn.execute(
+            "INSERT INTO users(id, username, email, password, salt, is_admin, created_at) VALUES(2,'olduser','olduser@gmail.com',?, ?, 0, 1767225600)",
+            (pw2, salt2),
+        )
+        ab1 = {"tags": ["家"], "peers": [{"id": "555666777", "alias": "家里电脑", "tags": ["家"]}], "tag_colors": "{}"}
+        ab2 = {"tags": [], "peers": [], "tag_colors": "{}"}
+        conn.execute("INSERT INTO address_books(user_id, data) VALUES(1, ?)", (json.dumps(ab1),))
+        conn.execute("INSERT INTO address_books(user_id, data) VALUES(2, ?)", (json.dumps(ab2),))
+        conn.execute("INSERT INTO invite_codes(code, used_by, max_uses, note) VALUES('OLDCODE1', 2, 1, '旧邀请码')")
+        conn.execute("INSERT INTO invite_codes(code, used_by, max_uses, note) VALUES('OLDCODE2', NULL, 3, '未用')")
+        conn.commit()
+        conn.close()
+
+    def test_migration_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_path = os.path.join(tmp, "old.db")
+            new_path = os.path.join(tmp, "new.db")
+            self._make_old_db(old_path)
+
+            # dry run leaves no new db file
+            report = run_migration(old_path, new_path, dry_run=True)
+            self.assertFalse(os.path.exists(new_path))
+            self.assertEqual(report["users_migrated"], 2)
+            self.assertEqual(report["address_books_migrated"], 2)
+
+            report = run_migration(old_path, new_path, dry_run=False)
+            self.assertEqual(report["users_migrated"], 2)
+            self.assertEqual(report["address_books_migrated"], 2)
+            self.assertEqual(report["invite_codes_migrated"], 2)
+            self.assertIn("users", report["detected"])
+
+            conn = db.connect(new_path)
+            try:
+                users = {r["username"]: r for r in conn.execute("SELECT * FROM users")}
+                self.assertEqual(set(users), {"oldadmin", "olduser"})
+                self.assertEqual(users["oldadmin"]["is_admin"], 1)
+                self.assertEqual(users["oldadmin"]["email"], "oldadmin@qq.com")
+                self.assertEqual(users["olduser"]["email"], "olduser@gmail.com")
+                self.assertEqual(users["olduser"]["password_scheme"], "legacy")
+                self.assertEqual(users["olduser"]["legacy_salt"], "s4lt")
+                # legacy passwords verify
+                self.assertTrue(security.verify_password("oldpass1", users["oldadmin"]["password_hash"], "legacy", ""))
+                self.assertTrue(
+                    security.verify_password(
+                        "oldpass2", users["olduser"]["password_hash"], "legacy", users["olduser"]["legacy_salt"]
+                    )
+                )
+                ab = conn.execute("SELECT data FROM address_books WHERE user_id = 1").fetchone()
+                self.assertEqual(json.loads(ab["data"])["peers"][0]["id"], "555666777")
+                invites = {r["code"]: r for r in conn.execute("SELECT * FROM invite_codes")}
+                self.assertEqual(invites["OLDCODE1"]["used_count"], 1)
+                self.assertEqual(invites["OLDCODE2"]["used_count"], 0)
+                self.assertEqual(invites["OLDCODE2"]["max_uses"], 3)
+            finally:
+                conn.close()
+
+            # old db was not modified
+            old_conn = sqlite3.connect(old_path)
+            try:
+                self.assertEqual(old_conn.execute("SELECT COUNT(*) FROM users").fetchone()[0], 2)
+                cols = [r[1] for r in old_conn.execute("PRAGMA table_info(users)")]
+                self.assertNotIn("password_scheme", cols)
+            finally:
+                old_conn.close()
+
+            # running again on a populated target is refused
+            with self.assertRaises(RuntimeError):
+                run_migration(old_path, new_path)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
