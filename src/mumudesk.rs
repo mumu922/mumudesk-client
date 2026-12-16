@@ -21,10 +21,17 @@ pub fn init() {
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.to_owned())),
     );
-    config::DEFAULT_LOCAL_SETTINGS
-        .write()
-        .unwrap()
-        .insert(keys::OPTION_LANGUAGE.to_owned(), "zh-cn".to_owned());
+    // Self-hosted clients otherwise default to disabling UDP and IPv6 punching.
+    config::DEFAULT_LOCAL_SETTINGS.write().unwrap().extend(
+        [
+            (keys::OPTION_LANGUAGE, "zh-cn"),
+            (keys::OPTION_ENABLE_TCP_PUNCH, "Y"),
+            (keys::OPTION_ENABLE_UDP_PUNCH, "Y"),
+            (keys::OPTION_ENABLE_IPV6_PUNCH, "Y"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned())),
+    );
     config::OVERWRITE_LOCAL_SETTINGS
         .write()
         .unwrap()
@@ -39,7 +46,6 @@ pub fn init() {
     config::BUILTIN_SETTINGS.write().unwrap().extend(
         [
             (keys::OPTION_HIDE_SERVER_SETTINGS, "Y"),
-            (keys::OPTION_HIDE_NETWORK_SETTINGS, "Y"),
             (keys::OPTION_ALLOW_DEEP_LINK_SERVER_SETTINGS, "N"),
             (keys::OPTION_HIDE_POWERED_BY_ME, "Y"),
         ]

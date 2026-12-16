@@ -1,10 +1,22 @@
 # 沐木远控交接记录
 
-更新于 2026-12-16 16:41 UTC。交接基线为 [main 存档 30cae5e3c](https://github.com/mumu922/mumudesk-client/commit/30cae5e3c325e41798a2fcc82bf9383dfa14a719)，产品版本 1.0.0，RustDesk 核心 1.5.5。本文只记录已完成的检查和待办，未发布新版。
+更新于 2026-12-16 17:39 UTC。本轮基于 `main` 的 `05e7c41` 和上一笔功能提交 `30cae5e`。产品 1.0.0，核心 1.5.5。按用户要求暂停开发，仅存档到 main，提交使用 `[skip ci]`。未发布，未连接业务服务器、生产中转或改动公钥、协议、服务端接口。
 
-**接手先看两件事。** Windows 凭据和会话参数的定向测试已经通过。完整安装包仍缺含地址簿最新代码的验收记录。下一步先核对已有 CI，再落实自建服务的打洞默认值和网络设置入口。不得把模拟接口、隔离容器或单机测试计作生产双机验收。
+## 本轮结论和接手顺序
 
-## 六项核心验收
+| 项目 | 通到哪里 | 没通或未测 |
+| --- | --- | --- |
+| 直连优先和回退 | Linux 隔离网络实测新配置 TCP、UDP、IPv6 P2P 均开，重启保留用户关闭项。真实客户端连本机模拟对端，分别选中 TCP、UDP、IPv6。TCP 失败、三路失败和强制中转均选中 Relay。网络页截图已通过。 | 公网 NAT、真实 IPv6 跨网和 Windows 双机未测。全部直连项关闭时原生仍可能尝试 TCP。直接 IP 监听仍默认关。 |
+| 强制中转和重连 | 地址簿与工具栏均使用按设备保存的 `force-always-relay`，重新打开读取同一设置。两处开关和确认框截图已通过。取消不写配置、不重连，确认后回读一致才重连。修复原先关闭后仍强制中转的问题。 | 同一个 Rust Session 在回环依次选中 TCP、Relay、TCP、Relay、TCP，登录事件模拟，未建立真实远控桌面。代理、WebSocket 和登录前 `/r` 只测策略。没有实测双机重新验证和中断时长。 |
+| 注册 | 用 Lux 提供的脱敏响应在本机跑了 10 次 POST。Gmail、QQ、发码 200、注册 201 以及 400、409、429、503 中文错误均有覆盖。沿用原生表单，未改线上接口。 | 未发真实邮件、未创建线上用户。既有 HTTP 层对 503 可能另试 TCP 代理，本轮未改重试策略。 |
+| 地址簿 | 本机模型验证只同步 ID、备注，提交失败回滚，刷新保留本机信息。已有 Windows 凭据管理器按账号和设备保存连接密码，编辑留空保留原值。历史 Windows 测试看下文。 | 本轮 Linux 未实测 Windows 凭据、重启自动带密和跨机同步。720×500、文字 130% 下添加设备弹窗底部溢出约 35 像素，尚未修复。 |
+| 安装包、便携版和 SHA-256 | 仅核对工作流、命名、版本和本地校验工具。 | 当前代码没有 Windows 产物、成品摘要或双机验收。缺 Windows 构建环境、正式原生桥接文件和两台 Windows 设备，获取 CI 桥接产物遇到 HTTP 403。 |
+
+**下一步按此顺序。** 用户本轮要求存档后停止。恢复开发时先修地址簿添加和编辑弹窗的窄窗溢出，给出常规及 130% 截图，等用户确认。接着在获得授权后用包含本轮改动的提交手动构建 `publish=false`，核对安装版、便携版、SHA-256 和离线冒烟。最后做双机验收，验证直连失败自动回退、双入口开关一致、取消不中断、确认只重连一次、关闭后恢复直连优先、设备隔离和重启带密。密码跨机同步需先确认加密方案。后续核心改动先报文件、风险和验证方法，UI 逐页截图确认，部署回滚归 Lux。
+
+**证据边界。** 本轮 Linux 运行 Rust 定向测试及隔离回环，Flutter 3.24.5 使用临时测试桥接和模拟设备。工具栏常规和小窗 2 项、异常路径 9 项通过，账号等定向测试 9 项通过、4 项 Windows 专用跳过。界面读写另通过临时适配器连接实际 Rust 配置，未验证正式 Windows FFI。仓库保留 [重连回归测试](src/client.rs) 和 [注册与切换测试](flutter/test/account_password_login_test.dart)。临时测试夹具和截图未入库。最终空目录全新构建复跑按停工要求中止，不算通过。下文标注的历史验证不代表本轮成品。
+
+## 上轮六项核心验收记录（截至 05e7c41）
 
 | 项目 | 当前结论 | 证据和剩余卡点 |
 | --- | --- | --- |
@@ -13,7 +25,7 @@
 | 账号登录、原生注册、设备上报 | **客户端流程已通，真实邮件和线上账号未验** | [原生表单](flutter/lib/desktop/mumudesk/mumudesk_account.dart)已去掉浏览器注册及账号中心外链。模拟请求验证登录、二次验证、验证码、邀请码错误重试、成功后返回登录及拉取地址簿。Windows 模拟上报覆盖心跳、退出和 401。需核对实际响应格式、邮件投递及控制台在线状态。 |
 | 地址簿同步及密码保存 | **本地读写、同步过滤和 Windows 凭据已通，跨机未验** | [客户端过滤](flutter/lib/models/ab_model.dart)和 [web 后端](web/backend/mumudesk/api.py)只同步 ID 和备注。隔离测试覆盖旧字段过滤、提交失败回滚、刷新保留本机哈希。Windows 实际凭据读写通过，普通远控和文件会话在调用原生接口时带入保存值。尚未用打包客户端重启重连或跨机同步。 |
 | 真机远控 | **Linux 隔离会话已通，Windows 双机待验** | 两个 Xvfb 桌面通过回环直连验证画面、指针坐标、键入内容、双向文本剪贴板、双向文件逐字节一致。文件测试使用容器内的 Flatpak 会话标记。另用独立容器验证中转画面、键鼠。未在两台 Windows 真机跨网络复测，也未确认中转下的双向文件和剪贴板。 |
-| 安装包、便携版、Release | **打包中，尚未通过完整验收** | [旧运行](https://github.com/mumu922/mumudesk-client/actions/runs/49781116724/job/153368667574)把核心 1.5.5 与产品 1.0.0 混比导致失败。已改为分开检查并在冒烟启动前阻断外联。[修复后运行](https://github.com/mumu922/mumudesk-client/actions/runs/49843532871/job/153589161126)已完成原生依赖构建，正在编译客户端，基于 `e42441362`，早于密码保存提交。没有当前存档的 Release、安装冒烟通过记录或成品 SHA-256，本次运行已超过 20 分钟，缓存命中后的耗时待测。 |
+| 安装包、便携版、Release | **旧构建记录，当前版本未打包** | [旧运行](https://github.com/mumu922/mumudesk-client/actions/runs/49781116724/job/153368667574)把核心 1.5.5 与产品 1.0.0 混比导致失败。已改为分开检查并在冒烟启动前阻断外联。[修复后运行](https://github.com/mumu922/mumudesk-client/actions/runs/49843532871/job/153589161126)上轮记录到编译客户端阶段，基于 `e42441362`，早于密码保存提交。没有当前存档的 Release、安装冒烟通过记录或成品 SHA-256，旧运行当时已超过 20 分钟，缓存命中后的耗时待测。 |
 
 ## 问题卡与下一步
 
@@ -24,27 +36,25 @@
 | 选项 | 当前默认值或入口 | 目标 |
 | --- | --- | --- |
 | TCP 打洞 | 开 | 保持开，允许修改 |
-| UDP 打洞、IPv6 P2P | 自建服务下均默认关 | 两项出厂均开，已有明确选择继续生效 |
+| UDP 打洞、IPv6 P2P | 沐木客户端均默认开 | 已有明确选择继续生效 |
 | 按设备强制中转 | 默认关 | 保持关。验证正常连接打洞失败时才自动回退 |
-| WebSocket、代理 | WebSocket 默认关，代理未配置。原生实现仍在，沐木隐藏了网络页 | 恢复入口并可修改。启用任一项时原生逻辑会要求中转 |
+| WebSocket、代理 | WebSocket 默认关，代理未配置。网络页入口已恢复 | 保留原生权限校验。启用任一项时原生逻辑会要求中转 |
 | WebRTC、直接 IP 访问 | 自建服务下 WebRTC 默认关，直接 IP 访问默认关 | 保留原生选项，单独核对入口。直接 IP 访问与 TCP 打洞是两个开关 |
 | 语言 | 默认简体中文，已有选择入口 | 保留选择，复查自定义中文文案是否随语言切换 |
 | 主题 | [定制入口](flutter/lib/main.dart)强制浅色 | 恢复浅色、深色及跟随系统 |
 | 远程会话键盘快捷键 | [无配置时关闭](flutter/lib/models/shortcut_model.dart)，已有配置入口 | 保留总开关和原生绑定 |
-| 其他原生能力 | 定制设置只有通用、安全、显示、关于。分组面板、自动更新和检查更新受定制项限制 | 对照原生设置逐项核查打印、分组、更新、显示、权限和会话菜单，未完成全量核对 |
+| 其他原生能力 | 定制设置含通用、安全、网络、显示、关于。分组面板、自动更新和检查更新受定制项限制 | 对照原生设置逐项核查打印、分组、更新、显示、权限和会话菜单，未完成全量核对 |
 
-**拟议方案，尚未写入 Rust。** [自建服务默认逻辑](src/common.rs)在 UDP、IPv6、WebRTC 的本地值为空时返回关闭。在 [沐木初始化](src/mumudesk.rs) 的 `DEFAULT_LOCAL_SETTINGS` 为 TCP、UDP、IPv6 打洞设置可覆盖的默认值，保留显式关闭。撤销隐藏整个网络页的配置，继续锁定服务器、公钥及深链改服。对照 [原生设置](flutter/lib/desktop/pages/desktop_setting_page.dart) 与 [定制设置](flutter/lib/desktop/mumudesk/mumudesk_settings.dart)恢复缺失入口，不改协议。修改核心前先说明方案。
-
-**验收方法。** 分别使用空配置和已有关闭偏好启动客户端，检查界面与运行值，重启后再检查。用独立测试环境分别记录直连、直连失败回退和强制中转的实际传输方式。检查 [连接决策](src/client.rs) 时注意，所有直连传输都被关闭时原生实现仍以 TCP 打洞兜底。
+[沐木初始化](src/mumudesk.rs)通过 `DEFAULT_LOCAL_SETTINGS` 提供可覆盖的默认值。[网络设置](flutter/lib/desktop/mumudesk/mumudesk_settings.dart)恢复原生代理、传输和直连入口。固定服务器、公钥和深链限制不变。[共用开关](flutter/lib/desktop/mumudesk/mumudesk_relay_switch.dart)用于地址簿和 [远控工具栏](flutter/lib/desktop/widgets/remote_toolbar.dart)。[会话重连](src/ui_session_interface.rs)经 [连接配置](src/client.rs)重读设备偏好，保留登录前显式中转、代理及 WebSocket 约束。未改打洞算法、协议和桥接接口。
 
 ### P0-02　账号和地址簿的上线边界
 
-- 账号 API 为 `https://desk.521015.xyz`。仅 Gmail 和 QQ 邮箱。原生注册发送验证码使用 `POST /api/client/register/send_code`，只传 `email`。提交使用 `POST /api/client/register`，只传 `email/code/password/invite_code`。没有网页、人机验证或外链入口。客户端当前按密码 8–128 位、HTTP 2xx 且 JSON 中 `ok` 为真处理成功，错误取 `error`，需由 Lux 核对部署版本。
+- 账号 API 为 `https://desk.521015.xyz`。仅 Gmail 和 QQ 邮箱。原生注册发送验证码使用 `POST /api/client/register/send_code`，只传 `email`。提交使用 `POST /api/client/register`，只传 `email/code/password/invite_code`。没有网页、人机验证或外链入口。客户端当前按密码 8–128 位、HTTP 2xx 且 JSON 中 `ok` 为真处理成功，错误取 `error`，按 Lux 提供的部署版响应离线核对。发码成功为 200 且含 expires_in=600，注册成功为 201 且含 user，失败取 error。
 - 地址簿添加和编辑保留设备 ID、备注名、连接密码。沿用 `POST /api/ab/get` 与 `POST /api/ab` 的 `data` 格式，每台只传 `id`、`alias`，空标签容器用于兼容。设备上报独立处理。
 - [凭据索引](flutter/lib/utils/mumudesk_credentials.dart)按账号邮箱或用户名和设备 ID 区分。[Windows 凭据管理器](flutter/lib/native/win32.dart)以当前 Windows 用户、本机持久化方式保存。编辑留空沿用原值，输入新值替换。删除设备成功后尝试移除对应本机凭据。相同 Windows 用户下的其他程序也可能读取这些凭据。若以后同步密码，先提交加密方案并等用户确认。
 - [会话入口](flutter/lib/models/model.dart)在新建普通远控或文件传输会话时读取本机凭据，不覆盖显式密码、共享密码或请求批准模式。原有密码记忆、账号登录状态、被控端固定密码及原协议保留。跨设备首次使用需另输连接密码。
-- 控制台管理员建号接口 `POST /api/admin/users` 接收 `email/password/is_admin`。仅管理员可调用，校验邮箱域名、密码和重复，重名返回 409。管理员添加用户、首页、原生登录注册截图均已确认。**下一张待确认的是地址簿**，保留逐页确认规则，核心验证继续独立推进。
-- 网页由 Lux 合并部署。只合并 [管理员建号](https://github.com/mumu922/mumudesk-client/commit/00f17235c7876a32b152c063b71ce346f94aae79) 和 [地址簿过滤](https://github.com/mumu922/mumudesk-client/commit/80957368f046635e4fb95d92ca39346b0ed5ef5e) 的 `web/` 增量。仓库基线仍有旧注册和 Turnstile 代码，整目录覆盖会有回退风险。线上已取消人机验证。旧地址簿已删除，原设备待账号持有人重新登录后添加。不要连接业务服务器、索取密码或自行部署。
+- 控制台管理员建号接口 `POST /api/admin/users` 接收 `email/password/is_admin`。仅管理员可调用，校验邮箱域名、密码和重复，重名返回 409。管理员添加用户、首页、原生登录注册截图均已确认。**下一张待确认的是地址簿添加和编辑弹窗**，保留逐页确认规则，核心验证继续独立推进。
+- 网页由 Lux 合并部署。只合并 [管理员建号](https://github.com/mumu922/mumudesk-client/commit/00f17235c7876a32b152c063b71ce346f94aae79) 和 [地址簿过滤](https://github.com/mumu922/mumudesk-client/commit/80957368f046635e4fb95d92ca39346b0ed5ef5e) 的 `web/` 增量。仓库基线仍有旧注册和 Turnstile 代码，整目录覆盖会有回退风险。按 Lux 说明，客户端注册免 Turnstile，网页注册保留 Turnstile。线上数据状态以 Lux 为准。不要连接业务服务器、索取密码或自行部署。
 
 ### P0-03　Windows 成品与双机验收
 
@@ -56,7 +66,7 @@
 
 继续逐页确认地址簿、设置分组及连接流程。向日葵对标清单只做方案和优先级，按原生复用、需动核心、需 Lux 配合分类。范围包括 SSH/RDP 多协议、屏幕墙、画质、多屏、摄像头、RDP 桌面、远程 SSH、手柄、USBIP、远程 CMD、数位板和移动游戏键盘。尚未开工。
 
-## 验证证据和环境缺口
+## 历史验证证据和环境缺口（本轮结果见文首）
 
 - [Windows 定向验证 49847097338](https://github.com/mumu922/mumudesk-client/actions/runs/49847097338/job/153595954532) 在 Windows Server 2022 上 **14 项通过**。临时验证提交 `4ac3ad01c` 基于 `04f50e784`，仅增加测试及临时工作流。凭据管理器实测保存、读取、覆盖、删除、账号与设备隔离。会话参数在 Flutter 到原生接口边界截获，上报使用模拟 HTTP。该验证没有安装程序，也没有连接真实设备。
 - Linux 调试包构建通过，动态库检查及禁网版本查询通过。Flutter 定向测试 16 项通过、4 项限 Windows 跳过。web 后端 10 项通过。浏览器在本机临时数据库验证建号、并发重复邮箱、地址簿回读和过滤。此前基础库 25 项通过，未跑全量回归。
@@ -83,4 +93,4 @@ node --check web/frontend/js/app.js
 | 凭据与会话 | `flutter/lib/models/ab_model.dart`、`models/model.dart`、`utils/mumudesk_credentials.dart`、`native/win32.dart`、`web/win32.dart`（后四项相对 `flutter/lib/`）及 `flutter/test/account_password_login_test.dart`。核查明文与哈希均不上传、旧凭据仍可用、显式登录优先 |
 | 构建发布 | `.github/workflows/mumudesk-windows.yml`、`scripts/mumudesk-smoke.ps1`。核查离线隔离、两个版本号、打包和发布条件 |
 
-本次交接提交仅新增 `HANDOVER.md`。后续提交前检查差异、密钥、调试输出和测试数据，不把真实账号、密码或设备标识放进公共日志。
+本次存档包含客户端改动、定向测试与交接文档。后续提交前检查差异、密钥、调试输出和测试数据，不把真实账号、密码或设备标识放进公共日志。

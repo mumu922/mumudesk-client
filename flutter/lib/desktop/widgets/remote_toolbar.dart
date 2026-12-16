@@ -25,6 +25,7 @@ import './popup_menu.dart';
 import './kb_layout_type_chooser.dart';
 import 'package:flutter_hbb/utils/scale.dart';
 import 'package:flutter_hbb/common/widgets/custom_scale_base.dart';
+import '../mumudesk/mumudesk_relay_switch.dart';
 import '../mumudesk/mumudesk_theme.dart';
 
 enum _ToolbarEdge { top, right, bottom, left }
@@ -927,7 +928,12 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         style: ButtonStyle(
           minimumSize: MaterialStatePropertyAll(Size(64, 32)),
           textStyle: MaterialStatePropertyAll(
-            TextStyle(fontWeight: FontWeight.normal),
+            TextStyle(
+              fontWeight: FontWeight.normal,
+              fontFamily: appName == 'MuMuDesk'
+                  ? Theme.of(context).textTheme.bodyMedium?.fontFamily
+                  : null,
+            ),
           ),
           shape: MaterialStatePropertyAll(RoundedRectangleBorder(
               borderRadius:
@@ -1333,44 +1339,54 @@ class _ControlMenu extends StatelessWidget {
         color: _ToolbarTheme.blueColor,
         hoverColor: _ToolbarTheme.hoverBlueColor,
         ffi: ffi,
-        menuChildrenGetter: (_) => toolbarControls(context, id, ffi).map((e) {
-              if (e.divider) {
-                return Divider();
-              } else {
-                final hint = e.actionId == null
-                    ? null
-                    : ShortcutDisplay.formatFor(e.actionId!);
-                final child = hint == null
-                    ? e.child
-                    : Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(child: e.child),
-                          Flexible(
-                            child: Padding(
-                              padding: const EdgeInsets.only(left: 16),
-                              child: Text(
-                                hint,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(
-                                      color: Theme.of(context).hintColor,
-                                    ),
+        menuChildrenGetter: (_) => [
+              if (!isWeb &&
+                  appName == 'MuMuDesk' &&
+                  ffi.connType == ConnType.defaultConn &&
+                  ffi.ffiModel.pi.isSet.value &&
+                  RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(id)) ...[
+                MuMuRelaySwitch(id, session: ffi),
+                const Divider(height: 9),
+              ],
+              ...toolbarControls(context, id, ffi).map((e) {
+                if (e.divider) {
+                  return Divider();
+                } else {
+                  final hint = e.actionId == null
+                      ? null
+                      : ShortcutDisplay.formatFor(e.actionId!);
+                  final child = hint == null
+                      ? e.child
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(child: e.child),
+                            Flexible(
+                              child: Padding(
+                                padding: const EdgeInsets.only(left: 16),
+                                child: Text(
+                                  hint,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(
+                                        color: Theme.of(context).hintColor,
+                                      ),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                      );
-                return MenuButton(
-                    child: child,
-                    onPressed: e.onPressed,
-                    ffi: ffi,
-                    trailingIcon: e.trailingIcon);
-              }
-            }).toList());
+                          ],
+                        );
+                  return MenuButton(
+                      child: child,
+                      onPressed: e.onPressed,
+                      ffi: ffi,
+                      trailingIcon: e.trailingIcon);
+                }
+              }),
+            ]);
   }
 }
 

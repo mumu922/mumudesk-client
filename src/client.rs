@@ -3057,6 +3057,26 @@ impl LoginConfigHandler {
         PeerConfig::load(&self.id)
     }
 
+    pub(crate) fn refresh_peer_relay(&mut self) {
+        // A /r request is only persisted after login. Keep it on pre-login retries.
+        if self.conn_type != ConnType::DEFAULT_CONN || self.peer_info.is_none() {
+            return;
+        }
+        let key = "force-always-relay";
+        let stored = self.load_config();
+        let Some(value) = stored.options.get(key) else {
+            return;
+        };
+        // Only an explicit preference may clear a forced relay. A proxy and
+        // WebSocket retain the same scope as on the initial connection.
+        if matches!(value.as_str(), "Y" | "N") {
+            self.peer_relay = config::option2bool(key, value);
+            self.policy_relay = self.peer_relay || Config::is_proxy();
+            self.force_relay = self.policy_relay || use_ws();
+            self.config.options.insert(key.to_owned(), value.clone());
+        }
+    }
+
     /// Save a [`PeerConfig`] into the handler.
     ///
     /// # Arguments
@@ -5254,6 +5274,29 @@ pub fn check_if_retry(msgtype: &str, title: &str, text: &str, retry_for_relay: b
 #[cfg(test)]
 mod retry_tests {
     use super::check_if_retry;
+
+    #[test]
+    fn changing_relay_preference_survives_the_next_login() {
+        use super::*;
+        let id = format!("relay-test-{}", Uuid::new_v4());
+        let mut login = LoginConfigHandler::default();
+        login.id = id.clone();
+        login.conn_type = ConnType::DEFAULT_CONN;
+        login.peer_info = Some(PeerInfo::default());
+        for (value, forced) in [("Y", true), ("N", false)] {
+            let key = "force-always-relay";
+            crate::ui_interface::set_peer_option(id.clone(), key.into(), value.into());
+            login.refresh_peer_relay();
+            assert_eq!(login.policy_relay, forced || Config::is_proxy());
+            assert_eq!(login.force_relay, login.policy_relay || use_ws());
+            login.handle_peer_info(&PeerInfo::default());
+            assert_eq!(
+                crate::ui_interface::get_peer_option(id.clone(), key.into()),
+                value
+            );
+        }
+        PeerConfig::remove(&id);
+    }
 
     #[test]
     fn incoming_only_error_is_not_retryable() {

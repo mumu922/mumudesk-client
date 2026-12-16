@@ -17,6 +17,7 @@ import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
 import 'package:get/get.dart';
 
 import 'mumudesk_nav.dart';
+import 'mumudesk_relay_switch.dart';
 import 'mumudesk_theme.dart';
 
 enum _LoginStep { credentials, code, register }
@@ -1898,6 +1899,9 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     Icons.drive_file_rename_outline_rounded,
                     '编辑设备',
                   ),
+                  const PopupMenuDivider(height: 9),
+                  MuMuRelaySwitch(peer.id),
+                  const PopupMenuDivider(height: 9),
                   _peerMenuItem(
                     'delete',
                     Icons.delete_outline_rounded,

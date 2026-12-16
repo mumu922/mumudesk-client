@@ -6,6 +6,7 @@ import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_account.dart';
+import 'package:flutter_hbb/desktop/mumudesk/mumudesk_relay_switch.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -18,9 +19,39 @@ class _Binding extends Fake implements RustdeskImpl {
   String? authenticatedProvider;
   Future<String?>? loginOptionsResponse;
   final registrationRequests = <Map<String, dynamic>>[];
-  String? registrationError;
+  (int, String)? registrationError;
   Map<String, dynamic>? addressBook;
   String? localAccount;
+  final peerOptions = <(String, String), String>{};
+  final reconnects = <bool>[];
+
+  @override
+  bool isCustomClient({dynamic hint}) => true;
+
+  @override
+  bool mainIsOptionFixed({required String key, dynamic hint}) => false;
+
+  @override
+  Future<String> mainGetPeerOption(
+          {required String id, required String key, dynamic hint}) async =>
+      peerOptions[(id, key)] ?? '';
+
+  @override
+  Future<void> mainSetPeerOption(
+      {required String id,
+      required String key,
+      required String value,
+      dynamic hint}) async {
+    peerOptions[(id, key)] = value;
+  }
+
+  @override
+  Future<void> sessionReconnect(
+      {required UuidValue sessionId,
+      required bool forceRelay,
+      dynamic hint}) async {
+    reconnects.add(forceRelay);
+  }
 
   @override
   String mainGetAppNameSync({dynamic hint}) => 'MuMuDesk';
@@ -73,6 +104,7 @@ class _Binding extends Fake implements RustdeskImpl {
     }
     if (path == '/api/ab/get') return;
     if (path.startsWith('/api/client/register')) {
+      expectSync(jsonDecode(header)['Content-Type'], 'application/json');
       registrationRequests
           .add({'method': method, 'path': path, 'body': jsonDecode(body!)});
       return;
@@ -90,14 +122,29 @@ class _Binding extends Fake implements RustdeskImpl {
       });
     }
     if (Uri.parse(url).path.startsWith('/api/client/register')) {
+      final sendCode = url.endsWith('/send_code');
+      final error = registrationError;
       return jsonEncode({
-        'body': jsonEncode(registrationError == null
-            ? {'ok': true}
-            : {'error': registrationError}),
+        'body': jsonEncode({
+          if (error != null)
+            'error': error.$2
+          else ...{
+            'ok': true,
+            if (sendCode)
+              'expires_in': 600
+            else
+              'user': {
+                'id': 1,
+                'username': 'test',
+                'email': registrationRequests.last['body']['email'],
+                'is_admin': false,
+                'status': 'active',
+                'created_at': 0,
+              },
+          },
+        }),
         'headers': {'content-type': 'application/json; charset=utf-8'},
-        'status_code': registrationError == null
-            ? (url.endsWith('send_code') ? 200 : 201)
-            : 400,
+        'status_code': error?.$1 ?? (sendCode ? 200 : 201),
       });
     }
     return await loginOptionsResponse ??
@@ -183,8 +230,48 @@ void main() {
     expect(device.read() == null, isTrue);
   }, skip: !isWindows);
 
+  testWidgets('MuMuDesk only switches relay and reconnects after confirmation',
+      (tester) async {
+    const device = 'device01';
+    const option = (device, kOptionForceAlwaysRelay);
+    binding.peerOptions[option] = 'Y';
+    addTearDown(gFFI.dialogManager.dismissAll);
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: globalKey,
+      home: Scaffold(
+        body: PopupMenuButton<String>(
+          itemBuilder: (_) => [MuMuRelaySwitch(device, session: gFFI)],
+          child: const Text('控制操作'),
+        ),
+      ),
+    ));
+
+    Future<void> requestSwitch() async {
+      await tester.tap(find.text('控制操作'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(find.text('切换转发通道'), findsOneWidget);
+      expect(binding.peerOptions, {option: 'Y'});
+      expect(binding.reconnects, isEmpty);
+    }
+
+    await requestSwitch();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await requestSwitch();
+    await tester.tap(find.text('切换并重连'));
+    await tester.pump();
+    expect(binding.peerOptions, {option: 'N'});
+    expect(binding.reconnects, [false]);
+    gFFI.dialogManager.dismissAll();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('MuMuDesk registers in the client and returns to password login',
       (tester) async {
+    binding.registrationRequests.clear();
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(body: MuMuDeskAccountPage()),
     ));
@@ -210,7 +297,7 @@ void main() {
     final password = 'p' * 10;
     await tester.enterText(fields.at(2), password);
     await tester.enterText(fields.at(3), ' Invite ');
-    binding.registrationError = '邀请码无效';
+    binding.registrationError = (400, '邀请码无效');
     await tester.tap(find.text('注册账号'));
     await tester.pumpAndSettle();
     expect(find.text('邀请码无效'), findsOneWidget);
@@ -233,6 +320,48 @@ void main() {
     expect(
         tester.widget<TextField>(fields.first).controller!.text, 'test@qq.com');
     expect(tester.widget<TextField>(fields.last).controller!.text, isEmpty);
+    expect(find.text('注册成功，请使用新密码登录'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('MuMuDesk displays email-code and registration errors in place',
+      (tester) async {
+    binding.registrationRequests.clear();
+    addTearDown(() => binding.registrationError = null);
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(body: MuMuDeskAccountPage()),
+    ));
+    await tester.tap(find.text('注册'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.first, ' Test@GMAIL.COM ');
+    for (final failure in const [
+      (400, '邮箱参数错误'),
+      (409, '该邮箱已被注册'),
+      (429, '验证码发送过于频繁'),
+      (503, '邮件发送失败'),
+    ]) {
+      binding.registrationError = failure;
+      await tester.tap(find.text('发送验证码'));
+      await tester.pumpAndSettle();
+      expect(find.text(failure.$2), findsOneWidget);
+      expect(binding.registrationRequests.last['body'],
+          {'email': 'test@gmail.com'});
+    }
+    binding.registrationError = null;
+    await tester.tap(find.text('发送验证码'));
+    await tester.pumpAndSettle();
+    expect(find.text('验证码已发送，请查收邮件'), findsOneWidget);
+    await tester.enterText(fields.at(1), '012345');
+    await tester.enterText(fields.at(2), 'p' * 8);
+    await tester.enterText(fields.at(3), 'Invite');
+    for (final failure in const [(400, '验证码错误'), (409, '用户名或邮箱已占用')]) {
+      binding.registrationError = failure;
+      await tester.tap(find.text('注册账号'));
+      await tester.pumpAndSettle();
+      expect(find.text(failure.$2), findsOneWidget);
+      expect(fields, findsNWidgets(4));
+    }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

@@ -5,12 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart' hide Dialog;
 import 'package:flutter_hbb/consts.dart';
-import 'package:flutter_hbb/common/widgets/dialog.dart' show changeIdDialog;
+import 'package:flutter_hbb/common/widgets/dialog.dart'
+    show changeIdDialog, checkUnlockPinDialog;
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart'
     show setPasswordDialog;
 import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart'
-    show SettingsTabKey;
+    show DesktopSettingPage, SettingsTabKey, changeSocks5Proxy;
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart'
     show kUseTemporaryPassword, kUsePermanentPassword, kUseBothPasswords;
@@ -20,7 +21,10 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 import 'mumudesk_theme.dart';
 
-enum MuMuSettingsTab { general, safety, display, about }
+enum MuMuSettingsTab { general, safety, network, display, about }
+
+bool get _showNetwork =>
+    DesktopSettingPage.tabKeys.contains(SettingsTabKey.network);
 
 const String _kSourceUrl = 'https://github.com/mumu922/mumudesk-client';
 const String _kUpstreamUrl = 'https://github.com/rustdesk/rustdesk';
@@ -31,6 +35,8 @@ MuMuSettingsTab _tabFromKey(SettingsTabKey key) {
   switch (key) {
     case SettingsTabKey.safety:
       return MuMuSettingsTab.safety;
+    case SettingsTabKey.network:
+      return _showNetwork ? MuMuSettingsTab.network : MuMuSettingsTab.general;
     case SettingsTabKey.display:
       return MuMuSettingsTab.display;
     case SettingsTabKey.about:
@@ -44,6 +50,8 @@ SettingsTabKey _keyFromTab(MuMuSettingsTab tab) {
   switch (tab) {
     case MuMuSettingsTab.safety:
       return SettingsTabKey.safety;
+    case MuMuSettingsTab.network:
+      return SettingsTabKey.network;
     case MuMuSettingsTab.display:
       return SettingsTabKey.display;
     case MuMuSettingsTab.about:
@@ -59,6 +67,8 @@ String _tabLabel(MuMuSettingsTab tab) {
       return '通用';
     case MuMuSettingsTab.safety:
       return '安全';
+    case MuMuSettingsTab.network:
+      return '网络';
     case MuMuSettingsTab.display:
       return '显示';
     case MuMuSettingsTab.about:
@@ -72,6 +82,8 @@ IconData _tabIcon(MuMuSettingsTab tab) {
       return Icons.tune_rounded;
     case MuMuSettingsTab.safety:
       return Icons.shield_outlined;
+    case MuMuSettingsTab.network:
+      return Icons.hub_outlined;
     case MuMuSettingsTab.display:
       return Icons.desktop_windows_outlined;
     case MuMuSettingsTab.about:
@@ -116,6 +128,10 @@ class MuMuDeskSettingsPage extends StatelessWidget {
                 children: [
                   const _GeneralTab(),
                   const _SafetyTab(),
+                  if (current == MuMuSettingsTab.network)
+                    const _NetworkTab()
+                  else
+                    const SizedBox.shrink(),
                   const _DisplayTab(),
                   const _AboutTab(),
                 ],
@@ -221,7 +237,9 @@ class _SettingsHeader extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '管理本机服务、安全策略、显示效果与版本信息。',
+                          current == MuMuSettingsTab.network
+                              ? '管理本机的直连方式、代理与传输设置。'
+                              : '管理本机服务、安全策略、显示效果与版本信息。',
                           style: muMuText(
                             fontSize: 11.5,
                             color: MuMuPalette.inkMuted,
@@ -248,7 +266,10 @@ class _SettingsHeader extends StatelessWidget {
                   ],
                 ),
                 child: Row(
-                  children: MuMuSettingsTab.values.map((tab) {
+                  children: MuMuSettingsTab.values
+                      .where((tab) =>
+                          tab != MuMuSettingsTab.network || _showNetwork)
+                      .map((tab) {
                     return Expanded(
                       child: _SettingsTabButton(
                         tab: tab,
@@ -1333,6 +1354,199 @@ class _LanguageCardState extends State<_LanguageCard> {
         );
       },
     );
+  }
+}
+
+class _NetworkTab extends StatefulWidget {
+  const _NetworkTab();
+
+  @override
+  State<_NetworkTab> createState() => _NetworkTabState();
+}
+
+class _NetworkTabState extends State<_NetworkTab> {
+  final _usingPublicServer = bind.mainIsUsingPublicServer();
+  bool _locked = bind.mainIsInstalled();
+
+  Future<void> _unlock() async {
+    void unlocked() {
+      if (mounted) setState(() => _locked = false);
+    }
+
+    final pin = bind.mainGetUnlockPin();
+    if (pin.isNotEmpty && !isUnlockPinDisabled()) {
+      checkUnlockPinDialog(pin, unlocked);
+    } else if (await callMainCheckSuperUserPermission()) {
+      unlocked();
+    }
+  }
+
+  Widget _option(String key, String label, String detail,
+      {bool local = false}) {
+    // disable-udp is an opt-in flag. Unlike enable-* an empty value means off.
+    final value = local
+        ? mainGetLocalBoolOptionSync(key)
+        : key == kOptionDisableUdp
+            ? bind.mainGetOptionSync(key: key) == 'Y'
+            : mainGetBoolOptionSync(key);
+    final fixed = isOptionFixed(key);
+    return _MuMuSwitchRow(
+      title: label,
+      subtitle: fixed ? '此选项已由管理员锁定。' : detail,
+      value: value,
+      onChanged: fixed || (!local && _locked)
+          ? null
+          : (next) async {
+              if (local) {
+                await mainSetLocalBoolOption(key, next);
+              } else if (key == kOptionDisableUdp) {
+                await bind.mainSetOption(key: key, value: next ? 'Y' : 'N');
+              } else {
+                await mainSetBoolOption(key, next);
+              }
+              if (mounted) setState(() {});
+            },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final webRtc = mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
+    final noDirect = !webRtc &&
+        !mainGetLocalBoolOptionSync(kOptionEnableTcpPunch) &&
+        !mainGetLocalBoolOptionSync(kOptionEnableUdpPunch) &&
+        !mainGetLocalBoolOptionSync(kOptionEnableIpv6Punch);
+    final proxy =
+        bind.mainGetBuildinOption(key: kOptionHideProxySetting) != 'Y';
+    final webSocket =
+        bind.mainGetBuildinOption(key: kOptionHideWebSocketSetting) != 'Y';
+    return SwitchTheme(
+      data: SwitchTheme.of(context).copyWith(
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      child: _tabBody(context, [
+        if (!bind.isIncomingOnly())
+          MuMuSettingsCard(
+            icon: Icons.route_outlined,
+            title: '直连方式',
+            subtitle: noDirect
+                ? '全部关闭时仍会尝试 TCP，直连失败后自动使用中转。'
+                : '直连失败时自动使用中转。设备的强制中转设置优先。',
+            children: [
+              _option(kOptionEnableTcpPunch, 'TCP 打洞', '在 UDP 受限的网络中也能尝试直连。',
+                  local: true),
+              _option(kOptionEnableUdpPunch, 'UDP 打洞', '尝试在两台设备之间建立 UDP 通道。',
+                  local: true),
+              _option(kOptionEnableIpv6Punch, 'IPv6 P2P', '双方网络均支持 IPv6 时尝试直连。',
+                  local: true),
+              _option(kOptionEnableWebrtc, 'WebRTC P2P', '开启后可调整等待直连的时间。',
+                  local: true),
+              if (webRtc) const _RelayDelay(),
+            ],
+          ),
+        if (proxy || webSocket)
+          MuMuSettingsCard(
+            icon: Icons.settings_ethernet_rounded,
+            title: '代理与传输',
+            subtitle: _locked ? '修改以下设置前需要验证身份。' : null,
+            trailing: _locked
+                ? OutlinedButton.icon(
+                    onPressed: _unlock,
+                    icon: const Icon(Icons.lock_outline_rounded, size: 15),
+                    label: const Text('解锁'),
+                  )
+                : null,
+            children: [
+              if (proxy)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+                  title: Text('SOCKS5 / HTTP(S) 代理',
+                      style: muMuText(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: _locked
+                              ? MuMuPalette.inkFaint
+                              : MuMuPalette.ink)),
+                  subtitle: Text('使用代理时，远程连接将通过中转。',
+                      style: muMuText(
+                          fontSize: 11.5, color: MuMuPalette.inkMuted)),
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                  enabled: !_locked,
+                  onTap: _locked ? null : changeSocks5Proxy,
+                ),
+              if (webSocket)
+                _option(kOptionAllowWebSocket, '使用 WebSocket',
+                    '适用于网络受限的环境，需服务器支持。常规连接将使用中转。'),
+              FutureBuilder<bool>(
+                future: _usingPublicServer,
+                builder: (context, snapshot) {
+                  if (snapshot.data != false) return const SizedBox.shrink();
+                  return Column(children: [
+                    _option(kOptionAllowInsecureTLSFallback, '允许不安全的 TLS 回退',
+                        '证书验证失败时仍继续连接，存在安全风险。建议保持关闭。'),
+                    if (!bind.isOutgoingOnly())
+                      _option(kOptionDisableUdp, '仅用 TCP 连接 ID 服务器',
+                          '停用与 ID 服务器的 UDP 通信，保留设备的 UDP 打洞偏好。'),
+                  ]);
+                },
+              ),
+            ],
+          ),
+      ]),
+    );
+  }
+}
+
+class _RelayDelay extends StatefulWidget {
+  const _RelayDelay();
+
+  @override
+  State<_RelayDelay> createState() => _RelayDelayState();
+}
+
+class _RelayDelayState extends State<_RelayDelay> {
+  String _saved = bind.mainGetLocalOption(key: kOptionRelayFallbackDelay);
+  late String _value = _saved;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = !isOptionFixed(kOptionRelayFallbackDelay);
+    final valid = _value.isEmpty ||
+        (!_value.endsWith('.') && (double.tryParse(_value) ?? 0) > 0);
+    return Row(children: [
+      Expanded(
+        child: Text('中转等待时间（秒）', style: muMuText(fontSize: 13)),
+      ),
+      SizedBox(
+        width: 84,
+        child: TextFormField(
+          initialValue: _saved,
+          enabled: enabled,
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(
+                RegExp(r'^([0-9]|[1-9][0-9])(\.[0-9]?)?$')),
+          ],
+          decoration: const InputDecoration(hintText: '2.5'),
+          onChanged: (value) => setState(() => _value = value),
+        ),
+      ),
+      if (enabled && _value != _saved) ...[
+        const SizedBox(width: 8),
+        ElevatedButton(
+          onPressed: !valid
+              ? null
+              : () async {
+                  await bind.mainSetLocalOption(
+                      key: kOptionRelayFallbackDelay, value: _value);
+                  if (mounted) {
+                    setState(() => _saved = bind.mainGetLocalOption(
+                        key: kOptionRelayFallbackDelay));
+                  }
+                },
+          child: const Text('应用'),
+        ),
+      ],
+    ]);
   }
 }
 
