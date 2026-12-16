@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart' hide Dialog;
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/common/widgets/dialog.dart' show changeIdDialog;
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart'
     show setPasswordDialog;
 import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
@@ -653,6 +654,76 @@ class _SafetyTabState extends State<_SafetyTab> {
         final accessFixed = isOptionFixed(kOptionAccessMode);
         final perms = _permissionDefs;
         return _tabBody(context, [
+          MuMuSettingsCard(
+            title: '设备 ID',
+            subtitle: '本机的唯一标识，对方连接时需要输入此 ID。',
+            icon: Icons.fingerprint_rounded,
+            children: [
+              AnimatedBuilder(
+                animation: gFFI.serverModel,
+                builder: (context, _) {
+                  final rawId = gFFI.serverModel.serverId.text.trim();
+                  final online = gFFI.serverModel.connectStatus == 1;
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                rawId.isEmpty ? '正在获取…' : rawId,
+                                style: muMuText(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w700,
+                                  color: MuMuPalette.ink,
+                                  letterSpacing: 1.0,
+                                  mono: true,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                online
+                                    ? '服务在线，可以更改 ID'
+                                    : '服务未就绪时无法更改 ID',
+                                style: muMuText(
+                                  fontSize: 11.5,
+                                  color: online
+                                      ? MuMuPalette.inkMuted
+                                      : MuMuPalette.coral,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        OutlinedButton.icon(
+                          onPressed: online ? () => changeIdDialog() : null,
+                          icon: const Icon(Icons.edit_outlined, size: 15),
+                          label: Text(
+                            '更改 ID',
+                            style: muMuText(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: MuMuPalette.forest,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 6),
+                            minimumSize: const Size(0, 34),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
           MuMuSettingsCard(
             title: '连接验证与密码',
             subtitle: '设置对方连接本机时的确认方式、一次性密码和固定密码。',

@@ -146,7 +146,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     final username = _usernameController.text.trim();
     final password = _passwordController.text;
     if (username.isEmpty) {
-      setState(() => _error = '请输入用户名');
+      setState(() => _error = '请输入邮箱或用户名');
       return;
     }
     if (password.isEmpty) {
@@ -739,7 +739,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                             ),
                           ),
                           Text(
-                            '邮箱验证码注册，需要邀请码',
+                            '浏览器注册，完成后回客户端登录',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: muMuText(
@@ -766,7 +766,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                         ),
                         onPressed: () => _openUrl(_kAccountRegisterUrl),
                         child: Text(
-                          '邮箱注册',
+                          '浏览器注册',
                           style: muMuText(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
@@ -809,7 +809,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      '使用邮箱接收验证码注册，需要邀请码，并在浏览器中完成人机验证。',
+                      '点击下方按钮会在浏览器打开注册页，完成邮箱验证码和人机验证并注册后，回到客户端登录。注册需要邀请码。',
                       style: muMuText(
                         fontSize: 11.5,
                         color: MuMuPalette.inkMuted,
@@ -824,7 +824,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                         onPressed: () => _openUrl(_kAccountRegisterUrl),
                         icon: const Icon(Icons.mail_outline_rounded, size: 16),
                         label: Text(
-                          '邮箱验证码注册',
+                          '打开浏览器注册',
                           style: muMuText(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
@@ -891,7 +891,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
   List<Widget> _credentialFields({bool compact = false}) {
     return [
       Text(
-        '用户名',
+        '邮箱 / 用户名',
         style: muMuText(
           fontSize: 12,
           fontWeight: FontWeight.w700,
@@ -905,7 +905,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
         autofillHints: const [AutofillHints.username],
         style: muMuText(fontSize: 14),
         decoration: InputDecoration(
-          hintText: '注册时填写的用户名',
+          hintText: '注册时使用的邮箱',
           prefixIcon: const Icon(
             Icons.person_outline_rounded,
             size: 19,

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart' hide Dialog;
+import 'package:flutter_hbb/common/widgets/dialog.dart' show changeIdDialog;
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
@@ -612,7 +613,7 @@ class _LocalDeviceCard extends StatelessWidget {
                         _GlassTextButton(
                           icon: Icons.edit_outlined,
                           label: '更改 ID',
-                          onTap: onOpenSafetySettings,
+                          onTap: () => changeIdDialog(),
                         ),
                       ],
                     ),
