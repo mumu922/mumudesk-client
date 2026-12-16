@@ -1809,6 +1809,9 @@ class _DisplayMenuState extends State<_DisplayMenu> {
         viewStyle(customPercent: _customPercent),
         scrollStyle(state, colorScheme),
         imageQuality(),
+        if (isWindows && appName == 'MuMuDesk' &&
+            ffi.connType == ConnType.defaultConn)
+          gameMode(),
         codec(),
         if (ffi.connType == ConnType.defaultConn)
           _ResolutionsMenu(
@@ -2009,6 +2012,51 @@ class _DisplayMenuState extends State<_DisplayMenu> {
             Divider(),
           ]));
     });
+  }
+
+  Widget gameMode() {
+    String? request(String fps) => bind.sessionGetCommonSync(
+        sessionId: ffi.sessionId, key: 'mumudesk-game-fps', param: fps);
+    final current = int.tryParse(request('') ?? '');
+    if (current == null) return const SizedBox.shrink();
+    final input = ffi.inputModel;
+    return _SubmenuButton(
+      ffi: ffi,
+      menuChildren: [
+        for (final fps in const [0, 60, 90, 120])
+          RdoMenuButton<int>(
+            ffi: ffi,
+            value: fps,
+            groupValue: current,
+            child: Text(fps == 0 ? '关闭 · 恢复原画质' : '本次会话 · 上限 $fps FPS'),
+            onChanged: (value) {
+              if (value == null || value == current) return;
+              if (request('$value') != '$value') {
+                showToast('会话已变化，请重新打开游戏模式');
+              } else {
+                showToast(value == 0 ? '已恢复原画质和帧率' :
+                    '游戏模式上限 $value FPS，实际帧率取决于设备和网络');
+              }
+            },
+          ),
+        if (ffiModel.keyboard && !ffiModel.viewOnly &&
+            input.isRelativeMouseModeSupported && !input.pen.enabled) ...[
+          const Divider(),
+          CkbMenuButton(
+            ffi: ffi,
+            value: input.relativeMouseMode.value,
+            child: const Text('相对鼠标 · Ctrl+Alt 退出'),
+            onChanged: (enabled) {
+              if (enabled == null) return;
+              if (!input.setRelativeMouseMode(enabled)) {
+                showToast('相对鼠标切换失败，请检查当前会话');
+              }
+            },
+          ),
+        ],
+      ],
+      child: Text(current == 0 ? '游戏模式' : '游戏模式 · $current FPS'),
+    );
   }
 
   imageQuality() {

@@ -94,6 +94,8 @@ use crate::ui_session_interface::SessionPermissionConfig;
 pub use super::lang::*;
 
 mod login_method;
+#[cfg(any(all(windows, feature = "flutter"), test))]
+mod game_mode;
 
 #[cfg(not(target_os = "linux"))]
 mod audio_playback;
@@ -2876,6 +2878,8 @@ pub struct LoginConfigHandler {
     pub save_ab_password_to_recent: bool, // true: connected with ab password
     pub other_server: Option<(String, String, String)>,
     pub custom_fps: Arc<Mutex<Option<usize>>>,
+    #[cfg(all(windows, feature = "flutter"))]
+    pub(crate) game_fps: i32,
     pub adapter_luid: Option<i64>,
     pub mark_unsupported: Vec<CodecFormat>,
     pub selected_windows_session_id: Option<u32>,
@@ -3571,6 +3575,8 @@ impl LoginConfigHandler {
     /// * `bitrate` - The given bitrate.
     /// * `quantizer` - The given quantizer.
     pub fn save_custom_image_quality(&mut self, image_quality: i32) -> Message {
+        #[cfg(all(windows, feature = "flutter"))]
+        self.cancel_game_mode();
         let mut misc = Misc::new();
         misc.set_option(OptionMessage {
             custom_image_quality: image_quality << 8,
@@ -3591,6 +3597,8 @@ impl LoginConfigHandler {
     ///
     /// * `value` - The image quality.
     pub fn save_image_quality(&mut self, value: String) -> Option<Message> {
+        #[cfg(all(windows, feature = "flutter"))]
+        self.cancel_game_mode();
         let mut res = None;
         if let Some(q) = self.get_image_quality_enum(&value, false) {
             let mut misc = Misc::new();
@@ -3629,6 +3637,8 @@ impl LoginConfigHandler {
         let mut msg_out = Message::new();
         msg_out.set_misc(misc);
         if save_config {
+            #[cfg(all(windows, feature = "flutter"))]
+            self.cancel_game_mode();
             let mut config = self.load_config();
             config
                 .options

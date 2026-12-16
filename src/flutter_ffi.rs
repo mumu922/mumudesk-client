@@ -3069,6 +3069,10 @@ pub fn session_get_common(
     #[allow(unused_variables)] param: String,
 ) -> Option<String> {
     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
+        #[cfg(windows)]
+        if key == "mumudesk-game-fps" {
+            return s.game_mode(&param);
+        }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if key == "mumudesk-open-local-service" {
             return s.open_local_service(&param).map(|port| port.to_string());

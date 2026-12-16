@@ -1369,6 +1369,8 @@ impl<T: InvokeUiSession> Session<T> {
         } else if crate::get_app_name() == crate::mumudesk::NAME {
             self.lc.write().unwrap().refresh_peer_relay();
         }
+        #[cfg(all(windows, feature = "flutter"))]
+        self.lc.write().unwrap().reset_game_mode_on_reconnect();
         self.lc.write().unwrap().peer_info = None;
         self.reconnect_count.fetch_add(1, Ordering::SeqCst);
         let mut lock = self.thread.lock().unwrap();
