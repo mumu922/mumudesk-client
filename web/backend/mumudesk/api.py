@@ -101,6 +101,7 @@ class Api:
             ("POST", r"/api/account/password", self.account_password),
             ("GET", r"/api/account/invite_codes", self.account_invite_codes),
             ("GET", r"/api/admin/users", self.admin_users),
+            ("POST", r"/api/admin/users", self.admin_user_create),
             ("POST", r"/api/admin/users/(\d+)/status", self.admin_user_status),
             ("POST", r"/api/admin/users/(\d+)/password", self.admin_user_password),
             ("POST", r"/api/admin/users/(\d+)/admin", self.admin_user_admin),
@@ -427,6 +428,26 @@ class Api:
 
     # ------------------------------------------------------------------ address book (client compatible)
 
+    @staticmethod
+    def _address_book_data(raw: str) -> str:
+        # Keep the legacy envelope, but never persist or return peer credentials.
+        try:
+            book = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise ApiError(400, "地址簿数据格式错误")
+        if not isinstance(book, dict) or not isinstance(book.get("peers"), list):
+            raise ApiError(400, "地址簿数据格式错误")
+        peers = []
+        for peer in book["peers"]:
+            if not isinstance(peer, dict):
+                raise ApiError(400, "地址簿设备格式错误")
+            device_id = peer.get("id")
+            alias = peer.get("alias", "")
+            if type(device_id) not in (str, int) or not str(device_id).strip() or not isinstance(alias, str):
+                raise ApiError(400, "地址簿设备格式错误")
+            peers.append({"id": str(device_id).strip(), "alias": alias})
+        return json.dumps({"peers": peers, "tags": [], "tag_colors": "{}"}, ensure_ascii=False, separators=(",", ":"))
+
     def ab_get(self, req: Request) -> Response:
         conn = self._db()
         try:
@@ -436,7 +457,7 @@ class Api:
             ).fetchone()
             if row is None or not row["data"]:
                 return Response(status=200, body=b"null", content_type="application/json; charset=utf-8")
-            return json_response({"data": row["data"], "licensed_devices": 0})
+            return json_response({"data": self._address_book_data(row["data"]), "licensed_devices": 0})
         finally:
             conn.close()
 
@@ -448,10 +469,7 @@ class Api:
                 data = json.dumps(data, ensure_ascii=False)
             if len(data.encode("utf-8")) > 2 * 1024 * 1024:
                 raise ApiError(413, "地址簿数据过大")
-            try:
-                json.loads(data)
-            except ValueError:
-                raise ApiError(400, "地址簿数据格式错误")
+            data = self._address_book_data(data)
         conn = self._db()
         try:
             user = self._auth(conn, req)
@@ -863,6 +881,41 @@ class Api:
                 for r in rows
             ]
             return json_response({"users": users, "server_time": now})
+        finally:
+            conn.close()
+
+    def admin_user_create(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            body = self._json(req)
+            email = normalize_email(body.get("email"))
+            password = body.get("password")
+            is_admin = body.get("is_admin", False)
+            self._validate_register_email(email)
+            if not isinstance(password, str) or not password:
+                raise ApiError(400, "请输入密码")
+            if len(password) < self.cfg.password_min_length:
+                raise ApiError(400, f"密码长度至少 {self.cfg.password_min_length} 位")
+            if len(password) > 128:
+                raise ApiError(400, "密码过长")
+            if not isinstance(is_admin, bool):
+                raise ApiError(400, "管理员选项无效")
+
+            password_hash = security.hash_password(password)
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if db.user_by_identifier(conn, email) is not None:
+                    raise ApiError(409, "该邮箱已被使用")
+                username = self._derive_username(conn, email)
+                now = db.now_ts()
+                cur = conn.execute(
+                    "INSERT INTO users(username, email, password_hash, is_admin, created_at, updated_at)"
+                    " VALUES(?,?,?,?,?,?)",
+                    (username, email, password_hash, is_admin, now, now),
+                )
+                user = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return json_response({"ok": True, "user": self._user_payload(user)}, 201)
         finally:
             conn.close()
 

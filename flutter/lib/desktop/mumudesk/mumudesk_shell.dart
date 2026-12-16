@@ -417,7 +417,7 @@ class _SidebarAccountCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        isLogin ? '查看账号与我的设备' : '登录后同步设备',
+                        isLogin ? '账号与设备' : '同步地址簿',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: muMuText(

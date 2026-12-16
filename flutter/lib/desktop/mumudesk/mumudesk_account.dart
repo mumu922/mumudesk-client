@@ -12,16 +12,14 @@ import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/user_model.dart';
+import 'package:flutter_hbb/utils/http_service.dart' as http;
+import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
 import 'package:get/get.dart';
-import 'package:url_launcher/url_launcher_string.dart';
 
 import 'mumudesk_nav.dart';
 import 'mumudesk_theme.dart';
 
-const String _kAccountRegisterUrl = 'https://desk.521015.xyz/register';
-const String _kAccountCenterUrl = 'https://desk.521015.xyz';
-
-enum _LoginStep { credentials, code }
+enum _LoginStep { credentials, code, register }
 
 class MuMuDeskAccountPage extends StatefulWidget {
   const MuMuDeskAccountPage({Key? key}) : super(key: key);
@@ -34,12 +32,15 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _codeController = TextEditingController();
+  final _inviteController = TextEditingController();
   final _passwordFocus = FocusNode();
   final _codeFocus = FocusNode();
 
   Timer? _onlineTimer;
   Worker? _loginWorker;
   bool _busy = false;
+  bool _sendingCode = false;
+  String? _notice;
   bool _obscurePassword = true;
   bool _remember = true;
   String? _error;
@@ -62,7 +63,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
       if (!mounted) return;
       if (loggedIn) {
         _step = _LoginStep.credentials;
-        _error = null;
+        _error = _notice = null;
         _refreshOnlineStates();
       }
       setState(() {});
@@ -81,6 +82,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     _usernameController.dispose();
     _passwordController.dispose();
     _codeController.dispose();
+    _inviteController.dispose();
     _passwordFocus.dispose();
     _codeFocus.dispose();
     super.dispose();
@@ -143,6 +145,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
 
   Future<void> _submitCredentials() async {
     if (_busy) return;
+    _notice = null;
     final username = _usernameController.text.trim();
     final password = _passwordController.text;
     if (username.isEmpty) {
@@ -240,11 +243,115 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     }
   }
 
-  Future<void> _openUrl(String url) async {
+  void _selectMode(_LoginStep step) {
+    if (_busy || _step == step) return;
+    setState(() {
+      _step = step;
+      _passwordController.clear();
+      _codeController.clear();
+      _inviteController.clear();
+      _obscurePassword = true;
+      _error = _notice = null;
+    });
+  }
+
+  void _clearMessage(String _) {
+    if (_error != null || _notice != null) {
+      setState(() => _error = _notice = null);
+    }
+  }
+
+  Future<void> _register({bool sendCode = false}) async {
+    if (_busy || _step != _LoginStep.register) return;
+    final email = _usernameController.text.trim().toLowerCase();
+    final code = _codeController.text.trim();
+    final password = _passwordController.text;
+    final invite = _inviteController.text.trim();
+    String? error;
+    if (email.isEmpty) {
+      error = '请输入邮箱地址';
+    } else if (!RegExp(r'^[a-z0-9._%+-]+@(gmail|qq)\.com$').hasMatch(email)) {
+      error = '仅支持 Gmail 和 QQ 邮箱';
+    } else if (!sendCode) {
+      if (code.isEmpty) {
+        error = '请输入邮箱验证码';
+      } else if (password.runes.length < 8 || password.runes.length > 128) {
+        error = '密码长度应为 8–128 位';
+      } else if (invite.isEmpty) {
+        error = '请输入邀请码';
+      }
+    }
+    if (error != null) {
+      setState(() {
+        _notice = null;
+        _error = error;
+      });
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _sendingCode = sendCode;
+      _error = _notice = null;
+    });
+    final action = sendCode ? '发送验证码' : '注册';
     try {
-      await launchUrlString(url, mode: LaunchMode.externalApplication);
+      final server = await bind.mainGetApiServer();
+      final path =
+          sendCode ? '/api/client/register/send_code' : '/api/client/register';
+      final response = await http.post(
+        Uri.parse('$server$path'),
+        body: jsonEncode({
+          'email': email,
+          if (!sendCode) ...{
+            'code': code,
+            'password': password,
+            'invite_code': invite,
+          },
+        }),
+      );
+      if (!mounted || _step != _LoginStep.register) return;
+      final data = jsonDecode(decode_http_response(response));
+      if (data is! Map ||
+          data['ok'] != true ||
+          data['error'] != null ||
+          response.statusCode < 200 ||
+          response.statusCode >= 300) {
+        final message = data is Map ? data['error'] : null;
+        _error =
+            message is String && RegExp(r'[\u4e00-\u9fff]').hasMatch(message)
+                ? message
+                : switch (response.statusCode) {
+                    409 => '该邮箱已注册，请直接登录',
+                    429 => '操作过于频繁，请稍后重试',
+                    _ => '$action失败，请稍后重试',
+                  };
+        return;
+      }
+      _usernameController.text = email;
+      _codeController.clear();
+      if (sendCode) {
+        _notice = '验证码已发送，请查收邮件';
+        _codeFocus.requestFocus();
+      } else {
+        _step = _LoginStep.credentials;
+        _passwordController.clear();
+        _inviteController.clear();
+        _obscurePassword = true;
+        _notice = '注册成功，请使用新密码登录';
+        _passwordFocus.requestFocus();
+      }
+    } on FormatException {
+      if (mounted) _error = '服务器响应异常，请稍后重试';
     } catch (_) {
-      showToast('无法打开浏览器，请手动访问 $url');
+      if (mounted) _error = '$action失败，请检查网络连接后重试';
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _sendingCode = false;
+        });
+      }
     }
   }
 
@@ -308,71 +415,27 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 860;
-        final horizontal = constraints.maxWidth >= 1100 ? 48.0 : 22.0;
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-              horizontal, wide ? 34 : 14, horizontal, wide ? 40 : 14),
-          child: Center(
+        final short = constraints.maxHeight < 510;
+        final form = _buildLoginCard(compact: !wide, short: short);
+        return Center(
+          child: SingleChildScrollView(
+            padding:
+                EdgeInsets.symmetric(horizontal: 20, vertical: short ? 6 : 14),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1000),
+              constraints: BoxConstraints(maxWidth: wide ? 980 : 492),
               child: wide
                   ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Expanded(flex: 5, child: _buildBrandPanel()),
                         const SizedBox(width: 26),
-                        Expanded(flex: 6, child: _buildLoginCard()),
+                        Expanded(flex: 6, child: form),
                       ],
                     )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _buildCompactBrandHeader(),
-                        const SizedBox(height: 10),
-                        _buildLoginCard(compact: true),
-                      ],
-                    ),
+                  : form,
             ),
           ),
         );
       },
-    );
-  }
-
-  Widget _buildCompactBrandHeader() {
-    return Row(
-      children: [
-        const MuMuBrandMark(size: 34, padding: 4, radius: 11),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                kMuMuAppDisplayName,
-                style: muMuText(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                  color: MuMuPalette.ink,
-                  letterSpacing: -0.3,
-                  height: 1.15,
-                ),
-              ),
-              const SizedBox(height: 1),
-              Text(
-                '登录账号，让常用设备跟着你走 · 账号服务 desk.521015.xyz',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: muMuText(
-                  fontSize: 10.5,
-                  color: MuMuPalette.inkMuted,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 
@@ -462,38 +525,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               _brandFeature(
                 Icons.lock_outline_rounded,
                 '加密远控',
-                '复用 RustDesk 端到端加密与自有中转服务。',
-              ),
-              const SizedBox(height: 30),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.08),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white.withOpacity(0.08)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.dns_outlined,
-                      size: 14,
-                      color: MuMuPalette.mint,
-                    ),
-                    const SizedBox(width: 7),
-                    Flexible(
-                      child: Text(
-                        '账号服务  desk.521015.xyz',
-                        style: muMuText(
-                          fontSize: 11.5,
-                          color: MuMuPalette.mint.withOpacity(0.82),
-                          mono: true,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                '远程会话使用端到端加密。',
               ),
             ],
           ),
@@ -544,15 +576,51 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     );
   }
 
-  Widget _buildLoginCard({bool compact = false}) {
+  Widget _modeButton(_LoginStep step, String label) {
+    final selected = _step == step;
+    return Semantics(
+      selected: selected,
+      child: TextButton(
+        onPressed: _busy ? null : () => _selectMode(step),
+        style: TextButton.styleFrom(
+          backgroundColor: selected ? MuMuPalette.forest : Colors.transparent,
+          minimumSize: const Size(60, 32),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+        child: Text(label,
+            style: muMuText(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: selected ? Colors.white : MuMuPalette.inkMuted,
+            )),
+      ),
+    );
+  }
+
+  Widget _buildLoginCard({required bool compact, required bool short}) {
     final codeStep = _step == _LoginStep.code;
+    final registering = _step == _LoginStep.register;
+    final title = codeStep
+        ? '安全验证'
+        : registering
+            ? '创建账号'
+            : '登录账号';
+    final subtitle = codeStep
+        ? (_isEmailCode ? '请输入发至邮箱的验证码' : '请输入身份验证器中的动态码')
+        : registering
+            ? '使用 Gmail 或 QQ 邮箱，凭邀请码注册'
+            : '登录后同步地址簿，查看设备在线状态';
     return Container(
-      padding: compact
-          ? const EdgeInsets.fromLTRB(20, 15, 20, 13)
-          : const EdgeInsets.fromLTRB(30, 30, 30, 28),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 22 : 26,
+        vertical: short ? 10 : 22,
+      ),
       decoration: BoxDecoration(
         color: MuMuPalette.surface,
-        borderRadius: BorderRadius.circular(compact ? 20 : 28),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: MuMuPalette.border),
         boxShadow: const [
           BoxShadow(
@@ -568,93 +636,70 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
         children: [
           Row(
             children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE6F4EE),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(
+                  codeStep
+                      ? Icons.verified_user_outlined
+                      : registering
+                          ? Icons.person_add_alt_1_outlined
+                          : Icons.person_outline_rounded,
+                  size: 23,
+                  color: MuMuPalette.teal,
+                ),
+              ),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      codeStep ? '安全验证' : '登录$kMuMuAppDisplayName',
-                      style: muMuText(
-                        fontSize: compact ? 18 : 22,
-                        fontWeight: FontWeight.w800,
-                        color: MuMuPalette.ink,
-                        letterSpacing: -0.3,
-                      ),
+                      title,
+                      style:
+                          muMuText(fontSize: 19, fontWeight: FontWeight.w800),
                     ),
-                    SizedBox(height: compact ? 3 : 5),
+                    const SizedBox(height: 2),
                     Text(
-                      codeStep
-                          ? (_isEmailCode
-                              ? '请输入发送到邮箱的 6 位验证码'
-                              : '请输入身份验证器中的 6 位动态码')
-                          : '使用注册的$kMuMuAppDisplayName账号登录，同步设备与地址簿',
+                      subtitle,
                       style: muMuText(
-                        fontSize: compact ? 11.5 : 12.5,
-                        color: MuMuPalette.inkMuted,
-                        height: compact ? 1.35 : 1.5,
-                      ),
+                          fontSize: 12,
+                          color: MuMuPalette.inkMuted,
+                          height: 1.4),
                     ),
                   ],
                 ),
               ),
-              Container(
-                width: compact ? 32 : 40,
-                height: compact ? 32 : 40,
-                decoration: BoxDecoration(
-                  color: MuMuPalette.amberSoft.withOpacity(0.75),
-                  borderRadius: BorderRadius.circular(compact ? 10 : 13),
+              if (!codeStep) ...[
+                const SizedBox(width: 10),
+                Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: MuMuPalette.cream,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _modeButton(_LoginStep.credentials, '登录'),
+                      _modeButton(_LoginStep.register, '注册'),
+                    ],
+                  ),
                 ),
-                child: Icon(
-                  codeStep
-                      ? Icons.mark_email_read_outlined
-                      : Icons.lock_open_rounded,
-                  size: compact ? 17 : 20,
-                  color: MuMuPalette.amber,
-                ),
-              ),
+              ],
             ],
           ),
-          SizedBox(height: compact ? 12 : 24),
-          if (_error != null) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-              decoration: BoxDecoration(
-                color: MuMuPalette.coralSoft,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: MuMuPalette.coral.withOpacity(0.25),
-                ),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    Icons.error_outline_rounded,
-                    size: 17,
-                    color: Color(0xFFB8553E),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _error!,
-                      style: muMuText(
-                        fontSize: 12.5,
-                        color: const Color(0xFF9E4530),
-                        height: 1.4,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(height: compact ? 10 : 16),
-          ],
-          if (!codeStep)
-            ..._credentialFields(compact: compact)
+          SizedBox(height: short ? 10 : 18),
+          if (codeStep)
+            ..._codeFields(compact: compact)
           else
-            ..._codeFields(compact: compact),
-          SizedBox(height: compact ? 8 : 22),
-          if (!codeStep) ...[
+            ..._credentialFields(registering: registering, short: short),
+          if (!registering && !codeStep) ...[
+            const SizedBox(height: 12),
             Row(
               children: [
                 SizedBox(
@@ -664,179 +709,68 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     value: _remember,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     visualDensity: VisualDensity.compact,
-                    onChanged: (value) =>
-                        setState(() => _remember = value ?? true),
+                    onChanged: _busy
+                        ? null
+                        : (value) => setState(() => _remember = value ?? true),
                   ),
                 ),
                 const SizedBox(width: 6),
                 GestureDetector(
-                  onTap: () => setState(() => _remember = !_remember),
-                  child: Text(
-                    '记住登录状态',
-                    style: muMuText(
-                      fontSize: 12,
-                      color: MuMuPalette.inkMuted,
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: const Size(0, 30),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: () => _openUrl(_kAccountCenterUrl),
-                  child: Text(
-                    '账号中心',
-                    style: muMuText(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: MuMuPalette.teal,
-                    ),
-                  ),
+                  onTap: _busy
+                      ? null
+                      : () => setState(() => _remember = !_remember),
+                  child: Text('记住登录状态',
+                      style:
+                          muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
                 ),
               ],
             ),
-            SizedBox(height: compact ? 2 : 8),
+          ],
+          if (_error != null || _notice != null) ...[
+            const SizedBox(height: 10),
+            Semantics(
+              liveRegion: true,
+              child: Row(
+                children: [
+                  Icon(
+                      _error != null
+                          ? Icons.error_outline
+                          : Icons.check_circle_outline,
+                      size: 16,
+                      color: _error != null
+                          ? const Color(0xFF9E4530)
+                          : MuMuPalette.teal),
+                  const SizedBox(width: 6),
+                  Expanded(
+                      child: Text(_error ?? _notice!,
+                          style: muMuText(
+                            fontSize: 12,
+                            color: _error != null
+                                ? const Color(0xFF9E4530)
+                                : MuMuPalette.tealDark,
+                          ))),
+                ],
+              ),
+            ),
+          ],
+          SizedBox(height: short ? 10 : 16),
+          if (registering)
+            _primaryButton(
+              label: _busy && !_sendingCode ? '注册中…' : '注册账号',
+              icon: Icons.person_add_alt_1_outlined,
+              busy: _busy && !_sendingCode,
+              compact: compact,
+              onPressed: _busy ? null : () => _register(),
+            )
+          else if (!codeStep)
             _primaryButton(
               label: _busy ? '登录中…' : '登录',
               icon: Icons.login_rounded,
               busy: _busy,
               compact: compact,
               onPressed: _busy ? null : _submitCredentials,
-            ),
-            SizedBox(height: compact ? 10 : 22),
-            Container(height: 1, color: MuMuPalette.border),
-            SizedBox(height: compact ? 8 : 18),
-            if (compact)
-              Container(
-                padding: const EdgeInsets.fromLTRB(11, 8, 8, 8),
-                decoration: BoxDecoration(
-                  color: MuMuPalette.cream,
-                  borderRadius: BorderRadius.circular(13),
-                  border: Border.all(color: MuMuPalette.border),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.person_add_alt_1_rounded,
-                      size: 16,
-                      color: MuMuPalette.teal,
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '还没有账号？',
-                            style: muMuText(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: MuMuPalette.ink,
-                            ),
-                          ),
-                          Text(
-                            '浏览器注册，完成后回客户端登录',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: muMuText(
-                              fontSize: 10.5,
-                              color: MuMuPalette.inkMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    SizedBox(
-                      height: 28,
-                      child: OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          minimumSize: const Size(0, 28),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          side:
-                              const BorderSide(color: MuMuPalette.borderStrong),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                        ),
-                        onPressed: () => _openUrl(_kAccountRegisterUrl),
-                        child: Text(
-                          '浏览器注册',
-                          style: muMuText(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: MuMuPalette.forest,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else
-              Container(
-                padding: const EdgeInsets.fromLTRB(16, 15, 16, 15),
-                decoration: BoxDecoration(
-                  color: MuMuPalette.cream,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: MuMuPalette.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.person_add_alt_1_rounded,
-                          size: 17,
-                          color: MuMuPalette.teal,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '还没有账号？',
-                          style: muMuText(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: MuMuPalette.ink,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      '点击下方按钮会在浏览器打开注册页，完成邮箱验证码和人机验证并注册后，回到客户端登录。注册需要邀请码。',
-                      style: muMuText(
-                        fontSize: 11.5,
-                        color: MuMuPalette.inkMuted,
-                        height: 1.55,
-                      ),
-                    ),
-                    const SizedBox(height: 11),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 38,
-                      child: OutlinedButton.icon(
-                        onPressed: () => _openUrl(_kAccountRegisterUrl),
-                        icon: const Icon(Icons.mail_outline_rounded, size: 16),
-                        label: Text(
-                          '打开浏览器注册',
-                          style: muMuText(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: MuMuPalette.forest,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ] else ...[
+            )
+          else ...[
             _primaryButton(
               label: _busy ? '验证中…' : '验证并登录',
               icon: Icons.verified_user_outlined,
@@ -844,95 +778,105 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               compact: compact,
               onPressed: _busy ? null : _submitCode,
             ),
-            SizedBox(height: compact ? 6 : 12),
-            SizedBox(
-              height: compact ? 32 : 40,
-              child: TextButton.icon(
-                onPressed: _busy ? null : _backToCredentials,
-                icon: const Icon(Icons.arrow_back_rounded, size: 16),
-                label: Text(
-                  '返回重新登录',
-                  style: muMuText(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: MuMuPalette.inkMuted,
-                  ),
-                ),
-              ),
+            const SizedBox(height: 6),
+            TextButton.icon(
+              onPressed: _busy ? null : _backToCredentials,
+              icon: const Icon(Icons.arrow_back_rounded, size: 16),
+              label: const Text('返回重新登录'),
             ),
           ],
-          SizedBox(height: compact ? 7 : 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(
-                Icons.shield_outlined,
-                size: 12,
-                color: MuMuPalette.inkFaint,
-              ),
-              const SizedBox(width: 5),
-              Flexible(
-                child: Text(
-                  '密码仅用于 HTTPS 登录，不会保存在地址簿或日志中',
-                  textAlign: TextAlign.center,
-                  style: muMuText(
-                    fontSize: compact ? 10 : 10.5,
-                    color: MuMuPalette.inkFaint,
-                  ),
-                ),
-              ),
-            ],
-          ),
         ],
       ),
     );
   }
 
-  List<Widget> _credentialFields({bool compact = false}) {
+  List<Widget> _credentialFields(
+      {required bool registering, required bool short}) {
+    final gap = SizedBox(height: short ? 6 : 10);
     return [
-      Text(
-        '邮箱 / 用户名',
-        style: muMuText(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: MuMuPalette.ink,
-        ),
-      ),
-      SizedBox(height: compact ? 4 : 7),
+      _dialogFieldLabel(registering ? '邮箱' : '邮箱或用户名'),
       TextField(
         controller: _usernameController,
+        readOnly: _busy,
         textInputAction: TextInputAction.next,
-        autofillHints: const [AutofillHints.username],
+        keyboardType:
+            registering ? TextInputType.emailAddress : TextInputType.text,
+        autofillHints: [
+          registering ? AutofillHints.email : AutofillHints.username
+        ],
         style: muMuText(fontSize: 14),
         decoration: InputDecoration(
-          hintText: '注册时使用的邮箱',
-          prefixIcon: const Icon(
-            Icons.person_outline_rounded,
+          hintText: registering ? '请输入邮箱地址' : '请输入邮箱或用户名',
+          prefixIcon: Icon(
+            registering
+                ? Icons.mail_outline_rounded
+                : Icons.person_outline_rounded,
             size: 19,
             color: MuMuPalette.inkMuted,
           ),
         ),
-        onSubmitted: (_) => _passwordFocus.requestFocus(),
+        onChanged: (value) {
+          if (registering) _codeController.clear();
+          _clearMessage(value);
+        },
+        onSubmitted: (_) => registering
+            ? _codeFocus.requestFocus()
+            : _passwordFocus.requestFocus(),
       ),
-      SizedBox(height: compact ? 9 : 16),
-      Text(
-        '密码',
-        style: muMuText(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: MuMuPalette.ink,
+      gap,
+      if (registering) ...[
+        _dialogFieldLabel('邮箱验证码'),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _codeController,
+                focusNode: _codeFocus,
+                readOnly: _busy,
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.next,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                style: muMuText(fontSize: 14),
+                decoration: const InputDecoration(
+                  hintText: '请输入邮箱验证码',
+                  prefixIcon: Icon(Icons.mark_email_read_outlined,
+                      size: 19, color: MuMuPalette.inkMuted),
+                ),
+                onChanged: _clearMessage,
+                onSubmitted: (_) => _passwordFocus.requestFocus(),
+              ),
+            ),
+            const SizedBox(width: 10),
+            SizedBox(
+              height: 46,
+              child: OutlinedButton(
+                onPressed: _busy ? null : () => _register(sendCode: true),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: const Color(0xFFE6F4EE),
+                  foregroundColor: MuMuPalette.tealDark,
+                  side: const BorderSide(color: Color(0xFFBCDCD1)),
+                ),
+                child: Text(_sendingCode ? '发送中…' : '发送验证码'),
+              ),
+            ),
+          ],
         ),
-      ),
-      SizedBox(height: compact ? 4 : 7),
+        gap,
+      ],
+      _dialogFieldLabel('密码'),
       TextField(
         controller: _passwordController,
         focusNode: _passwordFocus,
+        readOnly: _busy,
         obscureText: _obscurePassword,
-        textInputAction: TextInputAction.done,
-        autofillHints: const [AutofillHints.password],
+        textInputAction:
+            registering ? TextInputAction.next : TextInputAction.done,
+        autofillHints: [
+          registering ? AutofillHints.newPassword : AutofillHints.password
+        ],
         style: muMuText(fontSize: 14),
         decoration: InputDecoration(
-          hintText: '请输入登录密码',
+          hintText: registering ? '设置 8–128 位登录密码' : '请输入登录密码',
           prefixIcon: const Icon(
             Icons.lock_outline_rounded,
             size: 19,
@@ -951,11 +895,26 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
             ),
           ),
         ),
-        onChanged: (_) {
-          if (_error != null) setState(() => _error = null);
-        },
-        onSubmitted: (_) => _submitCredentials(),
+        onChanged: _clearMessage,
+        onSubmitted: registering ? null : (_) => _submitCredentials(),
       ),
+      if (registering) ...[
+        gap,
+        _dialogFieldLabel('邀请码'),
+        TextField(
+          controller: _inviteController,
+          readOnly: _busy,
+          textInputAction: TextInputAction.done,
+          style: muMuText(fontSize: 14),
+          decoration: const InputDecoration(
+            hintText: '请输入邀请码',
+            prefixIcon: Icon(Icons.confirmation_number_outlined,
+                size: 19, color: MuMuPalette.inkMuted),
+          ),
+          onChanged: _clearMessage,
+          onSubmitted: (_) => _register(),
+        ),
+      ],
     ];
   }
 
@@ -1515,7 +1474,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                 _filledAction(
                   icon: Icons.add_rounded,
                   label: '添加设备',
-                  onTap: _showAddDeviceDialog,
+                  onTap: _showDeviceDialog,
                 ),
               ],
             ),
@@ -1921,7 +1880,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   side: const BorderSide(color: MuMuPalette.border),
                 ),
                 onSelected: (action) {
-                  if (action == 'rename') _showRenameDialog(peer);
+                  if (action == 'rename') _showDeviceDialog(peer);
                   if (action == 'delete') _confirmDeletePeer(peer);
                   if (action == 'copy') {
                     Clipboard.setData(ClipboardData(text: peer.id));
@@ -1937,7 +1896,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   _peerMenuItem(
                     'rename',
                     Icons.drive_file_rename_outline_rounded,
-                    '重命名 / 备注',
+                    '编辑设备',
                   ),
                   _peerMenuItem(
                     'delete',
@@ -2090,269 +2049,167 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     );
   }
 
-  Future<void> _showAddDeviceDialog() async {
-    final idController = TextEditingController();
-    final aliasController = TextEditingController();
-    final passwordController = TextEditingController();
-    final noteController = TextEditingController();
+  Future<void> _showDeviceDialog([Peer? peer]) async {
+    final editing = peer != null;
+    var idText = peer?.id ?? '';
+    var aliasText = peer?.alias ?? '';
+    var password = '';
+    var savedId = peer?.id;
+    var savedAlias = peer?.alias;
+    var busy = false;
+    String? error;
     final result = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) {
-        var busy = false;
-        String? error;
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            Future<void> submit() async {
-              if (busy) return;
-              final id = idController.text.replaceAll(' ', '').trim();
-              if (id.isEmpty) {
-                setDialogState(() => error = '请输入设备 ID');
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          void fail(String message) {
+            if (!dialogContext.mounted) return;
+            setDialogState(() {
+              busy = false;
+              error = message;
+            });
+          }
+
+          Future<void> submit() async {
+            if (busy) return;
+            final id = idText.replaceAll(' ', '').trim();
+            final alias = aliasText.trim();
+            final book = gFFI.abModel;
+            if (savedId == null) {
+              if (!RegExp(r'^(?:[0-9]{6,16}|[A-Za-z][A-Za-z0-9_-]{5,15})$')
+                  .hasMatch(id)) {
+                fail('请输入 6–16 位数字 ID，或以字母开头的自定义 ID');
                 return;
               }
-              if (!RegExp(r'^[A-Za-z0-9_-]{6,16}$').hasMatch(id)) {
-                setDialogState(() => error = '请输入 6–16 位设备 ID（字母、数字、下划线或短横线）');
+              if (book.currentAbPeers.any((p) => p.id == id)) {
+                fail('该设备已在地址簿中，请选择编辑设备');
                 return;
-              }
-              setDialogState(() {
-                busy = true;
-                error = null;
-              });
-              final err = await gFFI.abModel.addIdToCurrent(
-                id,
-                aliasController.text.trim(),
-                passwordController.text,
-                <dynamic>[],
-                noteController.text.trim(),
-              );
-              if (!mounted) return;
-              if (err != null) {
-                setDialogState(() {
-                  busy = false;
-                  error = '保存失败：$err';
-                });
-                return;
-              }
-              if (dialogContext.mounted) {
-                Navigator.of(dialogContext).pop(true);
               }
             }
+            final credential = MuMuDeskCredential.forDevice(id);
+            if (password.isNotEmpty && credential == null) {
+              fail('本机凭据管理器不可用，请在 Windows 客户端登录后保存密码');
+              return;
+            }
+            if (password.length > 1280) {
+              fail('连接密码过长，无法保存在 Windows 凭据管理器');
+              return;
+            }
+            setDialogState(() {
+              busy = true;
+              error = null;
+            });
+            try {
+              if (savedId == null) {
+                final err = await book.addIdToCurrent(id, alias, '', [], '');
+                if (err != null) {
+                  fail('设备同步失败，请检查网络和登录状态后重试');
+                  return;
+                }
+              } else if (alias != savedAlias &&
+                  !await book.changeAlias(id: id, alias: alias)) {
+                fail('备注同步失败，请检查网络和登录状态后重试');
+                return;
+              }
+              savedId = id;
+              savedAlias = alias;
+              if (password.isNotEmpty && !credential!.save(password)) {
+                fail('设备已同步，但本机未能保存密码。请重试或留空保留原密码');
+                return;
+              }
+              if (dialogContext.mounted) Navigator.of(dialogContext).pop(true);
+            } catch (_) {
+              fail('保存未完成，请检查地址簿和本机凭据管理器后重试');
+            }
+          }
 
-            return _muMuDialogShell(
-              title: '添加设备到地址簿',
-              subtitle: '填写对方设备 ID，登录状态下会同步到你的$kMuMuAppDisplayName账号。',
-              icon: Icons.add_to_queue_rounded,
+          return PopScope(
+            canPop: !busy,
+            child: _muMuDialogShell(
+              title: editing ? '编辑设备' : '添加设备',
+              subtitle: '设备 ID 和备注随账号同步，连接密码只保存在本机。',
+              icon: editing ? Icons.edit_rounded : Icons.add_to_queue_rounded,
               width: 440,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (error != null) ...[
-                    _dialogError(error!),
-                    const SizedBox(height: 12),
-                  ],
-                  _dialogFieldLabel('设备 ID *'),
-                  TextField(
-                    controller: idController,
-                    autofocus: true,
+                  _dialogFieldLabel('设备 ID'),
+                  TextFormField(
+                    initialValue: idText,
+                    readOnly: savedId != null || busy,
+                    autofocus: !editing,
                     style: muMuText(fontSize: 14, mono: true),
                     decoration: const InputDecoration(
-                      hintText: '例如 123456789',
+                      hintText: '输入数字 ID 或自定义 ID',
                     ),
-                    onChanged: (_) {
-                      if (error != null) setDialogState(() => error = null);
-                    },
+                    textInputAction: TextInputAction.next,
+                    onChanged: (text) => idText = text,
                   ),
-                  const SizedBox(height: 13),
-                  _dialogFieldLabel('备注名称'),
-                  TextField(
-                    controller: aliasController,
+                  const SizedBox(height: 12),
+                  _dialogFieldLabel('备注名'),
+                  TextFormField(
+                    initialValue: aliasText,
+                    readOnly: busy,
+                    autofocus: editing,
                     style: muMuText(fontSize: 14),
                     decoration: const InputDecoration(
-                      hintText: '例如 公司电脑（可选）',
+                      hintText: '选填，例如办公室电脑',
                     ),
+                    textInputAction: TextInputAction.next,
+                    onChanged: (text) => aliasText = text,
                   ),
-                  const SizedBox(height: 13),
+                  const SizedBox(height: 12),
                   _dialogFieldLabel('连接密码'),
-                  TextField(
-                    controller: passwordController,
+                  TextFormField(
+                    readOnly: busy,
                     obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
                     style: muMuText(fontSize: 14),
-                    decoration: const InputDecoration(
-                      hintText: '保存对方固定密码（可选）',
+                    decoration: InputDecoration(
+                      hintText: savedId == null
+                          ? '选填，保存后下次连接自动使用'
+                          : '留空保留原密码，输入新密码可替换',
+                      suffixIcon:
+                          const Icon(Icons.lock_outline_rounded, size: 18),
                     ),
+                    onChanged: (text) => password = text,
+                    onFieldSubmitted: (_) => submit(),
                   ),
-                  const SizedBox(height: 13),
-                  _dialogFieldLabel('备注'),
-                  TextField(
-                    controller: noteController,
-                    style: muMuText(fontSize: 14),
-                    decoration: const InputDecoration(
-                      hintText: '补充说明（可选）',
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      SizedBox(
-                        height: 40,
-                        child: OutlinedButton(
-                          onPressed: busy
-                              ? null
-                              : () => Navigator.of(dialogContext).pop(false),
-                          child: Text(
-                            '取消',
-                            style: muMuText(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: MuMuPalette.ink,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      SizedBox(
-                        height: 40,
-                        child: ElevatedButton(
-                          onPressed: busy ? null : submit,
-                          child: Text(
-                            busy ? '保存中…' : '保存设备',
-                            style: muMuText(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-    if (result == true) {
-      showToast('设备已添加到地址簿');
-    }
-  }
-
-  Future<void> _showRenameDialog(Peer peer) async {
-    final aliasController = TextEditingController(text: peer.alias);
-    final noteController = TextEditingController(text: peer.note);
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        var busy = false;
-        String? error;
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            Future<void> submit() async {
-              if (busy) return;
-              setDialogState(() {
-                busy = true;
-                error = null;
-              });
-              final alias = aliasController.text.trim();
-              final note = noteController.text.trim();
-              final okAlias = alias == peer.alias
-                  ? true
-                  : await gFFI.abModel.changeAlias(id: peer.id, alias: alias);
-              final okNote = note == peer.note
-                  ? true
-                  : await gFFI.abModel.changeNote(id: peer.id, note: note);
-              if (!mounted) return;
-              if (!okAlias || !okNote) {
-                setDialogState(() {
-                  busy = false;
-                  error = '保存失败，请稍后重试';
-                });
-                return;
-              }
-              if (dialogContext.mounted) {
-                Navigator.of(dialogContext).pop(true);
-              }
-            }
-
-            return _muMuDialogShell(
-              title: '编辑设备信息',
-              subtitle: formatID(peer.id),
-              icon: Icons.edit_rounded,
-              width: 420,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
                   if (error != null) ...[
-                    _dialogError(error!),
                     const SizedBox(height: 12),
+                    _dialogError(error!),
                   ],
-                  _dialogFieldLabel('备注名称'),
-                  TextField(
-                    controller: aliasController,
-                    autofocus: true,
-                    style: muMuText(fontSize: 14),
-                    decoration: const InputDecoration(
-                      hintText: '留空则显示主机名',
-                    ),
-                  ),
-                  const SizedBox(height: 13),
-                  _dialogFieldLabel('备注'),
-                  TextField(
-                    controller: noteController,
-                    style: muMuText(fontSize: 14),
-                    decoration: const InputDecoration(
-                      hintText: '补充说明（可选）',
-                    ),
-                  ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 18),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      SizedBox(
-                        height: 40,
-                        child: OutlinedButton(
-                          onPressed: busy
-                              ? null
-                              : () => Navigator.of(dialogContext).pop(false),
-                          child: Text(
-                            '取消',
-                            style: muMuText(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: MuMuPalette.ink,
-                            ),
-                          ),
-                        ),
+                      OutlinedButton(
+                        onPressed: busy
+                            ? null
+                            : () => Navigator.of(dialogContext).pop(false),
+                        child: const Text('取消'),
                       ),
                       const SizedBox(width: 10),
-                      SizedBox(
-                        height: 40,
-                        child: ElevatedButton(
-                          onPressed: busy ? null : submit,
-                          child: Text(
-                            busy ? '保存中…' : '保存修改',
-                            style: muMuText(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
+                      ElevatedButton(
+                        onPressed: busy ? null : submit,
+                        child: Text(busy ? '保存中…' : '保存设备'),
                       ),
                     ],
                   ),
                 ],
               ),
-            );
-          },
-        );
-      },
+            ),
+          );
+        },
+      ),
     );
-    if (result == true) {
-      showToast('设备信息已更新');
+    password = '';
+    if (mounted && result == true) {
+      showToast(editing ? '设备信息已更新' : '设备已添加到地址簿');
     }
   }
 
@@ -2365,14 +2222,19 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     final confirmed = await _showMuMuConfirmDialog(
       context,
       title: '删除设备',
-      message: '确定从地址簿移除“$name”吗？不会卸载对方设备，也不会断开正在进行的远控。',
+      message: '确定移除“$name”及本机地址簿中保存的连接密码吗？当前连接不会中断。',
       confirmLabel: '删除设备',
       destructive: true,
     );
     if (confirmed != true) return;
+    final credential = MuMuDeskCredential.forDevice(peer.id);
     final ok = await gFFI.abModel.deletePeers([peer.id]);
-    if (mounted) {
-      showToast(ok ? '已从地址簿移除' : '删除失败，请稍后重试');
+    final removed = ok && (credential?.delete() ?? true);
+    if (!mounted) return;
+    if (!ok) {
+      showToast('删除失败，请稍后重试');
+    } else {
+      showToast(removed ? '已从地址簿移除' : '设备已移除，本机凭据删除失败');
     }
   }
 

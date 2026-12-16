@@ -26,7 +26,6 @@ const String _kSourceUrl = 'https://github.com/mumu922/mumudesk-client';
 const String _kUpstreamUrl = 'https://github.com/rustdesk/rustdesk';
 const String _kPrivacyUrl =
     'https://github.com/mumu922/mumudesk-client#%E9%9A%90%E7%A7%81%E8%AF%B4%E6%98%8E';
-const String _kWebsiteUrl = 'https://desk.521015.xyz';
 
 MuMuSettingsTab _tabFromKey(SettingsTabKey key) {
   switch (key) {
@@ -1955,12 +1954,6 @@ class _AboutTabState extends State<_AboutTab> {
                 title: '隐私说明',
                 subtitle: '了解$kMuMuAppDisplayName如何处理账号与设备信息',
                 onTap: () => _openUrl(_kPrivacyUrl),
-              ),
-              _AboutLink(
-                icon: Icons.language_rounded,
-                title: '官方网站与账号中心',
-                subtitle: 'desk.521015.xyz',
-                onTap: () => _openUrl(_kWebsiteUrl),
               ),
             ],
           ),
