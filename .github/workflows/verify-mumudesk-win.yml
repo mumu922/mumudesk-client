@@ -1,0 +1,39 @@
+name: Windows credential and session check
+on:
+  push:
+    branches: ['ci/mumu-verify-windows-04f50e7']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  credentials:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bridge-artifact
+          path: ./
+          github-token: ${{ github.token }}
+          run-id: 49843532871
+      - shell: pwsh
+        run: |
+          choco install unzip --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to install unzip' }
+      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+        with:
+          channel: stable
+          flutter-version: '3.24.5'
+          architecture: x64
+      - shell: bash
+        run: |
+          set -euo pipefail
+          flutter_root=$(dirname "$(dirname "$(which flutter)")")
+          git -C "$flutter_root" apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cd flutter
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub --timeout 90s --reporter expanded test/account_password_login_test.dart test/mumudesk_account_reporter_test.dart test/mumudesk_api_test.dart

@@ -21,6 +21,16 @@ class _Binding extends Fake implements RustdeskImpl {
   String? registrationError;
   Map<String, dynamic>? addressBook;
   String? localAccount;
+  String? expectedSessionPassword;
+  bool? matches;
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #sessionAddSync) {
+      matches = invocation.namedArguments[#password] == expectedSessionPassword;
+      throw StateError('Reached the session API');
+    }
+    return super.noSuchMethod(invocation);
+  }
 
   @override
   String mainGetAppNameSync({dynamic hint}) => 'MuMuDesk';
@@ -157,6 +167,37 @@ void main() {
     ]);
     expect(await book.pullAbImpl(quiet: true), isTrue);
     expect(book.peers.single.hash, 'local');
+  });
+
+  test('Desktop and file sessions read the saved value only on a normal login',
+      () {
+    binding.localAccount = const Uuid().v4();
+    final device = MuMuDeskCredential.forDevice('device01');
+    final value = const Uuid().v4();
+    addTearDown(() {
+      binding.localAccount = null;
+      binding.expectedSessionPassword = null;
+      device?.delete();
+    });
+    if (isWindows) expect(device!.save(value), isTrue);
+    void verify(String expected,
+        {bool file = false, String method = '', String? provided}) {
+      binding.expectedSessionPassword = expected;
+      binding.matches = null;
+      expect(
+          () => gFFI.start('device01',
+              isFileTransfer: file, loginMethod: method, password: provided),
+          throwsStateError);
+      expect(binding.matches, isTrue);
+    }
+
+    verify(isWindows ? value : '');
+    verify(isWindows ? value : '', file: true);
+    verify('', method: 'request-approval');
+    final explicit = const Uuid().v4();
+    verify(explicit, provided: explicit);
+    binding.localAccount = const Uuid().v4();
+    verify('');
   });
 
   test('Windows saves connection passwords only for the signed-in account', () {
