@@ -1852,7 +1852,7 @@ class FfiModel with ChangeNotifier {
     // because below rx not used in mobile version, so not initialized, below code will cause crash
     // current our flutter code quality is fucking shit now. !!!!!!!!!!!!!!!!
     try {
-      if (value) {
+      if (value && !(isWindows && appName == 'MuMuDesk')) {
         ShowRemoteCursorState.find(id).value = value;
       } else {
         ShowRemoteCursorState.find(id).value = bind.sessionGetToggleOptionSync(

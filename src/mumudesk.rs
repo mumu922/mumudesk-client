@@ -6,6 +6,11 @@ pub const SERVER: &str = "124.220.192.148";
 pub const API: &str = "https://desk.521015.xyz";
 pub const PUBLIC_KEY: &str = "EmriYtsTPIL2TTKHtjG+AuClg+U9QaNZ2+whDezyfFA=";
 
+pub(crate) fn use_view_only_cursor_preference() -> bool {
+    cfg!(all(windows, feature = "flutter"))
+        && config::APP_NAME.read().unwrap().as_str() == NAME
+}
+
 pub fn init() {
     *config::APP_NAME.write().unwrap() = NAME.to_owned();
     *config::PROD_RENDEZVOUS_SERVER.write().unwrap() = SERVER.to_owned();
@@ -32,17 +37,10 @@ pub fn init() {
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.to_owned())),
     );
-    config::OVERWRITE_LOCAL_SETTINGS
-        .write()
-        .unwrap()
-        .extend(
-            [
-                (keys::OPTION_ENABLE_CHECK_UPDATE, "N"),
-                (keys::OPTION_DISABLE_GROUP_PANEL, "Y"),
-            ]
-            .into_iter()
-            .map(|(key, value)| (key.to_owned(), value.to_owned())),
-        );
+    config::OVERWRITE_LOCAL_SETTINGS.write().unwrap().insert(
+        keys::OPTION_ENABLE_CHECK_UPDATE.to_owned(),
+        "N".to_owned(),
+    );
     config::BUILTIN_SETTINGS.write().unwrap().extend(
         [
             (keys::OPTION_HIDE_SERVER_SETTINGS, "Y"),

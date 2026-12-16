@@ -76,6 +76,7 @@ class MuMuPasswordSync {
         final passwords = await vault.decrypt(key);
         session.ensureCurrent();
         final ids = session.deviceIds;
+        session.ensureBookContainsPasswords(ids, passwords);
         var changed = existing == null;
         final previouslySynced =
             existing == null ? <String>{} : session.syncedIds;
@@ -122,12 +123,14 @@ class MuMuPasswordSync {
     await _run((session) async {
       final (vault, key, passwords) = await session.readUnlocked();
       session.ensureCurrent();
-      if (!session.deviceIds.contains(id)) {
+      final ids = session.deviceIds;
+      if (!ids.contains(id)) {
         throw const PasswordSyncError('设备已移除，请刷新地址簿');
       }
+      session.ensureBookContainsPasswords(ids, passwords);
       final remote = passwords[id];
-      if (remote != null &&
-          remote != password &&
+      if (remote != password &&
+          (remote != null || session.syncedIds.contains(id)) &&
           remote != MuMuDeskCredential.forDevice(id)?.read()) {
         throw const PasswordSyncError('其他电脑已更新此密码，请先刷新再编辑');
       }
@@ -209,6 +212,7 @@ class _SyncSession {
       case 404:
         throw const PasswordSyncError('服务器尚未提供加密同步，本机密码可继续使用');
       case 409:
+      case 412:
         throw const PasswordSyncError('其他电脑已更改地址簿或密码，请刷新后重试');
       default:
         throw const PasswordSyncError('服务器暂时无法同步密码，请稍后重试');
@@ -253,12 +257,9 @@ class _SyncSession {
 
   Future<void> apply(Map<String, String> passwords) async {
     ensureCurrent();
-    final ids = deviceIds;
+    ensureBookContainsPasswords(deviceIds, passwords);
     final key = MuMuPasswordSync._indexKey(account);
     final synced = syncedIds;
-    if (!ids.containsAll(passwords.keys)) {
-      throw const PasswordSyncError('云端地址簿已变化，请先刷新设备列表');
-    }
     for (final entry in passwords.entries) {
       final credential = MuMuDeskCredential.forDevice(entry.key);
       if (credential == null ||
@@ -273,5 +274,12 @@ class _SyncSession {
     }
     await bind.mainSetLocalOption(
         key: key, value: jsonEncode(passwords.keys.toList()));
+  }
+
+  void ensureBookContainsPasswords(
+      Set<String> ids, Map<String, String> passwords) {
+    if (!ids.containsAll(passwords.keys)) {
+      throw const PasswordSyncError('云端地址簿已变化，请先刷新设备列表');
+    }
   }
 }

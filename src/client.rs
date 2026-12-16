@@ -3321,7 +3321,10 @@ impl LoginConfigHandler {
             if config.view_only.v {
                 option.disable_keyboard = f(true);
                 option.disable_clipboard = f(true);
-                option.show_remote_cursor = f(true);
+                option.show_remote_cursor = f(
+                    !crate::mumudesk::use_view_only_cursor_preference()
+                        || config.show_remote_cursor.v,
+                );
                 option.enable_file_transfer = f(false);
                 option.lock_after_session_end = f(false);
             } else {
@@ -3432,7 +3435,9 @@ impl LoginConfigHandler {
         if view_only {
             msg.disable_keyboard = BoolOption::Yes.into();
         }
-        if view_only || self.get_toggle_option("show-remote-cursor") {
+        if (view_only && !crate::mumudesk::use_view_only_cursor_preference())
+            || self.get_toggle_option("show-remote-cursor")
+        {
             msg.show_remote_cursor = BoolOption::Yes.into();
         }
         if view_only && self.get_toggle_option("show-my-cursor") {
@@ -5269,6 +5274,53 @@ pub fn check_if_retry(msgtype: &str, title: &str, text: &str, retry_for_relay: b
                 && !text.to_lowercase().contains("restricted")
                 && !text.to_lowercase().contains("incoming only")
                 && !text.to_lowercase().contains("not allowed")))
+}
+
+#[cfg(all(test, windows, feature = "flutter"))]
+mod mumudesk_cursor_tests {
+    use super::*;
+
+    #[test]
+    fn view_only_keeps_the_saved_remote_cursor_preference() {
+        let mut login = LoginConfigHandler::default();
+        login.id = format!("cursor-test-{}", Uuid::new_v4());
+        login.config.show_remote_cursor.v = false;
+        login.config.view_only.v = false;
+        login.config.store(&login.id);
+        let old_name = std::mem::replace(
+            &mut *config::APP_NAME.write().unwrap(),
+            crate::mumudesk::NAME.to_owned(),
+        );
+        let hidden = login.toggle_option("view-only".to_owned());
+        let initial_hidden = login.get_option_message(false);
+        let shown = login.toggle_option("show-remote-cursor".to_owned());
+        let initial_shown = login.get_option_message(false);
+        *config::APP_NAME.write().unwrap() = old_name;
+        PeerConfig::remove(&login.id);
+
+        let hidden = hidden.unwrap();
+        let shown = shown.unwrap();
+        assert_eq!(
+            hidden.misc().option().show_remote_cursor.enum_value(),
+            Ok(BoolOption::No)
+        );
+        assert_eq!(
+            hidden.misc().option().disable_keyboard.enum_value(),
+            Ok(BoolOption::Yes)
+        );
+        assert_ne!(
+            initial_hidden.unwrap().show_remote_cursor.enum_value(),
+            Ok(BoolOption::Yes)
+        );
+        assert_eq!(
+            shown.misc().option().show_remote_cursor.enum_value(),
+            Ok(BoolOption::Yes)
+        );
+        assert_eq!(
+            initial_shown.unwrap().show_remote_cursor.enum_value(),
+            Ok(BoolOption::Yes)
+        );
+    }
 }
 
 #[cfg(test)]

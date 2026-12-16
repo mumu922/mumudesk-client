@@ -962,7 +962,7 @@ Future<List<TToggleMenu>> toolbarCursor(
       !pi.isWayland) {
     final state = ShowRemoteCursorState.find(id);
     final lockState = ShowRemoteCursorLockState.find(id);
-    final enabled = !ffiModel.viewOnly;
+    final enabled = !ffiModel.viewOnly || (isWindows && appName == 'MuMuDesk');
     final option = 'show-remote-cursor';
     if (pi.currentDisplay == kAllDisplayValue ||
         bind.sessionIsMultiUiSession(sessionId: sessionId)) {
