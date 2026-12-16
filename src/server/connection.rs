@@ -284,6 +284,10 @@ fn closest_resolution(target: &Resolution, available: &[Resolution]) -> Option<R
         .cloned()
 }
 
+fn can_restore_display_resolution_on_game_mode_exit(remote_connection_count: usize) -> bool {
+    remote_connection_count == 1
+}
+
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn apply_wallpaper_preferences() {
     let default_remove = config::option2bool(
@@ -4281,6 +4285,22 @@ impl Connection<'_> {
                                 .await;
                         }
                     }
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    Some(misc::Union::RestoreDisplayResolution(_)) => {
+                        if self.is_remote() && self.keyboard {
+                            let remote_connection_count = AUTHED_CONNS
+                                .lock()
+                                .unwrap()
+                                .iter()
+                                .filter(|conn| conn.conn_type == AuthConnType::Remote)
+                                .count();
+                            if can_restore_display_resolution_on_game_mode_exit(
+                                remote_connection_count,
+                            ) {
+                                display_service::restore_resolutions();
+                            }
+                        }
+                    }
                     Some(misc::Union::AutoAdjustFps(fps)) => video_service::VIDEO_QOS
                         .lock()
                         .unwrap()
@@ -6662,6 +6682,7 @@ impl Connection<'_> {
             Some(misc::Union::SelectedSid(_)) => "misc.selected_sid",
             Some(misc::Union::ChangeResolution(_)) => "misc.change_resolution",
             Some(misc::Union::ChangeDisplayResolution(_)) => "misc.change_display_resolution",
+            Some(misc::Union::RestoreDisplayResolution(_)) => "misc.restore_display_resolution",
             Some(misc::Union::MessageQuery(_)) => "misc.message_query",
             Some(misc::Union::FollowCurrentDisplay(_)) => "misc.follow_current_display",
             Some(misc::Union::SwitchSidesRequest(_)) => "misc.switch_sides_request",
@@ -8522,5 +8543,12 @@ mod test {
         ];
         let selected = closest_resolution(&target, &available).unwrap();
         assert_eq!((selected.width, selected.height), (3840, 1600));
+    }
+
+    #[test]
+    fn game_mode_exit_restores_resolution_only_for_the_last_remote_session() {
+        assert!(!can_restore_display_resolution_on_game_mode_exit(0));
+        assert!(can_restore_display_resolution_on_game_mode_exit(1));
+        assert!(!can_restore_display_resolution_on_game_mode_exit(2));
     }
 }

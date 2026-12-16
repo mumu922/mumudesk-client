@@ -129,23 +129,31 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
     }
   }
 
-  void _resetProfile() {
+  Future<bool> _resetProfile() async {
+    if (_profile == 0) return true;
     try {
       final result = bind.sessionGetCommonSync(
           sessionId: sessionId, key: 'mumudesk-game-fps', param: '0');
       if (result == null) {
         showToast('无法恢复会话画质设置');
-        return;
+        return false;
       }
       if (mounted) setState(() => _profile = 0);
-      _load();
+      await _load();
+      return true;
     } catch (error) {
       _reportError('恢复用户画质设置', error);
+      return false;
     }
+  }
+
+  void _resetProfileAfterVirtualDisplayChange() {
+    _resetProfile();
   }
 
   Future<void> _setQuality(String value) async {
     try {
+      if (!await _resetProfile()) return;
       await bind.sessionSetImageQuality(sessionId: sessionId, value: value);
       if (mounted) {
         setState(() {
@@ -161,6 +169,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
 
   Future<void> _setFps(int value) async {
     try {
+      if (!await _resetProfile()) return;
       await bind.sessionSetCustomFps(sessionId: sessionId, fps: value);
       if (mounted) {
         setState(() {
@@ -175,6 +184,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
 
   Future<void> _setBitrate(double value) async {
     try {
+      if (!await _resetProfile()) return;
       await bind.sessionSetCustomImageQuality(
           sessionId: sessionId, value: value.round());
       if (mounted) {
@@ -191,6 +201,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
 
   Future<void> _setLockFps(bool value) async {
     try {
+      if (!await _resetProfile()) return;
       final result = bind.sessionGetCommonSync(
           sessionId: sessionId,
           key: 'mumudesk-game-lock-fps',
@@ -212,6 +223,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
 
   Future<void> _setShowDesktopBackground(bool value) async {
     try {
+      if (!await _resetProfile()) return;
       final result = bind.sessionGetCommonSync(
           sessionId: sessionId,
           key: 'mumudesk-game-background',
@@ -239,6 +251,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
     final enableHardware = !useSoftware && hardwareAvailable;
     final enableTexture = !useSoftware && textureAvailable;
     try {
+      if (!await _resetProfile()) return;
       await bind.mainSetUserDefaultOption(
           key: kOptionD3DRender, value: useD3d ? 'Y' : 'N');
       await bind.mainSetUserDefaultOption(
@@ -257,10 +270,10 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
 
   Future<void> _setHardwareCodec(bool enabled) async {
     try {
+      if (!await _resetProfile()) return;
       await bind.mainSetUserDefaultOption(
           key: kOptionEnableHwcodec, value: enabled ? 'Y' : 'N');
       if (enabled) await bind.mainCheckHwcodec();
-      _resetProfile();
       if (mounted) setState(() {});
       showToast('硬件解码设置已保存，新会话生效');
     } catch (error) {
@@ -277,13 +290,13 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
       return;
     }
     try {
+      if (!await _resetProfile()) return;
       await bind.sessionChangeResolution(
         sessionId: sessionId,
         display: display,
         width: width,
         height: height,
       );
-      _resetProfile();
     } catch (error) {
       _reportError('切换远端分辨率', error);
     }
@@ -291,9 +304,9 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
 
   Future<void> _setViewStyle(String value) async {
     try {
+      if (!await _resetProfile()) return;
       await bind.sessionSetViewStyle(sessionId: sessionId, value: value);
       ffi.canvasModel.updateViewStyle();
-      _resetProfile();
       if (mounted) setState(() => _viewStyle = value);
     } catch (error) {
       _reportError('设置屏幕比例', error);
@@ -305,9 +318,9 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
       final current =
           bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: 'i444');
       if (current == enabled) return;
+      if (!await _resetProfile()) return;
       await bind.sessionToggleOption(sessionId: sessionId, value: 'i444');
       await bind.sessionChangePreferCodec(sessionId: sessionId);
-      _resetProfile();
     } catch (error) {
       _reportError('切换真彩模式', error);
     }
@@ -630,7 +643,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                     ...getVirtualDisplayMenuChildren(
                       ffi,
                       widget.id,
-                      _resetProfile,
+                      _resetProfileAfterVirtualDisplayChange,
                     ),
                   ]),
                   if (ffi.ffiModel.keyboard &&
@@ -642,9 +655,9 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                         dense: true,
                         value: input.relativeMouseMode.value,
                         title: const Text('相对鼠标 · Ctrl+Alt 退出'),
-                        onChanged: (enabled) {
+                        onChanged: (enabled) async {
                           if (input.setRelativeMouseMode(enabled)) {
-                            _resetProfile();
+                            await _resetProfile();
                           } else {
                             showToast('相对鼠标切换失败，请检查当前会话');
                           }

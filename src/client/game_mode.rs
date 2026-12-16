@@ -112,6 +112,7 @@ impl<T: crate::ui_session_interface::InvokeUiSession> crate::ui_session_interfac
             return Some(login.game_fps.to_string());
         }
         let target = request.parse::<i32>().ok()?;
+        let options = login.game_options(target)?;
         let max_fps = login
             .features
             .as_ref()
@@ -126,7 +127,19 @@ impl<T: crate::ui_session_interface::InvokeUiSession> crate::ui_session_interfac
         if matches!(target, 4 | 144) && max_fps < 144 {
             return None;
         }
-        let options = login.game_options(target)?;
+        let restore_resolution = target == 0
+            && login.game_fps != 0
+            && login
+                .features
+                .as_ref()
+                .is_some_and(|features| features.custom_resolution);
+        if restore_resolution {
+            let mut misc = Misc::new();
+            misc.set_restore_display_resolution(super::RestoreDisplayResolution::new());
+            let mut message = Message::new();
+            message.set_misc(misc);
+            sender.send(Data::Message(message)).ok()?;
+        }
         let fps = options.custom_fps;
         let mut misc = Misc::new();
         misc.set_option(options);
@@ -255,5 +268,19 @@ mod tests {
             decoded.show_desktop_background.enum_value(),
             Ok(super::super::BoolOption::No)
         );
+    }
+
+    #[test]
+    fn restore_resolution_request_round_trips() {
+        use hbb_common::protobuf::Message as _;
+
+        let mut misc = super::super::Misc::new();
+        misc.set_restore_display_resolution(super::super::RestoreDisplayResolution::new());
+        let decoded =
+            super::super::Misc::parse_from_bytes(&misc.write_to_bytes().unwrap()).unwrap();
+        assert!(matches!(
+            decoded.union,
+            Some(super::super::misc::Union::RestoreDisplayResolution(_))
+        ));
     }
 }
