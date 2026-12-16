@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sqlite3
 import sys
 import tempfile
@@ -429,6 +430,45 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(status, 404)
         status, _, _ = self.srv.call("POST", "/api/register")
         self.assertEqual(status, 400)
+
+    def test_05_admin_create_user(self):
+        path = "/api/admin/users"
+        admin = self.login_admin()
+        password = secrets.token_urlsafe(16)
+        body = {"email": "  NewMember@QQ.COM ", "password": password}
+        self.assertEqual(self.srv.call("POST", path, body)[0], 401)
+        status, data, text = self.srv.call("POST", path, body, admin)
+        self.assertEqual(status, 201, data)
+        self.assertEqual(data["user"]["email"], "newmember@qq.com")
+        self.assertFalse(data["user"]["is_admin"])
+        self.assertNotIn(password, text)
+        self.assertNotIn("password_hash", data["user"])
+
+        status, login, _ = self.srv.call("POST", "/api/login", {
+            "username": "newmember@qq.com", "password": password,
+        })
+        self.assertEqual(status, 200, login)
+        body.update(email="newmember@gmail.com", is_admin=True)
+        self.assertEqual(self.srv.call("POST", path, body, login["access_token"])[0], 403)
+        status, created, _ = self.srv.call("POST", path, body, admin)
+        self.assertEqual(status, 201, created)
+        self.assertTrue(created["user"]["is_admin"])
+        self.assertNotEqual(created["user"]["username"], data["user"]["username"])
+        body.update(email="NEWMEMBER@qq.com")
+        self.assertEqual(self.srv.call("POST", path, body, admin)[0], 409)
+        _, listing, _ = self.srv.call("GET", path, token=admin)
+        roles = {u["email"]: u["is_admin"] for u in listing["users"]}
+        self.assertFalse(roles["newmember@qq.com"])
+        self.assertTrue(roles["newmember@gmail.com"])
+
+    def test_06_admin_create_user_rejects_invalid_fields(self):
+        admin = self.login_admin()
+        body = {"email": "invalidfields@gmail.com", "password": secrets.token_urlsafe(16)}
+        for invalid in ({"email": "bad@"}, {"email": "a@notqq.com"}, {"password": "short"},
+                        {"password": "x" * 129}, {"password": 12345678}, {"is_admin": "false"}):
+            with self.subTest(field=next(iter(invalid))):
+                status, data, _ = self.srv.call("POST", "/api/admin/users", {**body, **invalid}, admin)
+                self.assertEqual(status, 400, data)
 
 
 class PasswordAndTurnstileTest(unittest.TestCase):

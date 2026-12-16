@@ -19,7 +19,7 @@
 | 我的设备（仪表盘） | `/devices`（`/` 同页） | 当前账号的设备卡片网格：设备名、ID、在线状态点、最后在线时间；点击卡片可复制 ID / 查看连接说明；每 15 秒刷新 |
 | 地址簿 | `/ab` | 与客户端地址簿（`/api/ab/get`、`/api/ab`）同一份数据，支持添加、删除、复制 ID、连接说明 |
 | 账户 | `/account` | 头像 / 昵称 / 邮箱、修改密码、我的邀请码 |
-| 管理员 | `/admin` | 仅管理员可见：用户列表（禁用/启用、设为/取消管理员、重置密码）、设备总览、邀请码管理（生成、停用、删除） |
+| 管理员 | `/admin` | 仅管理员可见，可在用户列表添加用户、禁用/启用、设为/取消管理员、重置密码，查看设备总览和管理邀请码（生成、停用、删除） |
 
 响应式：≤900px 侧栏变为抽屉，≤860px 表格转为卡片，≤560px 单列布局，手机浏览器无横向滚动。
 
@@ -188,6 +188,7 @@ node tests/e2e_console.mjs \
 - `GET /api/console/devices`
 - `POST /api/account/profile`、`POST /api/account/password`、`GET /api/account/invite_codes`
 - `GET /api/admin/users`、`POST /api/admin/users/<id>/status`、`POST /api/admin/users/<id>/password`、`POST /api/admin/users/<id>/admin`
+- `POST /api/admin/users` 仅限管理员。提交 `email`、`password` 和可选布尔值 `is_admin`（默认 `false`）。沿用注册邮箱域名和密码长度限制，无需验证码或邀请码。成功返回 201 和用户信息，邮箱已占用返回 409。
 - `GET /api/admin/devices`
 - `GET|POST /api/admin/invite_codes`、`POST /api/admin/invite_codes/<code>/disable`、`DELETE /api/admin/invite_codes/<code>`
 

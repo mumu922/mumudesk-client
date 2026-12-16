@@ -1631,6 +1631,7 @@ async function renderAdmin(root) {
       countChip,
       h('span', { class: 'toolbar-spacer' }),
       h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => loadPane() }, icon('refresh', 14), '刷新'),
+      h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: openCreateUser }, icon('userPlus', 16), '添加用户'),
     );
     const table = h('table', { class: 'data-table' },
       h('thead', {}, h('tr', {}, ['用户', '邮箱', '设备数', '状态', '注册时间', '操作'].map((t) => h('th', {}, t)))),
@@ -1651,6 +1652,88 @@ async function renderAdmin(root) {
       tbody.replaceChildren(...list.map(buildUserRow));
     }
     fillUserRows();
+  }
+
+  function openCreateUser() {
+    const cfg = session.config || {};
+    const domains = Array.isArray(cfg.register_domains) && cfg.register_domains.length
+      ? cfg.register_domains
+      : ['gmail.com', 'qq.com'];
+    const minLen = Number(cfg.password_min_length) || 8;
+    const errBox = h('div', { class: 'alert alert-error', role: 'alert', hidden: true });
+    const emailInput = h('input', {
+      class: 'input input-icon-left', id: 'new-user-email', name: 'email', type: 'email',
+      autocomplete: 'off', placeholder: '请输入邮箱地址', maxlength: 254, required: true,
+    });
+    const pw = passwordInput({
+      id: 'new-user-password', name: 'password', autocomplete: 'new-password',
+      placeholder: `至少 ${minLen} 位`, required: true,
+    });
+    const role = h('select', { class: 'input', id: 'new-user-role', name: 'is_admin' },
+      h('option', { value: 'false' }, '普通用户'),
+      h('option', { value: 'true' }, '管理员'),
+    );
+    const form = h('form', {
+      id: 'new-user-form', class: 'modal-form', novalidate: true,
+      oninput: () => showAlert(errBox, ''), onsubmit: submit,
+    },
+      errBox,
+      h('div', { class: 'field' },
+        h('label', { class: 'field-label', for: emailInput.id }, '邮箱'),
+        h('div', { class: 'input-wrap' }, h('span', { class: 'input-icon' }, icon('mail', 18)), emailInput),
+        h('div', { class: 'field-hint' }, `仅支持 ${domains.join(' / ')} 邮箱`),
+      ),
+      h('div', { class: 'field' },
+        h('label', { class: 'field-label', for: pw.input.id }, '初始密码'),
+        h('div', { class: 'input-wrap' }, h('span', { class: 'input-icon' }, icon('lock', 18)), pw.input, pw.eye),
+      ),
+      h('div', { class: 'field' },
+        h('label', { class: 'field-label', for: role.id }, '用户角色'),
+        role,
+      ),
+    );
+    const submitBtn = h('button', { class: 'btn btn-primary', type: 'submit', form: form.id }, '确认添加');
+    const modal = openModal({
+      icon: 'userPlus',
+      title: '添加用户',
+      subtitle: '创建后，用户可直接使用邮箱和密码登录。',
+      body: form,
+      footer: [
+        h('button', { class: 'btn btn-outline', type: 'button', onclick: () => modal.close() }, '取消'),
+        submitBtn,
+      ],
+    });
+    emailInput.focus();
+
+    async function submit(event) {
+      event.preventDefault();
+      if (submitBtn.disabled) return;
+      const email = emailInput.value.trim().toLowerCase();
+      if (!isValidEmail(email) || !domainAllowed(email, domains)) {
+        showAlert(errBox, `请输入有效的 ${domains.join(' / ')} 邮箱地址`);
+        emailInput.focus();
+        return;
+      }
+      const password = pw.input.value;
+      const length = Array.from(password).length;
+      if (length < minLen || length > 128) {
+        showAlert(errBox, `密码长度应为 ${minLen}–128 位`);
+        pw.input.focus();
+        return;
+      }
+      setButtonBusy(submitBtn, true, '确认添加', '添加中…');
+      try {
+        await api('POST', '/api/admin/users', { email, password, is_admin: role.value === 'true' });
+        modal.close();
+        toast('用户已添加');
+        state.userSearch = '';
+        loadPane();
+      } catch (err) {
+        showAlert(errBox, errText(err));
+        setButtonBusy(submitBtn, false, '确认添加');
+        if (err.status === 409) emailInput.focus();
+      }
+    }
   }
 
   function buildUserRow(u) {

@@ -101,6 +101,7 @@ class Api:
             ("POST", r"/api/account/password", self.account_password),
             ("GET", r"/api/account/invite_codes", self.account_invite_codes),
             ("GET", r"/api/admin/users", self.admin_users),
+            ("POST", r"/api/admin/users", self.admin_user_create),
             ("POST", r"/api/admin/users/(\d+)/status", self.admin_user_status),
             ("POST", r"/api/admin/users/(\d+)/password", self.admin_user_password),
             ("POST", r"/api/admin/users/(\d+)/admin", self.admin_user_admin),
@@ -863,6 +864,41 @@ class Api:
                 for r in rows
             ]
             return json_response({"users": users, "server_time": now})
+        finally:
+            conn.close()
+
+    def admin_user_create(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            body = self._json(req)
+            email = normalize_email(body.get("email"))
+            password = body.get("password")
+            is_admin = body.get("is_admin", False)
+            self._validate_register_email(email)
+            if not isinstance(password, str) or not password:
+                raise ApiError(400, "请输入密码")
+            if len(password) < self.cfg.password_min_length:
+                raise ApiError(400, f"密码长度至少 {self.cfg.password_min_length} 位")
+            if len(password) > 128:
+                raise ApiError(400, "密码过长")
+            if not isinstance(is_admin, bool):
+                raise ApiError(400, "管理员选项无效")
+
+            password_hash = security.hash_password(password)
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if db.user_by_identifier(conn, email) is not None:
+                    raise ApiError(409, "该邮箱已被使用")
+                username = self._derive_username(conn, email)
+                now = db.now_ts()
+                cur = conn.execute(
+                    "INSERT INTO users(username, email, password_hash, is_admin, created_at, updated_at)"
+                    " VALUES(?,?,?,?,?,?)",
+                    (username, email, password_hash, is_admin, now, now),
+                )
+                user = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return json_response({"ok": True, "user": self._user_payload(user)}, 201)
         finally:
             conn.close()
 
