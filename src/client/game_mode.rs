@@ -10,6 +10,22 @@ impl LoginConfigHandler {
                 options.custom_image_quality = 50 << 8;
                 options.custom_fps = target;
             }
+            1 => {
+                options.image_quality = ImageQuality::Low.into();
+                options.custom_fps = 30;
+            }
+            2 => {
+                options.image_quality = ImageQuality::Balanced.into();
+                options.custom_fps = 30;
+            }
+            3 => {
+                options.image_quality = ImageQuality::Best.into();
+                options.custom_fps = 30;
+            }
+            4 => {
+                options.image_quality = ImageQuality::Low.into();
+                options.custom_fps = 120;
+            }
             0 if self.image_quality == "custom" => {
                 let quality = self.custom_image_quality.first().copied().unwrap_or(50);
                 options.custom_image_quality = quality.clamp(10, 2000) << 8;
@@ -25,14 +41,19 @@ impl LoginConfigHandler {
                     .get_image_quality_enum(&self.image_quality, false)
                     .unwrap_or(ImageQuality::Balanced)
                     .into();
-                options.custom_fps = 30;
+                options.custom_fps = self
+                    .options
+                    .get("custom-fps")
+                    .and_then(|value| value.parse().ok())
+                    .filter(|fps| (5..=120).contains(fps))
+                    .unwrap_or(30);
             }
             _ => return None,
         }
         Some(options)
     }
 
-    #[cfg(all(windows, feature = "flutter"))]
+    #[cfg(test)]
     pub(crate) fn cancel_game_mode(&mut self) {
         self.game_fps = 0;
     }
@@ -108,9 +129,30 @@ mod tests {
     fn game_exit_restores_standard_mode_and_native_fps() {
         let mut login = LoginConfigHandler::default();
         login.config.image_quality = "best".to_owned();
+        login
+            .config
+            .options
+            .insert("custom-fps".to_owned(), "48".to_owned());
         let restored = login.game_options(0).unwrap();
         assert_eq!(restored.image_quality.enum_value(), Ok(ImageQuality::Best));
         assert_eq!(restored.custom_image_quality, 0);
-        assert_eq!(restored.custom_fps, 30);
+        assert_eq!(restored.custom_fps, 48);
+    }
+
+    #[test]
+    fn game_presets_apply_supported_quality_and_fps_pairs() {
+        let login = LoginConfigHandler::default();
+        let presets = [
+            (1, ImageQuality::Low, 30),
+            (2, ImageQuality::Balanced, 30),
+            (3, ImageQuality::Best, 30),
+            (4, ImageQuality::Low, 120),
+        ];
+        for (preset, quality, fps) in presets {
+            let options = login.game_options(preset).unwrap();
+            assert_eq!(options.image_quality.enum_value(), Ok(quality));
+            assert_eq!(options.custom_fps, fps);
+            assert_eq!(options.custom_image_quality, 0);
+        }
     }
 }
