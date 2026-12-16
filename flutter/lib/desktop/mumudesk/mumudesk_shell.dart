@@ -560,6 +560,15 @@ class _MuMuWindowBar extends StatelessWidget {
             ),
           ),
           if (!kUseCompatibleUiMode) ...[
+            if (isWindows && appName == 'MuMuDesk')
+              _WindowActionButton(
+                icon: Icons.dashboard_customize_outlined,
+                tooltip: '切换到原生界面，查看完整功能和设置',
+                onTap: () {
+                  mumuSection.value = MuMuSection.tabs;
+                  mumuNativeLayout.value = true;
+                },
+              ),
             if (showMinimize)
               _WindowActionButton(
                 icon: Icons.remove_rounded,

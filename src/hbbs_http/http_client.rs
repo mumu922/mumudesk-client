@@ -13,7 +13,7 @@ use hbb_common::{
 use reqwest::{blocking::Client as SyncClient, Client as AsyncClient};
 
 macro_rules! configure_http_client {
-    ($builder:expr, $tls_type:expr, $danger_accept_invalid_cert:expr, $Client: ty) => {{
+    ($builder:expr, $tls_type:expr, $danger_accept_invalid_cert:expr, $fallback:expr) => {{
         // https://github.com/rustdesk/rustdesk/issues/11569
         // https://docs.rs/reqwest/latest/reqwest/struct.ClientBuilder.html#method.no_proxy
         let mut builder = $builder.no_proxy();
@@ -71,27 +71,33 @@ macro_rules! configure_http_client {
                                 }
                             }
                             builder = builder.proxy(p);
-                            builder.build().unwrap_or_else(|e| {
-                                info!("Failed to create a proxied client: {}", e);
-                                <$Client>::new()
-                            })
+                            match builder.build() {
+                                Ok(client) => client,
+                                Err(e) => {
+                                    info!("Failed to create a proxied client: {}", e);
+                                    $fallback
+                                }
+                            }
                         }
                         Err(e) => {
                             info!("Failed to set up proxy: {}", e);
-                            <$Client>::new()
+                            $fallback
                         }
                     }
                 }
                 Err(e) => {
                     info!("Failed to configure proxy: {}", e);
-                    <$Client>::new()
+                    $fallback
                 }
             }
         } else {
-            builder.build().unwrap_or_else(|e| {
-                info!("Failed to create a client: {}", e);
-                <$Client>::new()
-            })
+            match builder.build() {
+                Ok(client) => client,
+                Err(e) => {
+                    info!("Failed to create a client: {}", e);
+                    $fallback
+                }
+            }
         };
 
         client
@@ -100,7 +106,7 @@ macro_rules! configure_http_client {
 
 pub fn create_http_client(tls_type: TlsType, danger_accept_invalid_cert: bool) -> SyncClient {
     let builder = SyncClient::builder();
-    configure_http_client!(builder, tls_type, danger_accept_invalid_cert, SyncClient)
+    configure_http_client!(builder, tls_type, danger_accept_invalid_cert, SyncClient::new())
 }
 
 pub fn create_http_client_async(
@@ -108,7 +114,17 @@ pub fn create_http_client_async(
     danger_accept_invalid_cert: bool,
 ) -> AsyncClient {
     let builder = AsyncClient::builder();
-    configure_http_client!(builder, tls_type, danger_accept_invalid_cert, AsyncClient)
+    configure_http_client!(builder, tls_type, danger_accept_invalid_cert, AsyncClient::new())
+}
+
+pub fn create_mumudesk_account_client() -> ResultType<AsyncClient> {
+    // A 307/308 must not forward the registration password or authentication data.
+    let builder = AsyncClient::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none());
+    Ok(configure_http_client!(
+        builder, TlsType::Rustls, false, bail!("Could not create secure account client")
+    ))
 }
 
 pub fn get_url_for_tls<'a>(url: &'a str, proxy_conf: &'a Option<Socks5Server>) -> &'a str {

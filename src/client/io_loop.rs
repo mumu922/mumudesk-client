@@ -2646,6 +2646,12 @@ impl<T: InvokeUiSession> Remote<T> {
 
     async fn handle_back_notification(&mut self, notification: BackNotification) -> bool {
         match notification.union {
+            #[cfg(all(windows, feature = "flutter"))]
+            Some(back_notification::Union::GamepadReady(ready)) => {
+                self.handler.msgbox(
+                    "mumudesk-gamepad", "", if ready { "ready" } else { "failed" }, "",
+                );
+            }
             Some(back_notification::Union::BlockInputState(state)) => {
                 self.handle_back_msg_block_input(
                     state.enum_value_or(back_notification::BlockInputState::BlkStateUnknown),

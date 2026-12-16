@@ -993,6 +993,10 @@ impl InvokeUiSession for FlutterHandler {
     fn on_connected(&self, _conn_type: ConnType) {}
 
     fn msgbox(&self, msgtype: &str, title: &str, text: &str, link: &str, retry: bool) {
+        if msgtype == "mumudesk-gamepad" {
+            self.push_event("mumudesk_gamepad", &[("state", text)], &[]);
+            return;
+        }
         if msgtype == "custom-error-trusted-device" {
             const ERROR_DURATION_MS: u32 = 10_000;
             self.push_event(
@@ -1949,6 +1953,48 @@ fn session_send_touch_event(
     }
 }
 
+fn parse_pen_event(value: &serde_json::Value) -> Option<PenEvent> {
+    use pen_event::Phase;
+    let (phase, x, y, pressure, tilt_x, tilt_y, eraser, barrel) =
+        serde_json::from_value::<(u8, i32, i32, u16, i8, i8, bool, bool)>(value.clone()).ok()?;
+    let phase = match phase {
+        1 => Phase::DOWN,
+        2 => Phase::MOVE,
+        3 => Phase::UP,
+        4 => Phase::CANCEL,
+        _ => return None,
+    };
+    Some(PenEvent {
+        phase: phase.into(),
+        x,
+        y,
+        pressure: pressure.min(1024).into(),
+        tilt_x: tilt_x.clamp(-90, 90).into(),
+        tilt_y: tilt_y.clamp(-90, 90).into(),
+        eraser,
+        barrel,
+        ..Default::default()
+    })
+}
+
+fn parse_gamepad_event(value: &serde_json::Value) -> Option<GamepadEvent> {
+    let (active, buttons, lt, rt, lx, ly, rx, ry) = serde_json::from_value::<
+        (bool, u16, u8, u8, i16, i16, i16, i16),
+    >(value.clone())
+    .ok()?;
+    Some(GamepadEvent {
+        active,
+        buttons: buttons.into(),
+        left_trigger: lt.into(),
+        right_trigger: rt.into(),
+        thumb_lx: lx.into(),
+        thumb_ly: ly.into(),
+        thumb_rx: rx.into(),
+        thumb_ry: ry.into(),
+        ..Default::default()
+    })
+}
+
 pub fn session_send_pointer(session_id: SessionID, msg: String) {
     if let Ok(m) = serde_json::from_str::<HashMap<String, serde_json::Value>>(&msg) {
         let alt = m.get("alt").is_some();
@@ -1958,10 +2004,95 @@ pub fn session_send_pointer(session_id: SessionID, msg: String) {
         match (m.get("k"), m.get("v")) {
             (Some(k), Some(v)) => match k.as_str() {
                 Some("touch") => session_send_touch_event(session_id, v, alt, ctrl, shift, command),
+                Some(kind @ ("pen" | "gamepad")) => {
+                    let Some(session) = sessions::get_session_by_session_id(&session_id) else {
+                        return;
+                    };
+                    if !session.is_default() {
+                        return;
+                    }
+                    let mut event = PointerDeviceEvent::new();
+                    if kind == "pen" {
+                        let Some(pen) = parse_pen_event(v) else { return };
+                        event.set_pen_event(pen);
+                    } else {
+                        let Some(pad) = parse_gamepad_event(v) else { return };
+                        event.set_gamepad_event(pad);
+                    }
+                    send_pointer_device_event(event, alt, ctrl, shift, command, &*session);
+                }
                 _ => {}
             },
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod mumudesk_device_tests {
+    use super::*;
+    use hbb_common::tokio::sync::mpsc;
+
+    #[test]
+    fn stylus_preserves_negative_monitor_coordinates_and_limits_pressure() {
+        let pen = parse_pen_event(&json!([1, -1600, 215, 1945, -100, 95, true, false])).unwrap();
+        assert_eq!(pen.phase.enum_value().unwrap(), pen_event::Phase::DOWN);
+        assert_eq!((pen.x, pen.y, pen.pressure), (-1600, 215, 1024));
+        assert_eq!((pen.tilt_x, pen.tilt_y), (-90, 90));
+        assert!(pen.eraser && !pen.barrel);
+        assert!(parse_pen_event(&json!([0, 1, 2, 90, 0, 0, false, true])).is_none());
+        assert!(parse_pen_event(&json!([1, 1, 2])).is_none());
+    }
+
+    #[test]
+    fn gamepad_report_keeps_analog_values_and_checks_axis_width() {
+        let pad = parse_gamepad_event(&json!([true, 4096, 127, 255, -32768, 10, 7, 32767])).unwrap();
+        assert_eq!((pad.thumb_lx, pad.thumb_ry), (-32768, 32767));
+        assert_eq!((pad.buttons, pad.left_trigger, pad.right_trigger), (4096, 127, 255));
+        assert!(parse_gamepad_event(&json!([true, 0, 0, 0, 0, 0, 0, 32768])).is_none());
+    }
+
+    #[test]
+    fn default_terminal_and_explicit_cmd_use_distinct_shell_choices() {
+        let session = FlutterSession::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        *session.sender.write().unwrap() = Some(tx);
+        session.open_terminal(1, 24, 80);
+        session.open_terminal_with_shell(2, 32, 90, true);
+        for (id, cmd) in [(1, false), (2, true)] {
+            let Data::Message(message) = rx.try_recv().unwrap() else {
+                panic!("Expected a terminal message");
+            };
+            let open = message.terminal_action().open();
+            assert_eq!((open.terminal_id, open.windows_cmd), (id, cmd));
+        }
+    }
+
+    #[test]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn service_ports_are_loopback_only_and_not_saved_as_user_mappings() {
+        let session = FlutterSession::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        *session.sender.write().unwrap() = Some(tx);
+        assert!(session.open_local_service("usbip").is_none());
+        session.lc.write().unwrap().conn_type = ConnType::PORT_FORWARD;
+        for invalid in ["ssh:0", "ssh:65536", "ssh:host:22", "other"] {
+            assert!(session.open_local_service(invalid).is_none());
+        }
+        for (service, expected) in [("ssh:2222", 2222), ("usbip", 3240)] {
+            let port = session.open_local_service(service).unwrap();
+            let Data::AddPortForward(target, Some(listener)) = rx.try_recv().unwrap() else {
+                panic!("Expected a temporary listener");
+            };
+            assert_eq!(target, (i32::from(port), "127.0.0.1".to_owned(), expected));
+            let addr = listener.local_addr().unwrap();
+            assert!(addr.ip().is_loopback());
+            assert_eq!(addr.port(), port);
+            assert!(std::net::TcpListener::bind(addr).is_err());
+            session.close_local_service(port);
+            assert!(matches!(rx.try_recv(), Ok(Data::RemovePortForward(p)) if p == -i32::from(port)));
+        }
+        assert!(session.lc.read().unwrap().port_forwards.is_empty());
     }
 }
 

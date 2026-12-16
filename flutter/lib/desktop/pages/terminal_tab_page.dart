@@ -78,6 +78,7 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
     tabController.add(_createTerminalTab(
       peerId: params['id'],
       terminalId: terminalId,
+      windowsCmd: params['windowsCmd'] == true,
       password: params['password'],
       loginMethod: params['loginMethod'] ?? '',
       isSharedPassword: params['isSharedPassword'],
@@ -89,6 +90,7 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
   TabInfo _createTerminalTab({
     required String peerId,
     required int terminalId,
+    bool windowsCmd = false,
     String? password,
     String loginMethod = '',
     bool? isSharedPassword,
@@ -106,7 +108,7 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
     );
     return TabInfo(
       key: tabKey,
-      label: tabLabel,
+      label: windowsCmd ? '$tabLabel · CMD' : tabLabel,
       selectedIcon: selectedIcon,
       unselectedIcon: unselectedIcon,
       onTabCloseButton: () => _closeTab(tabKey),
@@ -114,6 +116,7 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
         key: ValueKey(tabKey),
         id: peerId,
         terminalId: terminalId,
+        windowsCmd: windowsCmd,
         tabKey: tabKey,
         password: password,
         loginMethod: loginMethod,
@@ -505,8 +508,6 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
 
     rustDeskWinManager.setMethodHandler((call, fromWindowId) async {
-      print(
-          "[Remote Terminal] call ${call.method} with args ${call.arguments} from window $fromWindowId");
       if (call.method == kWindowEventNewTerminal) {
         final args = jsonDecode(call.arguments);
         final id = args['id'];
@@ -516,6 +517,7 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
         tabController.add(_createTerminalTab(
           peerId: id,
           terminalId: terminalId,
+          windowsCmd: args['windowsCmd'] == true,
           password: args['password'],
           loginMethod: args['loginMethod'] ?? '',
           isSharedPassword: args['isSharedPassword'],
@@ -699,7 +701,7 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
     return false;
   }
 
-  void _addNewTerminal(String peerId, {int? terminalId}) {
+  void _addNewTerminal(String peerId, {int? terminalId, bool windowsCmd = false}) {
     // Find first tab for this peer to get connection parameters
     final firstTab = tabController.state.value.tabs.firstWhere(
       (tab) {
@@ -716,6 +718,7 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
       tabController.add(_createTerminalTab(
         peerId: peerId,
         terminalId: newTerminalId,
+        windowsCmd: windowsCmd,
         password: page.password,
         loginMethod: page.loginMethod,
         isSharedPassword: page.isSharedPassword,
@@ -725,12 +728,12 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
     }
   }
 
-  void _addNewTerminalForCurrentPeer({int? terminalId}) {
+  void _addNewTerminalForCurrentPeer({int? terminalId, bool windowsCmd = false}) {
     final currentTab = tabController.state.value.selectedTabInfo;
     final parsed = _parseTabKey(currentTab.key);
     if (parsed == null) return;
     final (peerId, _) = parsed;
-    _addNewTerminal(peerId, terminalId: terminalId);
+    _addNewTerminal(peerId, terminalId: terminalId, windowsCmd: windowsCmd);
   }
 
   @override
@@ -740,7 +743,15 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
         body: DesktopTab(
           controller: tabController,
           onWindowCloseButton: handleWindowCloseButton,
-          tail: _buildAddButton(),
+          tail: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (isWindows && appName == 'MuMuDesk' && !isTerminalMenuHidden())
+              ActionIcon(
+                message: '新建 Windows CMD',
+                icon: Icons.terminal_rounded,
+                onTap: () => _addNewTerminalForCurrentPeer(windowsCmd: true),
+              ),
+            _buildAddButton(),
+          ]),
           selectedBorderColor: MyTheme.accent,
           labelGetter: DesktopTab.tablabelGetter,
           tabMenuBuilder: (key) {

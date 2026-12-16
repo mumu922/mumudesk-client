@@ -21,13 +21,11 @@ class PortForwardTabPage extends StatefulWidget {
 
 class _PortForwardTabPageState extends State<PortForwardTabPage> {
   late final DesktopTabController tabController;
-  late final bool isRDP;
 
   static const IconData selectedIcon = Icons.forward_sharp;
   static const IconData unselectedIcon = Icons.forward_outlined;
 
   _PortForwardTabPageState(Map<String, dynamic> params) {
-    isRDP = params['isRDP'];
     tabController =
         Get.put(DesktopTabController(tabType: DesktopTabType.portForward));
     tabController.onSelected = (id) {
@@ -35,19 +33,34 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
           .setTitle(getWindowNameWithId(id));
     };
     tabController.onRemoved = (_, id) => onRemoveId(id);
+    _open(params);
+  }
+
+  void _open(Map<String, dynamic> params) {
+    final id = params['id'] as String;
+    final isRDP = params['isRDP'] == true;
+    final tabKey = isRDP ? 'rdp:$id' : id;
+    final service = params['service'] as String? ?? 'tcp';
+    final current = tabController.widget(tabKey);
+    if (current is PortForwardPage) {
+      tabController.jumpToByKey(tabKey);
+      current.service.value = service;
+      return;
+    }
     tabController.add(TabInfo(
-        key: params['id'],
-        label: params['id'],
+        key: tabKey,
+        label: isRDP ? '$id · RDP' : id,
         selectedIcon: selectedIcon,
         unselectedIcon: unselectedIcon,
         page: PortForwardPage(
-          key: ValueKey(params['id']),
-          id: params['id'],
+          key: ValueKey(tabKey),
+          id: id,
           password: params['password'],
           loginMethod: params['loginMethod'] ?? '',
           isSharedPassword: params['isSharedPassword'],
           tabController: tabController,
           isRDP: isRDP,
+          initialService: service,
           forceRelay: params['forceRelay'],
           connToken: params['connToken'],
         )));
@@ -58,35 +71,9 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
     super.initState();
 
     rustDeskWinManager.setMethodHandler((call, fromWindowId) async {
-      debugPrint(
-          "[Port Forward] call ${call.method} with args ${call.arguments} from window $fromWindowId");
-      // for simplify, just replace connectionId
       if (call.method == kWindowEventNewPortForward) {
-        final args = jsonDecode(call.arguments);
-        final id = args['id'];
-        final isRDP = args['isRDP'];
         windowOnTop(windowId());
-        if (tabController.state.value.tabs.indexWhere((e) => e.key == id) >=
-            0) {
-          debugPrint("port forward $id exists");
-          return;
-        }
-        tabController.add(TabInfo(
-            key: id,
-            label: id,
-            selectedIcon: selectedIcon,
-            unselectedIcon: unselectedIcon,
-            page: PortForwardPage(
-              key: ValueKey(args['id']),
-              id: id,
-              password: args['password'],
-              loginMethod: args['loginMethod'] ?? '',
-              isSharedPassword: args['isSharedPassword'],
-              isRDP: isRDP,
-              tabController: tabController,
-              forceRelay: args['forceRelay'],
-              connToken: args['connToken'],
-            )));
+        _open(jsonDecode(call.arguments));
       } else if (call.method == "onDestroy") {
         tabController.clear();
       } else if (call.method == kWindowActionRebuild) {
@@ -110,7 +97,9 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
         },
         tail: AddButton(),
         selectedBorderColor: MyTheme.accent,
-        labelGetter: DesktopTab.tablabelGetter,
+        labelGetter: (key) => key.startsWith('rdp:')
+            ? '${DesktopTab.tablabelGetter(key.substring(4)).value} · RDP'.obs
+            : DesktopTab.tablabelGetter(key),
       ),
     );
     final tabWidget = isLinux

@@ -7,6 +7,10 @@ Compatible with the endpoints the MuMuDesk client already uses:
   POST /api/logout
   POST /api/ab/get
   POST /api/ab
+  POST /api/ab/vault/get
+  POST /api/ab/vault
+  POST /api/client/register/send_code
+  POST /api/client/register
   POST /api/sysinfo
   POST /api/heartbeat
   POST /api/devices/deploy
@@ -14,7 +18,9 @@ Compatible with the endpoints the MuMuDesk client already uses:
 
 from __future__ import annotations
 
+import base64
 import collections
+import hashlib
 import hmac
 import json
 import logging
@@ -90,12 +96,16 @@ class Api:
             ("POST", r"/api/logout", self.logout),
             ("POST", r"/api/ab/get", self.ab_get),
             ("POST", r"/api/ab", self.ab_set),
+            ("POST", r"/api/ab/vault/get", self.vault_get),
+            ("POST", r"/api/ab/vault", self.vault_set),
             ("POST", r"/api/sysinfo", self.sysinfo),
             ("POST", r"/api/heartbeat", self.heartbeat),
             ("POST", r"/api/devices/deploy", self.devices_deploy),
             ("POST", r"/api/register/send_code", self.register_send_code),
             ("POST", r"/api/register/code", self.register_send_code),
             ("POST", r"/api/register", self.register),
+            ("POST", r"/api/client/register/send_code", self.register_send_code),
+            ("POST", r"/api/client/register", self.register),
             ("GET", r"/api/console/devices", self.console_devices),
             ("POST", r"/api/account/profile", self.account_profile),
             ("POST", r"/api/account/password", self.account_password),
@@ -144,7 +154,7 @@ class Api:
             raise ApiError(413, "请求体过大")
         try:
             data = json.loads(req.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, RecursionError):
             raise ApiError(400, "请求格式错误")
         if not isinstance(data, dict):
             raise ApiError(400, "请求格式错误")
@@ -448,21 +458,29 @@ class Api:
             peers.append({"id": str(device_id).strip(), "alias": alias})
         return json.dumps({"peers": peers, "tags": [], "tag_colors": "{}"}, ensure_ascii=False, separators=(",", ":"))
 
+    @staticmethod
+    def _book_etag(data: Optional[str]) -> str:
+        return '"' + hashlib.sha256((data or "").encode("utf-8")).hexdigest() + '"'
+
+    def _book_for(self, conn, user_id: int) -> Optional[str]:
+        row = conn.execute("SELECT data FROM address_books WHERE user_id = ?", (user_id,)).fetchone()
+        return self._address_book_data(row["data"]) if row and row["data"] else None
+
     def ab_get(self, req: Request) -> Response:
         conn = self._db()
         try:
             user = self._auth(conn, req)
-            row = conn.execute(
-                "SELECT data FROM address_books WHERE user_id = ?", (user["id"],)
-            ).fetchone()
-            if row is None or not row["data"]:
-                return Response(status=200, body=b"null", content_type="application/json; charset=utf-8")
-            return json_response({"data": self._address_book_data(row["data"]), "licensed_devices": 0})
+            data = self._book_for(conn, user["id"])
+            response = json_response({"data": data, "licensed_devices": 0} if data else None)
+            response.headers["ETag"] = self._book_etag(data)
+            return response
         finally:
             conn.close()
 
     def ab_set(self, req: Request) -> Response:
         body = self._json(req)
+        if "data" not in body:
+            raise ApiError(400, "缺少地址簿数据")
         data = body.get("data")
         if data is not None:
             if not isinstance(data, str):
@@ -473,6 +491,10 @@ class Api:
         conn = self._db()
         try:
             user = self._auth(conn, req)
+            conn.execute("BEGIN IMMEDIATE")
+            expected = req.headers.get("if-match")
+            if expected is not None and expected != self._book_etag(self._book_for(conn, user["id"])):
+                raise ApiError(412, "地址簿已在其他设备更新，请刷新后重试")
             now = db.now_ts()
             if data is None or data == "":
                 conn.execute("DELETE FROM address_books WHERE user_id = ?", (user["id"],))
@@ -482,8 +504,94 @@ class Api:
                     " ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
                     (user["id"], data, now),
                 )
+            # Remove ciphertext in the same transaction, including deletions by older clients.
+            vault = self._vault_for(conn, user["id"])
+            if vault:
+                entries = vault["vault"]["entries"]
+                ids = self._book_ids(data)
+                if entries.keys() - ids:
+                    vault["vault"]["entries"] = {key: value for key, value in entries.items() if key in ids}
+                    self._write_vault(conn, user["id"], vault["vault"])
             conn.commit()
-            return json_response({"ok": True})
+            response = json_response({"ok": True})
+            response.headers["ETag"] = self._book_etag(data)
+            return response
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _book_ids(data: Optional[str]) -> set[str]:
+        return {peer["id"] for peer in json.loads(data)["peers"]} if data else set()
+
+    @staticmethod
+    def _vault_for(conn, user_id: int) -> Optional[Dict[str, Any]]:
+        row = conn.execute(
+            "SELECT revision, vault FROM address_book_vaults WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        return {"revision": row["revision"], "vault": json.loads(row["vault"])} if row else None
+
+    @staticmethod
+    def _validate_vault(vault: Any, ids: set[str]) -> None:
+        def field_size(value: Any) -> int:
+            if not isinstance(value, str):
+                return 0
+            try:
+                return len(base64.b64decode(value, validate=True))
+            except ValueError:
+                return 0
+
+        if (not isinstance(vault, dict) or set(vault) != {"version", "salt", "check", "entries"}
+                or type(vault["version"]) is not int or vault["version"] != 1
+                or field_size(vault["salt"]) != 16 or field_size(vault["check"]) != 48
+                or not isinstance(vault["entries"], dict)):
+            raise ApiError(400, "加密同步数据格式错误")
+        for device_id, ciphertext in vault["entries"].items():
+            if device_id not in ids:
+                raise ApiError(409, "地址簿已更改，请刷新后重试")
+            # 24-byte nonce, up to 1280 UTF-16 code units encoded as UTF-8, 16-byte tag.
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{6,16}", device_id) or not 40 < field_size(ciphertext) <= 3880:
+                raise ApiError(400, "设备密文格式错误")
+
+    @staticmethod
+    def _write_vault(conn, user_id: int, vault: Dict[str, Any]) -> str:
+        revision = secrets.token_hex(16)
+        conn.execute(
+            "INSERT INTO address_book_vaults(user_id, revision, vault) VALUES(?,?,?)"
+            " ON CONFLICT(user_id) DO UPDATE SET revision = excluded.revision, vault = excluded.vault",
+            (user_id, revision, json.dumps(vault, separators=(",", ":"))),
+        )
+        return revision
+
+    def vault_get(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            return json_response(self._vault_for(conn, user["id"]) or {"revision": None, "vault": None})
+        finally:
+            conn.close()
+
+    def vault_set(self, req: Request) -> Response:
+        body = self._json(req)
+        conn = self._db()
+        try:
+            user_id = self._auth(conn, req)["id"]
+            if set(body) != {"revision", "vault"}:
+                raise ApiError(400, "缺少同步版本或加密数据")
+            conn.execute("BEGIN IMMEDIATE")
+            current = self._vault_for(conn, user_id)
+            if body["revision"] != (current["revision"] if current else None):
+                raise ApiError(409, "其他设备已更新密码，请刷新后重试")
+            vault = body["vault"]
+            if vault is None:
+                conn.execute("DELETE FROM address_book_vaults WHERE user_id = ?", (user_id,))
+                revision = None
+            else:
+                self._validate_vault(vault, self._book_ids(self._book_for(conn, user_id)))
+                if current and (vault["salt"], vault["check"]) != (current["vault"]["salt"], current["vault"]["check"]):
+                    raise ApiError(409, "同步口令已更改，请重新解锁")
+                revision = self._write_vault(conn, user_id, vault)
+            conn.commit()
+            return json_response({"ok": True, "revision": revision})
         finally:
             conn.close()
 
@@ -600,18 +708,23 @@ class Api:
 
     def register_send_code(self, req: Request) -> Response:
         body = self._json(req)
+        client = req.path == "/api/client/register/send_code"
+        if client and (set(body) != {"email"} or not isinstance(body["email"], str)):
+            raise ApiError(400, "邮箱参数错误")
         email = normalize_email(body.get("email"))
         self._validate_register_email(email)
-        token = self._turnstile_token(body)
-        if turnstile.turnstile_required(self.cfg) and not turnstile.verify_turnstile(self.cfg, token, req.client_ip):
-            raise ApiError(400, "人机验证失败，请刷新后重试")
+        if not client and turnstile.turnstile_required(self.cfg):
+            if not turnstile.verify_turnstile(self.cfg, self._turnstile_token(body), req.client_ip):
+                raise ApiError(400, "人机验证失败，请刷新后重试")
         conn = self._db()
         try:
+            # Serialize cooldown checks with issuing the code across both registration forms.
+            conn.execute("BEGIN IMMEDIATE")
             if db.user_by_email(conn, email) is not None:
                 raise ApiError(409, "该邮箱已注册，请直接登录")
             now = db.now_ts()
             last = conn.execute(
-                "SELECT created_at FROM email_codes WHERE email = ? AND purpose = 'register'"
+                "SELECT created_at FROM email_codes WHERE email = ? AND purpose IN ('register','client-register')"
                 " ORDER BY id DESC LIMIT 1",
                 (email,),
             ).fetchone()
@@ -628,14 +741,15 @@ class Api:
             code = security.new_email_code()
             salt = secrets.token_hex(8)
             conn.execute(
-                "UPDATE email_codes SET consumed = 1 WHERE email = ? AND purpose = 'register' AND consumed = 0",
+                "UPDATE email_codes SET consumed = 1 WHERE email = ?"
+                " AND purpose IN ('register','client-register') AND consumed = 0",
                 (email,),
             )
             conn.execute(
                 "INSERT INTO email_codes(email, purpose, salt, code_hash, expires_at, ip, created_at)"
                 " VALUES(?,?,?,?,?,?,?)",
                 (
-                    email, "register", salt, security.hash_email_code(salt, email, code),
+                    email, "client-register" if client else "register", salt, security.hash_email_code(salt, email, code),
                     now + self.cfg.email_code_ttl, req.client_ip, now,
                 ),
             )
@@ -647,12 +761,16 @@ class Api:
         except mailer.MailError:
             raise ApiError(503, "验证码邮件发送失败，请稍后重试")
         payload: Dict[str, Any] = {"ok": True, "expires_in": self.cfg.email_code_ttl}
-        if self.cfg.dev_mode and not mailer.smtp_configured(self.cfg):
+        if not client and self.cfg.dev_mode and not mailer.smtp_configured(self.cfg):
             payload["dev_code"] = code
         return json_response(payload)
 
     def register(self, req: Request) -> Response:
         body = self._json(req)
+        client = req.path == "/api/client/register"
+        if client and (set(body) != {"email", "code", "password", "invite_code"}
+                       or any(not isinstance(value, str) for value in body.values())):
+            raise ApiError(400, "注册参数错误")
         email = normalize_email(body.get("email"))
         code = str(body.get("code") or "").strip()
         password = str(body.get("password") or "")
@@ -676,9 +794,9 @@ class Api:
                 raise ApiError(409, "该邮箱已注册，请直接登录")
             now = db.now_ts()
             code_row = conn.execute(
-                "SELECT * FROM email_codes WHERE email = ? AND purpose = 'register' AND consumed = 0"
+                "SELECT * FROM email_codes WHERE email = ? AND purpose = ? AND consumed = 0"
                 " ORDER BY id DESC LIMIT 1",
-                (email,),
+                (email, "client-register" if client else "register"),
             ).fetchone()
             if code_row is None:
                 raise ApiError(400, "请先获取邮箱验证码")
@@ -696,9 +814,9 @@ class Api:
                 suffix = f"，还可重试 {remaining} 次" if remaining > 0 else "，请重新获取"
                 raise ApiError(400, f"验证码不正确{suffix}")
 
-            token = self._turnstile_token(body)
-            if turnstile.turnstile_required(self.cfg) and not turnstile.verify_turnstile(self.cfg, token, req.client_ip):
-                raise ApiError(400, "人机验证失败，请刷新后重试")
+            if not client and turnstile.turnstile_required(self.cfg):
+                if not turnstile.verify_turnstile(self.cfg, self._turnstile_token(body), req.client_ip):
+                    raise ApiError(400, "人机验证失败，请刷新后重试")
 
             invite = conn.execute(
                 "SELECT * FROM invite_codes WHERE code = ? COLLATE NOCASE", (invite_code,)
@@ -725,16 +843,19 @@ class Api:
             password_hash = security.hash_password(password)
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                now = db.now_ts()
                 cur = conn.execute(
                     "UPDATE invite_codes SET used_count = used_count + 1"
-                    " WHERE code = ? COLLATE NOCASE AND disabled = 0 AND used_count < max_uses",
-                    (invite_code,),
+                    " WHERE code = ? COLLATE NOCASE AND disabled = 0 AND used_count < max_uses"
+                    " AND (expires_at IS NULL OR expires_at > ?)",
+                    (invite_code, now),
                 )
                 if cur.rowcount != 1:
                     raise ApiError(400, "邀请码无效、已停用或已用完")
                 cur = conn.execute(
-                    "UPDATE email_codes SET consumed = 1 WHERE id = ? AND consumed = 0",
-                    (code_row["id"],),
+                    "UPDATE email_codes SET consumed = 1 WHERE id = ? AND consumed = 0"
+                    " AND expires_at > ? AND attempts < ?",
+                    (code_row["id"], now, self.cfg.email_code_max_attempts),
                 )
                 if cur.rowcount != 1:
                     raise ApiError(400, "验证码已被使用，请重新获取")

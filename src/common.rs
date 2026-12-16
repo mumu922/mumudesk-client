@@ -1871,10 +1871,14 @@ async fn get_http_response_async(
     danger_accept_invalid_cert: Option<bool>,
     original_danger_accept_invalid_cert: Option<bool>,
 ) -> ResultType<reqwest::Response> {
-    let http_client = create_http_client_async(
-        tls_type.unwrap_or(TlsType::Rustls),
-        danger_accept_invalid_cert.unwrap_or(false),
-    );
+    let http_client = if is_mumudesk_account_api(url) {
+        crate::hbbs_http::create_mumudesk_account_client()?
+    } else {
+        create_http_client_async(
+            tls_type.unwrap_or(TlsType::Rustls),
+            danger_accept_invalid_cert.unwrap_or(false),
+        )
+    };
     let normalized_method = method.to_ascii_lowercase();
     let mut http_client = match normalized_method.as_str() {
         "get" => http_client.get(url),
@@ -1964,6 +1968,13 @@ async fn get_http_response_async(
     }
 }
 
+// Account writes (including mail delivery) cannot be replayed on ambiguous
+// transport failures. Never relax certificate checks for this HTTPS service.
+fn is_mumudesk_account_api(url: &str) -> bool {
+    url.strip_prefix(crate::mumudesk::API)
+        .is_some_and(|path| path.starts_with("/api/"))
+}
+
 /// Returns (status_code, json_string) so the caller can inspect the status
 /// without re-parsing the serialized JSON.
 async fn http_request_http(
@@ -1974,8 +1985,11 @@ async fn http_request_http(
 ) -> ResultType<(u16, String)> {
     let proxy_conf = Config::get_socks();
     let tls_url = get_url_for_tls(url, &proxy_conf);
-    let tls_type = get_cached_tls_type(tls_url);
-    let danger_accept_invalid_cert = get_cached_tls_accept_invalid_cert(tls_url);
+    let (tls_type, danger_accept_invalid_cert) = if is_mumudesk_account_api(url) {
+        (Some(TlsType::Rustls), Some(false))
+    } else {
+        (get_cached_tls_type(tls_url), get_cached_tls_accept_invalid_cert(tls_url))
+    };
     let response = get_http_response_async(
         url,
         tls_url,
@@ -2016,6 +2030,11 @@ pub async fn http_request_sync(
     body: Option<String>,
     header: String,
 ) -> ResultType<String> {
+    if is_mumudesk_account_api(&url) {
+        return http_request_http(&url, &method, body, &header)
+            .await
+            .map(|(_, json)| json);
+    }
     with_tcp_proxy_fallback(
         &url,
         &method,
@@ -3293,6 +3312,14 @@ mod tests {
         assert!(!is_public("hello-rustdesk.com"));
         assert!(!is_public("api.rustdesk.com.evil.test"));
         assert!(!is_public("https://rustdesk.com@evil.test"));
+    }
+
+    #[test]
+    fn mumudesk_account_api_only_matches_the_fixed_https_origin() {
+        assert!(is_mumudesk_account_api(&format!("{}/api/client/register", crate::mumudesk::API)));
+        assert!(is_mumudesk_account_api(&format!("{}/api/ab/vault", crate::mumudesk::API)));
+        assert!(!is_mumudesk_account_api(&format!("{}.example/api/login", crate::mumudesk::API)));
+        assert!(!is_mumudesk_account_api("https://example.org/api/login"));
     }
 
     #[test]

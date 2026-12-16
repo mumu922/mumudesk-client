@@ -17,6 +17,7 @@ class TerminalPage extends StatefulWidget {
     required this.tabController,
     required this.isSharedPassword,
     required this.terminalId,
+    this.windowsCmd = false,
     required this.tabKey,
     this.forceRelay,
     this.connToken,
@@ -33,6 +34,7 @@ class TerminalPage extends StatefulWidget {
   final ValueChanged<String>? onClipboardWriteBlocked;
   final ValueChanged<String>? onClipboardWriteSucceeded;
   final int terminalId;
+  final bool windowsCmd;
 
   /// Tab key for focus management, passed from parent to avoid duplicate construction
   final String tabKey;
@@ -77,7 +79,7 @@ class _TerminalPageState extends State<TerminalPage>
     );
 
     // Create terminal model with specific terminal ID
-    _terminalModel = TerminalModel(_ffi, widget.terminalId);
+    _terminalModel = TerminalModel(_ffi, widget.terminalId, widget.windowsCmd);
     _terminalModel.onClipboardWriteBlocked = widget.onClipboardWriteBlocked;
     _terminalModel.onClipboardWriteSucceeded = widget.onClipboardWriteSucceeded;
     debugPrint(

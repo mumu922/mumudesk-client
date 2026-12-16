@@ -7,6 +7,7 @@ Run:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -21,12 +22,14 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 from app import bootstrap, create_server  # noqa: E402
-from mumudesk import db, security, turnstile  # noqa: E402
+from mumudesk import db, mailer, security, turnstile  # noqa: E402
 from mumudesk.config import Config  # noqa: E402
 from migrate import run_migration  # noqa: E402
 
@@ -55,7 +58,7 @@ class ServerHarness:
         self.httpd.shutdown()
         self.httpd.server_close()
 
-    def call(self, method: str, path: str, body=None, token: str | None = None):
+    def call(self, method: str, path: str, body=None, token: str | None = None, *, if_match=None):
         url = self.base + path
         data = None
         headers = {}
@@ -64,6 +67,8 @@ class ServerHarness:
             headers["Content-Type"] = "application/json"
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        if if_match is not None:
+            headers["If-Match"] = if_match
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
@@ -475,6 +480,102 @@ class ApiFlowTest(unittest.TestCase):
             with self.subTest(field=next(iter(invalid))):
                 status, data, _ = self.srv.call("POST", "/api/admin/users", {**body, **invalid}, admin)
                 self.assertEqual(status, 400, data)
+
+
+    def test_07_native_registration_and_web_verification_are_separate(self):
+        admin = self.login_admin()
+        _, data, _ = self.srv.call("POST", "/api/admin/invite_codes", {"max_uses": 1}, admin)
+        invite = data["codes"][0]["code"]
+        path = "/api/client/register"
+        email = {"email": "native@qq.com"}
+        with patch.object(turnstile, "turnstile_required", return_value=True), \
+                patch.object(turnstile, "verify_turnstile", return_value=False), \
+                patch.object(mailer, "send_register_code") as send:
+            self.assertEqual(self.srv.call("POST", "/api/register/send_code", email)[0], 400)
+            self.assertEqual(self.srv.call("POST", path + "/send_code", {"email": "x@example.com"})[0], 400)
+            self.assertEqual(self.srv.call("POST", path + "/send_code", {**email, "role": "admin"})[0], 400)
+            status, payload, _ = self.srv.call("POST", path + "/send_code", email)
+            self.assertEqual(status, 200)
+            self.assertEqual(payload, {"ok": True, "expires_in": 600})
+            self.assertEqual(send.call_count, 1)
+            sent_to, code = send.call_args.args[1:]
+            self.assertEqual(sent_to, email["email"])
+            body = {**email, "code": code, "password": "TestOnlyPass123", "invite_code": invite}
+            self.assertEqual(self.srv.call("POST", "/api/register", body)[0], 400)
+            self.assertEqual(self.srv.call("POST", path, {**body, "invite_code": "bad"})[0], 400)
+            self.assertEqual(self.srv.call("POST", path, {**body, "is_admin": True})[0], 400)
+            status, payload, raw = self.srv.call("POST", path, body)
+            self.assertEqual(status, 201)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["user"]["email"], email["email"])
+            self.assertFalse(payload["user"]["is_admin"])
+            self.assertNotIn(body["password"], raw)
+            self.assertEqual(self.srv.call("POST", path, body)[0], 409)
+
+    def test_08_native_mail_errors_and_shared_cooldown(self):
+        native = "/api/client/register/send_code"
+        with patch.object(mailer, "send_register_code", side_effect=mailer.MailError("failed")):
+            self.assertEqual(self.srv.call("POST", native, {"email": "failmail@qq.com"})[0], 503)
+        email = {"email": "cooldown@gmail.com"}
+        with patch.object(self.srv.cfg, "email_code_cooldown", 60), \
+                patch.object(mailer, "send_register_code") as send:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                statuses = list(pool.map(lambda url: self.srv.call("POST", url, email)[0],
+                                         [native, "/api/register/send_code"]))
+            self.assertEqual(sorted(statuses), [200, 429])
+            self.assertEqual(send.call_count, 1)
+
+    def test_09_vault_is_per_account_and_deleted_with_legacy_peers(self):
+        admin = self.login_admin()
+        account = {"email": "vault@gmail.com", "password": "VaultTest12345", "is_admin": False}
+        self.assertEqual(self.srv.call("POST", "/api/admin/users", account, admin)[0], 201)
+        _, auth, _ = self.srv.call("POST", "/api/login", {
+            "username": account["email"], "password": account["password"], "type": "account",
+        })
+        token = auth["access_token"]
+        path = "/api/ab/vault"
+        empty = {"revision": None, "vault": None}
+        self.assertEqual(self.srv.call("POST", path + "/get", {})[0], 401)
+        self.assertEqual(self.srv.call("POST", path, empty)[0], 401)
+        self.assertEqual(self.srv.call("POST", path + "/get", {}, token)[1], empty)
+        peers = [{"id": "desk01", "alias": "电脑"}, {"id": "desk02"}]
+        book = {"data": json.dumps({"peers": peers})}
+        self.assertEqual(self.srv.call("POST", "/api/ab", book, token)[0], 200)
+        request = urllib.request.Request(self.srv.base + "/api/ab/get", data=b"{}",
+                                         headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            etag = response.headers["ETag"]
+        self.assertTrue(etag)
+
+        def encoded(size):
+            return base64.b64encode(secrets.token_bytes(size)).decode("ascii")
+
+        vault = {"version": 1, "salt": encoded(16), "check": encoded(48),
+                 "entries": {"desk01": encoded(43), "desk02": encoded(44)}}
+        for invalid in ({"password": "raw"}, {"check": "invalid"}, {"version": True},
+                        {"entries": {"desk01": "not encrypted"}}):
+            body = {"vault": {**vault, **invalid}, "revision": None}
+            self.assertEqual(self.srv.call("POST", path, body, token)[0], 400)
+        initial = {"revision": None, "vault": vault}
+        status, data, _ = self.srv.call("POST", path, initial, token)
+        self.assertEqual(status, 200)
+        revision = data["revision"]
+        self.assertEqual(self.srv.call("POST", path, initial, token)[0], 409)
+        self.assertEqual(self.srv.call("POST", path + "/get", {}, token)[1],
+                         {"revision": revision, "vault": vault})
+        self.assertEqual(self.srv.call("POST", path + "/get", {}, admin)[1], empty)
+        self.assertNotIn(vault["entries"]["desk01"], self.srv.call("POST", "/api/ab/get", {}, token)[2])
+
+        changed = {"data": json.dumps({"peers": peers[1:]})}
+        self.assertEqual(self.srv.call("POST", "/api/ab", changed, token, if_match=etag)[0], 200)
+        self.assertEqual(self.srv.call("POST", "/api/ab", book, token, if_match=etag)[0], 412)
+        after = self.srv.call("POST", path + "/get", {}, token)[1]
+        self.assertNotEqual(after["revision"], revision)
+        self.assertEqual(after["vault"]["entries"], {"desk02": vault["entries"]["desk02"]})
+        self.assertEqual(self.srv.call("POST", path, {**empty, "revision": revision}, token)[0], 409)
+        self.assertEqual(self.srv.call("POST", path, {**after, "vault": vault}, token)[0], 409)
+        self.assertEqual(self.srv.call("POST", path, {**after, "vault": None}, token)[0], 200)
+        self.assertEqual(self.srv.call("POST", path + "/get", {}, token)[1], empty)
 
 
 class PasswordAndTurnstileTest(unittest.TestCase):

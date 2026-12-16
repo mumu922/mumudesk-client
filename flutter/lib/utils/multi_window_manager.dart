@@ -229,6 +229,7 @@ class RustDeskMultiWindowManager {
     bool? forceRelay,
     String? switchUuid,
     bool? isRDP,
+    String? service,
     bool? isSharedPassword,
     String? connToken,
   }) async {
@@ -243,6 +244,7 @@ class RustDeskMultiWindowManager {
     }
     if (isRDP != null) {
       params['isRDP'] = isRDP;
+      if (service != null) params['service'] = service;
     }
     if (isSharedPassword != null) {
       params['isSharedPassword'] = isSharedPassword;
@@ -339,6 +341,7 @@ class RustDeskMultiWindowManager {
   Future<MultiWindowCallResult> newPortForward(
     String remoteId,
     bool isRDP, {
+    String? service,
     String? password,
     String loginMethod = '',
     bool? isSharedPassword,
@@ -354,6 +357,7 @@ class RustDeskMultiWindowManager {
       loginMethod: loginMethod,
       forceRelay: forceRelay,
       isRDP: isRDP,
+      service: service,
       isSharedPassword: isSharedPassword,
       connToken: connToken,
     );
@@ -361,6 +365,7 @@ class RustDeskMultiWindowManager {
 
   Future<MultiWindowCallResult> newTerminal(
     String remoteId, {
+    bool windowsCmd = false,
     String? password,
     String loginMethod = '',
     bool? isSharedPassword,
@@ -373,6 +378,10 @@ class RustDeskMultiWindowManager {
     for (final windowId in _terminalWindows.reversed) {
       if (await DesktopMultiWindow.invokeMethod(
           windowId, kWindowEventActiveSession, remoteId)) {
+        if (windowsCmd) {
+          await DesktopMultiWindow.invokeMethod(windowId, kWindowEventNewTerminal,
+              jsonEncode({'id': remoteId, 'windowsCmd': true}));
+        }
         return MultiWindowCallResult(windowId, null);
       }
     }
@@ -383,6 +392,7 @@ class RustDeskMultiWindowManager {
     var params = {
       "type": WindowType.Terminal.index,
       "id": remoteId,
+      "windowsCmd": windowsCmd,
       "password": password,
       "forceRelay": forceRelay,
       "isSharedPassword": isSharedPassword,

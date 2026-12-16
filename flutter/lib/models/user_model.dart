@@ -89,6 +89,7 @@ class UserModel {
         rethrow;
       }
       refreshingUser = false;
+      if (bind.mainGetLocalOption(key: 'access_token') != token) return;
       final status = response.statusCode;
       if (status == 401 || status == 400) {
         reset(resetOther: status == 401);
@@ -132,8 +133,8 @@ class UserModel {
     }
     try {
       return json.decode(userInfo);
-    } catch (e) {
-      debugPrint('Failed to get local user info "$userInfo": $e');
+    } catch (_) {
+      debugPrint('Failed to get local user info');
     }
     return null;
   }

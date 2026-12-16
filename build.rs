@@ -2,15 +2,17 @@
 fn build_windows() {
     let file = "src/platform/windows.cc";
     let file2 = "src/platform/windows_delete_test_cert.cc";
+    let pen = "src/platform/windows_pen.cc";
     let mut build = cc::Build::new();
     if !cfg!(feature = "flutter") {
         build.cpp(true).std("c++17").define("RUSTDESK_SCITER", None);
         println!("cargo:rerun-if-changed=flutter/windows/runner/service_control.h");
     }
-    build.file(file).file(file2).compile("windows");
+    build.file(file).file(file2).file(pen).compile("windows");
     println!("cargo:rustc-link-lib=WtsApi32");
     println!("cargo:rerun-if-changed={}", file);
     println!("cargo:rerun-if-changed={}", file2);
+    println!("cargo:rerun-if-changed={}", pen);
 }
 
 #[cfg(target_os = "macos")]

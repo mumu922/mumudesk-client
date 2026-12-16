@@ -13,10 +13,9 @@ class MuMuDeskCredential {
 
   MuMuDeskCredential._(this._target);
 
-  static MuMuDeskCredential? forDevice(String id) {
+  static String? get currentAccount {
     if (!isWindows ||
         appName != 'MuMuDesk' ||
-        !RegExp(r'^[A-Za-z0-9_-]{6,16}$').hasMatch(id) ||
         bind.mainGetLocalOption(key: 'access_token').isEmpty) {
       return null;
     }
@@ -24,9 +23,22 @@ class MuMuDeskCredential {
     final email = user?['email']?.toString().trim().toLowerCase() ?? '';
     final name = user?['name']?.toString().trim() ?? '';
     if (email.isEmpty && name.isEmpty) return null;
-    final account = email.isNotEmpty ? 'email/$email' : 'name/$name';
+    return email.isNotEmpty ? 'email/$email' : 'name/$name';
+  }
+
+  static bool supportsId(String id) =>
+      RegExp(r'^[A-Za-z0-9_-]{6,16}$').hasMatch(id);
+
+  static MuMuDeskCredential? forDevice(String id) {
+    final account = currentAccount;
+    if (account == null || !supportsId(id)) return null;
     final key = const Uuid().v5(Uuid.NAMESPACE_URL, jsonEncode([account, id]));
     return MuMuDeskCredential._('MuMuDesk/connect/v1/$key');
+  }
+
+  static MuMuDeskCredential forVault(String account) {
+    final key = const Uuid().v5(Uuid.NAMESPACE_URL, account);
+    return MuMuDeskCredential._('MuMuDesk/vault/v1/$key');
   }
 
   String? read() => readWindowsCredential(_target);

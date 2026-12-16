@@ -15,6 +15,7 @@ import 'package:flutter_hbb/models/server_model.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 
+import 'mumudesk_connect.dart';
 import 'mumudesk_nav.dart';
 import 'mumudesk_theme.dart';
 
@@ -111,28 +112,14 @@ class _MumuDeskHomePageState extends State<MumuDeskHomePage> {
     showToast(message);
   }
 
-  Future<void> _connect({
-    bool isFileTransfer = false,
-    bool isViewCamera = false,
-    bool isTerminal = false,
-    bool isTcpTunneling = false,
-    bool requestApproval = false,
-  }) async {
+  Future<void> _connect([MuMuConnection mode = MuMuConnection.remote]) async {
     final id = _connectController.text.replaceAll(' ', '').trim();
     if (id.isEmpty) {
       _connectFocusNode.requestFocus();
       showToast('请先输入对方的设备 ID');
       return;
     }
-    await connect(
-      context,
-      id,
-      isFileTransfer: isFileTransfer,
-      isViewCamera: isViewCamera,
-      isTerminal: isTerminal,
-      isTcpTunneling: isTcpTunneling,
-      loginMethod: requestApproval ? 'request-approval' : '',
-    );
+    await mode.open(context, id);
   }
 
   Future<void> _startService() async {
@@ -235,13 +222,8 @@ class _HeroSection extends StatelessWidget {
   final FocusNode connectFocusNode;
   final bool connectFocused;
   final VoidCallback onClearInput;
-  final Future<void> Function({
-    bool isFileTransfer,
-    bool isViewCamera,
-    bool isTerminal,
-    bool isTcpTunneling,
-    bool requestApproval,
-  }) onConnect;
+  final Future<void> Function([MuMuConnection mode]) onConnect;
+
   final VoidCallback onCopyId;
   final VoidCallback onCopyPassword;
   final VoidCallback onRefreshPassword;
@@ -635,13 +617,7 @@ class _ConnectCard extends StatelessWidget {
   final bool focused;
   final bool fillHeight;
   final VoidCallback onClearInput;
-  final Future<void> Function({
-    bool isFileTransfer,
-    bool isViewCamera,
-    bool isTerminal,
-    bool isTcpTunneling,
-    bool requestApproval,
-  }) onConnect;
+  final Future<void> Function([MuMuConnection mode]) onConnect;
 
   const _ConnectCard({
     Key? key,
@@ -822,19 +798,19 @@ class _ConnectCard extends StatelessWidget {
               _QuickActionChip(
                 icon: Icons.folder_open_rounded,
                 label: '传文件',
-                onTap: () => onConnect(isFileTransfer: true),
+                onTap: () => onConnect(MuMuConnection.file),
               ),
               if (!isTerminalMenuHidden())
                 _QuickActionChip(
                   icon: Icons.terminal_rounded,
                   label: '终端',
-                  onTap: () => onConnect(isTerminal: true),
+                  onTap: () => onConnect(MuMuConnection.terminal),
                 ),
               if (!isViewCameraMenuHidden())
                 _QuickActionChip(
                   icon: Icons.videocam_outlined,
                   label: '摄像头',
-                  onTap: () => onConnect(isViewCamera: true),
+                  onTap: () => onConnect(MuMuConnection.camera),
                 ),
               _MoreConnectMenu(onConnect: onConnect),
             ],
@@ -1021,13 +997,7 @@ class _QuickActionChipState extends State<_QuickActionChip> {
 }
 
 class _MoreConnectMenu extends StatelessWidget {
-  final Future<void> Function({
-    bool isFileTransfer,
-    bool isViewCamera,
-    bool isTerminal,
-    bool isTcpTunneling,
-    bool requestApproval,
-  }) onConnect;
+  final Future<void> Function([MuMuConnection mode]) onConnect;
 
   const _MoreConnectMenu({Key? key, required this.onConnect}) : super(key: key);
 
@@ -1044,33 +1014,11 @@ class _MoreConnectMenu extends StatelessWidget {
         side: const BorderSide(color: MuMuPalette.border),
       ),
       padding: EdgeInsets.zero,
-      onSelected: (value) {
-        switch (value) {
-          case 'request':
-            onConnect(requestApproval: true);
-            break;
-          case 'tcp':
-            onConnect(isTcpTunneling: true);
-            break;
-          case 'camera':
-            onConnect(isViewCamera: true);
-            break;
-          case 'terminal':
-            onConnect(isTerminal: true);
-            break;
-        }
-      },
-      itemBuilder: (context) {
-        return [
-          _menuItem('request', Icons.handshake_outlined, '请求对方确认后连接'),
-          if (!isTerminalMenuHidden())
-            _menuItem('terminal', Icons.terminal_rounded, '打开终端'),
-          if (!isViewCameraMenuHidden())
-            _menuItem('camera', Icons.videocam_outlined, '查看摄像头'),
-          if (isDesktop && !isTcpTunnelingMenuHidden())
-            _menuItem('tcp', Icons.lan_outlined, 'TCP 隧道'),
-        ];
-      },
+      onSelected: (value) => onConnect(MuMuConnection.values.byName(value)),
+      itemBuilder: (context) => [
+        for (final mode in MuMuConnection.menu())
+          _menuItem(mode.name, mode.icon, mode.label),
+      ],
       child: const _QuickActionChip(
         icon: Icons.more_horiz_rounded,
         label: '更多',

@@ -1232,6 +1232,20 @@ fn active_mouse_(_conn: i32) -> bool {
     */
 }
 
+#[cfg(windows)]
+extern "C" {
+    fn mumudesk_pen_available() -> bool;
+    fn mumudesk_pen_input(
+        connection: i32, phase: i32, x: i32, y: i32, pressure: u32,
+        tilt_x: i32, tilt_y: i32, eraser: bool, barrel: bool,
+    );
+}
+
+#[cfg(windows)]
+pub fn supports_pen() -> bool {
+    unsafe { mumudesk_pen_available() }
+}
+
 pub fn handle_pointer_(evt: &PointerDeviceEvent, conn: i32) {
     if !active_mouse_(conn) {
         return;
@@ -1242,6 +1256,14 @@ pub fn handle_pointer_(evt: &PointerDeviceEvent, conn: i32) {
     }
 
     match &evt.union {
+        #[cfg(windows)]
+        Some(pointer_device_event::Union::PenEvent(pen)) => unsafe {
+            mumudesk_pen_input(
+                conn, pen.phase.value(), pen.x, pen.y,
+                pen.pressure.min(1024), pen.tilt_x.clamp(-90, 90), pen.tilt_y.clamp(-90, 90),
+                pen.eraser, pen.barrel,
+            );
+        },
         Some(TouchEvent(evt)) => match &evt.union {
             Some(ScaleUpdate(_scale_evt)) => {
                 #[cfg(target_os = "windows")]

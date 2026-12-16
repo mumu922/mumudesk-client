@@ -70,7 +70,7 @@ class _Binding extends Fake implements RustdeskImpl {
   @override
   String mainGetLocalOption({required String key, dynamic hint}) {
     if (localAccount != null) {
-      if (key == 'access_token') return 'active';
+      if (key == 'access_token') return 'active/$localAccount';
       if (key == 'user_info') return jsonEncode({'name': localAccount});
     }
     return key == kOptionEnableFlutterHttpOnRust ? 'Y' : '';
@@ -194,8 +194,12 @@ void main() {
 
   test('MuMuDesk syncs only IDs and aliases and keeps remembered hashes local',
       () async {
+    binding.localAccount = 'tester';
     gFFI.userModel.userName.value = 'tester';
-    addTearDown(() => gFFI.userModel.userName.value = '');
+    addTearDown(() {
+      binding.localAccount = null;
+      gFFI.userModel.userName.value = '';
+    });
     final book = LegacyAb();
     binding.addressBook = {
       'peers': [
@@ -212,6 +216,8 @@ void main() {
     ]);
     expect(await book.pullAbImpl(quiet: true), isTrue);
     expect(book.peers.single.hash, 'local');
+    binding.localAccount = 'second';
+    expect(await book.pushAb(toastIfSucc: false, toastIfFail: false), isFalse);
   });
 
   test('Windows saves connection passwords only for the signed-in account', () {

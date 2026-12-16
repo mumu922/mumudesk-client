@@ -49,6 +49,12 @@ CREATE TABLE IF NOT EXISTS address_books (
   updated_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS address_book_vaults (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  revision TEXT NOT NULL,
+  vault TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS devices (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id TEXT NOT NULL,

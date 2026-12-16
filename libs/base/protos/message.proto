@@ -187,9 +187,41 @@ message TouchEvent {
   }
 }
 
+message PenEvent {
+  enum Phase {
+    UNKNOWN = 0;
+    DOWN = 1;
+    MOVE = 2;
+    UP = 3;
+    CANCEL = 4;
+  }
+  Phase phase = 1;
+  sint32 x = 2;
+  sint32 y = 3;
+  uint32 pressure = 4;  // 0..1024
+  sint32 tilt_x = 5;
+  sint32 tilt_y = 6;
+  bool eraser = 7;
+  bool barrel = 8;
+}
+
+// A full XInput report. An inactive report releases this session's target.
+message GamepadEvent {
+  bool active = 1;
+  uint32 buttons = 2;
+  uint32 left_trigger = 3;
+  uint32 right_trigger = 4;
+  sint32 thumb_lx = 5;
+  sint32 thumb_ly = 6;
+  sint32 thumb_rx = 7;
+  sint32 thumb_ry = 8;
+}
+
 message PointerDeviceEvent {
   oneof union {
     TouchEvent touch_event = 1;
+    PenEvent pen_event = 3;
+    GamepadEvent gamepad_event = 4;
   }
   repeated ControlKey modifiers = 2;
 }
@@ -776,6 +808,7 @@ message BackNotification {
   oneof union {
     PrivacyModeState privacy_mode_state = 1;
     BlockInputState block_input_state = 2;
+    bool gamepad_ready = 5;
   }
   // Supplementary message, for "PrvOnFailed" and "PrvOffFailed"
   string details = 3;
@@ -906,6 +939,7 @@ message OpenTerminal {
   int32 terminal_id = 1;  // 0 for default terminal
   uint32 rows = 2;
   uint32 cols = 3;
+  bool windows_cmd = 4;  // Fixed shell choice for a newly created Windows PTY.
 }
 
 message ResizeTerminal {

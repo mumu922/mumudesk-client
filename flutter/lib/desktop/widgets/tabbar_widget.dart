@@ -21,6 +21,7 @@ import 'package:visibility_detector/visibility_detector.dart';
 
 import '../../utils/multi_window_manager.dart';
 import '../mumudesk/mumudesk_shell.dart';
+import '../mumudesk/mumudesk_nav.dart';
 
 const double _kTabBarHeight = kDesktopRemoteTabBarHeight;
 const double _kIconSize = 18;
@@ -96,6 +97,7 @@ CancelFunc showRightMenu(ToastBuilder builder,
 class DesktopTabController {
   final state = DesktopTabState().obs;
   final DesktopTabType tabType;
+  bool showingScreenWall = false;
 
   /// index, key
   Function(int, String)? onRemoved;
@@ -322,6 +324,7 @@ class _DesktopTabState extends State<DesktopTab>
   Rx<DesktopTabState> get state => controller.state;
 
   DesktopTabType get tabType => controller.tabType;
+  final _mainContent = GlobalKey();
   bool get isMainWindow =>
       tabType == DesktopTabType.main ||
       tabType == DesktopTabType.cm ||
@@ -531,15 +534,31 @@ class _DesktopTabState extends State<DesktopTab>
         tabType == DesktopTabType.main &&
         isDesktop &&
         !kUseCompatibleUiMode) {
-      return MuMuDeskShell(
+      Widget branded(Widget contents) => MuMuDeskShell(
         controller: controller,
-        pageView: pageView,
+        pageView: contents,
         showMinimize: showMinimize,
         showMaximize: showMaximize,
         showClose: showClose,
         onCloseButton: onWindowCloseButton,
       );
+      if (!isWindows || appName != 'MuMuDesk') return branded(pageView);
+      return ValueListenableBuilder<bool>(
+        valueListenable: mumuNativeLayout,
+        child: pageView,
+        builder: (_, native, child) {
+          final contents = MuMuDesktopLayout(
+              key: _mainContent, native: native, child: child!);
+          return native
+              ? _nativeTabs(contents)
+              : Theme(data: muMuClientTheme(), child: branded(contents));
+        },
+      );
     }
+    return _nativeTabs(pageView);
+  }
+
+  Widget _nativeTabs(Widget pageView) {
     return Column(children: [
       Obx(() {
         if (stateGlobal.showTabBar.isTrue &&

@@ -866,6 +866,8 @@ impl Connection<'_> {
                                 continue;
                             }
                             if &name == "keyboard" {
+                                #[cfg(windows)]
+                                if !enabled { conn.release_input_devices(); }
                                 conn.keyboard = enabled;
                                 conn.send_permission(Permission::Keyboard, enabled).await;
                                 // Until authorized, only record the value; try_sub_monitor_services subscribes from it.
@@ -1345,6 +1347,8 @@ impl Connection<'_> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn handle_input(receiver: std_mpsc::Receiver<MessageInput>, tx: Sender) {
         let mut block_input_mode = false;
+        #[cfg(windows)]
+        let mut gamepad = gamepad::Gamepad::default();
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
             rdev::set_mouse_extra_info(enigo::ENIGO_INPUT_EXTRA_VALUE);
@@ -1379,6 +1383,11 @@ impl Connection<'_> {
                         }
                     }
                     MessageInput::Pointer((msg, id)) => {
+                        #[cfg(windows)]
+                        if msg.has_gamepad_event() {
+                            gamepad.handle(msg.gamepad_event(), &tx);
+                            continue;
+                        }
                         handle_pointer(&msg, id);
                     }
                     MessageInput::BlockOn => {
@@ -2076,6 +2085,13 @@ impl Connection<'_> {
         }
         #[cfg(target_os = "windows")]
         {
+            platform_additions.insert("mumudesk_cmd".into(), json!(true));
+            if self.is_remote() {
+                platform_additions.insert("mumudesk_gamepad".into(), json!(true));
+            }
+            if self.is_remote() && supports_pen() {
+                platform_additions.insert("mumudesk_pen".into(), json!(true));
+            }
             platform_additions.insert(
                 "is_installed".into(),
                 json!(crate::platform::is_installed()),
@@ -2617,6 +2633,22 @@ impl Connection<'_> {
         self.tx_input
             .send(MessageInput::Pointer((msg, conn_id)))
             .ok();
+    }
+
+    #[cfg(windows)]
+    fn release_input_devices(&self) {
+        if !self.is_remote() {
+            return;
+        }
+        let mut event = PointerDeviceEvent::new();
+        event.set_pen_event(PenEvent {
+            phase: pen_event::Phase::CANCEL.into(),
+            ..Default::default()
+        });
+        self.input_pointer(event, self.inner.id());
+        let mut event = PointerDeviceEvent::new();
+        event.set_gamepad_event(GamepadEvent::default());
+        self.input_pointer(event, self.inner.id());
     }
 
     #[inline]
@@ -3385,6 +3417,11 @@ impl Connection<'_> {
                     self.update_auto_disconnect_timer();
                 }
                 Some(message::Union::PointerDeviceEvent(pde)) => {
+                    if (pde.has_pen_event() || pde.has_gamepad_event())
+                        && (!self.authorized || !self.is_remote())
+                    {
+                        return true;
+                    }
                     if self.is_authed_view_camera_conn() {
                         return true;
                     }
@@ -5220,6 +5257,8 @@ impl Connection<'_> {
         if let Ok(q) = o.disable_keyboard.enum_value() {
             if q != BoolOption::NotSet {
                 self.disable_keyboard = q == BoolOption::Yes;
+                #[cfg(windows)]
+                if self.disable_keyboard { self.release_input_devices(); }
                 if let Some(s) = self.server.upgrade() {
                     s.write().unwrap().subscribe(
                         super::clipboard_service::NAME,
@@ -7008,6 +7047,8 @@ impl Default for PortableState {
 
 impl Drop for Connection<'_> {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        self.release_input_devices();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.release_pressed_modifiers();
 

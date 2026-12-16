@@ -630,7 +630,33 @@ impl<T: InvokeUiSession> Session<T> {
         let pf = (port, remote_host, remote_port);
         config.port_forwards.push(pf.clone());
         self.save_config(config);
-        self.send(Data::AddPortForward(pf));
+        self.send(Data::AddPortForward(pf, None));
+    }
+
+    /// Reserve the loopback socket before starting the user's local client.
+    /// Unlike user-created mappings these listeners never enter PeerConfig.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn open_local_service(&self, service: &str) -> Option<u16> {
+        if !self.is_port_forward() || self.is_rdp() || !self.args.is_empty() {
+            return None;
+        }
+        let remote_port = match service {
+            "usbip" => 3240,
+            _ => service.strip_prefix("ssh:")?.parse::<u16>().ok().filter(|v| *v != 0)?,
+        };
+        let socket = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).ok()?;
+        socket.set_nonblocking(true).ok()?;
+        let port = socket.local_addr().ok()?.port();
+        let target = (i32::from(port), "127.0.0.1".to_owned(), i32::from(remote_port));
+        self.sender.read().ok()?.as_ref()?
+            .send(Data::AddPortForward(target, Some(Arc::new(socket)))).ok()?;
+        Some(port)
+    }
+
+    pub fn close_local_service(&self, port: u16) {
+        if self.is_port_forward() && port != 0 {
+            self.send(Data::RemovePortForward(-i32::from(port)));
+        }
     }
 
     pub fn get_option(&self, k: String) -> String {
@@ -794,11 +820,16 @@ impl<T: InvokeUiSession> Session<T> {
 
     // Terminal methods
     pub fn open_terminal(&self, terminal_id: i32, rows: u32, cols: u32) {
+        self.open_terminal_with_shell(terminal_id, rows, cols, false);
+    }
+
+    pub fn open_terminal_with_shell(&self, terminal_id: i32, rows: u32, cols: u32, windows_cmd: bool) {
         let mut action = TerminalAction::new();
         action.set_open(OpenTerminal {
             terminal_id,
             rows,
             cols,
+            windows_cmd,
             ..Default::default()
         });
         let mut msg_out = Message::new();
@@ -1987,32 +2018,28 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
         if handler.is_rdp() {
             let port = handler
                 .get_option("rdp_port".to_owned())
-                .parse::<i32>()
+                .parse::<u16>()
+                .ok()
+                .filter(|port| *port > 0)
+                .map(i32::from)
                 .unwrap_or(3389);
-            std::env::set_var(
-                "rdp_username",
-                handler.get_option("rdp_username".to_owned()),
-            );
-            std::env::set_var(
-                "rdp_password",
-                handler.get_option("rdp_password".to_owned()),
-            );
             log::info!("Remote rdp port: {}", port);
-            start_one_port_forward(handler, 0, "".to_owned(), port, receiver, &key, &token).await;
+            start_one_port_forward(handler, 0, "".to_owned(), port, receiver, &key, &token, None).await;
         } else if handler.args.len() == 0 {
             let pfs = handler.lc.read().unwrap().port_forwards.clone();
             let mut queues = HashMap::<i32, mpsc::UnboundedSender<Data>>::new();
             for d in pfs {
-                sender.send(Data::AddPortForward(d)).ok();
+                sender.send(Data::AddPortForward(d, None)).ok();
             }
             loop {
                 match receiver.recv().await {
-                    Some(Data::AddPortForward((port, remote_host, remote_port))) => {
-                        if port <= 0 || remote_port <= 0 {
+                    Some(Data::AddPortForward((port, remote_host, remote_port), bound)) => {
+                        if !(1..=65535).contains(&port) || !(1..=65535).contains(&remote_port) {
                             continue;
                         }
                         let (sender, receiver) = mpsc::unbounded_channel::<Data>();
-                        queues.insert(port, sender);
+                        // A temporary listener cannot remove a saved mapping.
+                        queues.insert(if bound.is_some() { -port } else { port }, sender);
                         let handler = handler.clone();
                         let key = key.clone();
                         let token = token.clone();
@@ -2025,6 +2052,7 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
                                 receiver,
                                 &key,
                                 &token,
+                                bound,
                             )
                             .await;
                         });
@@ -2069,6 +2097,7 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
                 receiver,
                 &key,
                 &token,
+                None,
             )
             .await;
         }
@@ -2090,6 +2119,7 @@ async fn start_one_port_forward<T: InvokeUiSession>(
     receiver: mpsc::UnboundedReceiver<Data>,
     key: &str,
     token: &str,
+    bound: Option<Arc<std::net::TcpListener>>,
 ) {
     if let Err(err) = crate::port_forward::listen(
         handler.get_id(),
@@ -2102,6 +2132,7 @@ async fn start_one_port_forward<T: InvokeUiSession>(
         handler.lc.clone(),
         remote_host,
         remote_port,
+        bound,
     )
     .await
     {

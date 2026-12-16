@@ -1,6 +1,28 @@
 # 沐木远控交接记录
 
-更新于 2026-12-16 18:35 UTC。当前工作区基于 `main` 的 `1479a01`。产品 1.0.0，核心 1.5.5。用户已确认添加和编辑设备截图，要求推送到 main。开发期提交使用 `[skip ci]`，避免触发自动打包。
+更新于 2026-12-16 19:27 UTC。产品 1.0.0，核心 1.5.5。已确认的添加、编辑设备弹窗及重连回归用例在 `main` 的 `d277c3474`。本节记录其后的 Windows 开发存档，随代码提交到 `main`，使用 `[skip ci]` 避免自动打包。
+
+## 当前交接与问题卡（优先于下文历史记录）
+
+**只做 Windows。** 用户已选可选端到端加密同步。额度紧张，优先保存代码和交接，只收尾关键问题。暂停新功能、移动端和其他平台。统一验收，无需逐项截图。不推测试分支、不连业务服务器、不发真实邮件、不出包。部署与回滚归 Lux。
+
+| 范围 | 本次代码 | 仍需验证 |
+| --- | --- | --- |
+| 地址簿 | 默认仅 Windows 凭据管理器按账号和设备保存。可选独立口令，Argon2id 派生密钥、XChaCha20-Poly1305 加密。新电脑首次解锁。普通地址簿仅传 ID、备注，使用 ETag 和 If-Match。另设 POST `/api/ab/vault/get` 和 `/api/ab/vault`，按 revision 校验密文写入。 | 两台 Windows 验证重启、用户切换、错误口令、离线、并发修改、删除和停用。409 或 412 先刷新，避免覆盖另一端。失去口令且无可解锁旧机时需重录密码。 |
+| 注册和网络 | 仓库后端已接 POST `/api/client/register/send_code`、`/api/client/register`，保留网页验证。固定账号服务严格校验证书，避免重复提交。保留打洞优先、失败回退及按设备强制中转。 | 必须由 Lux 确认后端版本和数据库变更。按下文 P0-00 复测重连、取消、剪贴板和文件一致性。 |
+| Windows 画面与输入 | 定制与原生界面切换、画质和多屏入口、同一窗口远控标签的屏幕墙、被控鼠标默认隐藏可切换。加入手柄、数位板与 Windows 触屏游戏键盘。 | 测试新旧端兼容、失焦释放、权限撤销、多屏 DPI 和笔压。手柄虚拟设备依赖被控端兼容 ViGEmBus，数位板需系统支持合成笔输入。 |
+| 会话与外设 | 复用原生摄像头、端口映射、RDP 和终端，增加 CMD、Windows OpenSSH、USB/IP 入口及临时回环端口。 | 需相应服务、权限和系统工具。USB/IP 共享端需 usbipd-win，接入端需兼容的 usbip-win2 和驱动。关闭窗口后检查临时隧道释放，系统共享需单独取消。 |
+
+**验证边界。** 已完成 Rust 1.85.1 Windows x64 GNU 交叉 `cargo check`（flutter 特性）、Linux 库及测试目标编译检查和 MinGW 合成笔 C++ 语法检查。Dart 定向分析无错误，仍有既有警告和提示。未验证 MSVC 链接、生产后端、真实 Windows 双机和硬件，不据此判定成品验收通过。新增离线用例见 [Windows 用例](flutter/test/mumudesk_windows_test.dart)、[账号用例](flutter/test/account_password_login_test.dart) 和 [后端用例](web/backend/tests/test_api.py)。后续优先处理密码安全与注册，再做 Windows 双机验收。
+
+### 本次存档的既有路径和回归范围
+
+下列 Flutter 路径相对 `flutter/lib/`，Rust 路径相对 `src/`。完整文件清单可用 `git diff --name-only d277c3474 HEAD` 查看。
+
+- 账号、凭据与冲突处理涉及 `desktop/mumudesk/mumudesk_account.dart`、`models/{ab_model,user_model}.dart`、`utils/{http_service,mumudesk_credentials}.dart`、Rust `common.rs`、`hbbs_http.rs`、`hbbs_http/http_client.rs` 及 `web/backend/mumudesk/{api,db}.py`。测试夹具同步调整。
+- 原生入口与会话分派涉及 `main.dart`、`common.dart`、`common/widgets/peer_card.dart`、`desktop/mumudesk/mumudesk_{nav,home_page,settings,shell}.dart`、`desktop/pages/desktop_{home,setting,tab}_page.dart`、`desktop/widgets/tabbar_widget.dart`、`utils/multi_window_manager.dart` 和文件、摄像头标签页。需回归定制与原生切换、旧会话和权限。
+- 画面与外设输入涉及 `desktop/pages/remote{,_tab}_page.dart`、`desktop/widgets/remote_toolbar.dart`、`models/{input_model,model}.dart`、`{native,web}/win32.dart`（Web 仅接口占位）、Windows runner 的 CMake 和 `flutter_window.cpp`、Rust `server.rs`、`server/{connection,input_service}.rs`、`client/io_loop.rs` 及 `libs/base/protos/message.proto`。构建依赖见 Cargo、build.rs、pubspec 和锁文件。
+- 转发与终端会话涉及 `desktop/pages/{port_forward,terminal}{,_tab}_page.dart`、`models/terminal_model.dart`、Rust `client.rs`、`port_forward.rs`、`server/terminal_{helper,service}.rs`。跨层参数与新输入由 `flutter.rs`、`flutter_ffi.rs`、`ui_session_interface.rs` 传递，需回归普通转发和默认终端。
 
 ## 上轮结论（截至 `1479a01`）和接手顺序
 
@@ -11,8 +33,6 @@
 | 注册 | 用 Lux 提供的脱敏响应在本机跑了 10 次 POST。Gmail、QQ、发码 200、注册 201 以及 400、409、429、503 中文错误均有覆盖。沿用原生表单，未改线上接口。 | 未发真实邮件、未创建线上用户。既有 HTTP 层对 503 可能另试 TCP 代理，本轮未改重试策略。 |
 | 地址簿 | 本机模型验证只同步 ID、备注，提交失败回滚，刷新保留本机信息。已有 Windows 凭据管理器按账号和设备保存连接密码，编辑留空保留原值。历史 Windows 测试看下文。 | 本轮 Linux 未实测 Windows 凭据、重启自动带密和跨机同步。720×500、文字 130% 下添加设备弹窗底部溢出约 35 像素，尚未修复。 |
 | 安装包、便携版和 SHA-256 | 仅核对工作流、命名、版本和本地校验工具。 | 当前代码没有 Windows 产物、成品摘要或双机验收。缺 Windows 构建环境、正式原生桥接文件和两台 Windows 设备，获取 CI 桥接产物遇到 HTTP 403。 |
-
-**当前接手顺序。** 地址簿弹窗已通过确认。下一步优先推进密码保存与同步、注册对接和转发重连验收准备，详见 P0-00。测试分支、业务服务器联调和出包等全部功能开发完再安排。密码跨机同步需先确认加密方案。后续核心改动先报文件、风险和验证方法，部署回滚归 Lux。
 
 **证据边界。** 本轮 Linux 运行 Rust 定向测试及隔离回环，Flutter 3.24.5 使用临时测试桥接和模拟设备。工具栏常规和小窗 2 项、异常路径 9 项通过，账号等定向测试 9 项通过、4 项 Windows 专用跳过。界面读写另通过临时适配器连接实际 Rust 配置，未验证正式 Windows FFI。仓库保留 [重连回归测试](src/client.rs) 和 [注册与切换测试](flutter/test/account_password_login_test.dart)。临时测试夹具和截图未入库。最终空目录全新构建复跑按停工要求中止，不算通过。下文标注的历史验证不代表本轮成品。
 
@@ -29,12 +49,12 @@
 
 ## 问题卡与下一步
 
-### P0-00　地址簿弹窗与核心验收准备（基于 `1479a01`）
+### P0-00　地址簿弹窗与核心验收准备（历史基线，最新状态见文首）
 
 - **添加、编辑弹窗截图已确认。** 小窗收紧垂直间距，表单和错误提示可以滚动，取消和保存固定在底部。用 Flutter 正式页面和临时设备数据验证常规 820×580 和 720×500、130% 字号。旧版添加用例复现纵向溢出，修复后两个用例均通过，覆盖键盘焦点、只读设备 ID、密码遮挡，以及校验失败时仍可再次提交或取消。
 - **本地验证。** 已按 SHA-256 核验并恢复与当前 FFI 输入匹配的 CI 桥接文件。Flutter 3.24.5 定向测试 20 项通过、4 项 Windows 专用跳过，另有 4 项截图检查和 10 项后端测试通过。转发控件测试覆盖取消、关闭和重新开启，检查每次确认仅重连一次及不同设备隔离。
-- **地址簿密码待 Windows 双机验收。** 用测试账号保存设备 A 的密码，退出程序后重开，从地址簿分别发起普通远控和文件传输。验证编辑留空保留、替换后只有新密码可用、删除后本机凭据移除，设备 B 和另一账号不继承 A 的密码。用地址簿请求确认只同步 ID 和备注。跨机同步凭据继续等待加密设计确认。
-- **注册待部署版联调。** 客户端按 Lux 的契约向 `/api/client/register/send_code` 和 `/api/client/register` 发送 JSON。仓库内网页后端只声明 `/api/register/...`。本地临时路由别名接入原处理函数，使用临时 SQLite 验证发码 200/600 秒、注册 201、非法邮箱和邀请码 400、频率限制 429、重复注册 409。邮件投递和部署版响应由 Lux 后续提供验收条件。
+- **地址簿密码待 Windows 双机验收。** 用测试账号保存设备 A 的密码，退出程序后重开，从地址簿分别发起普通远控和文件传输。验证编辑留空保留、替换后只有新密码可用、删除后本机凭据移除，设备 B 和另一账号不继承 A 的密码。用地址簿请求确认只同步 ID 和备注。可选加密同步已获确认，见文首。
+- **注册待部署版联调。** 客户端按 Lux 的契约向 `/api/client/register/send_code` 和 `/api/client/register` 发送 JSON。当时网页后端只声明 `/api/register/...`，本轮已加入客户端路由。本地临时路由别名接入原处理函数，使用临时 SQLite 验证发码 200/600 秒、注册 201、非法邮箱和邀请码 400、频率限制 429、重复注册 409。邮件投递和部署版响应由 Lux 后续提供验收条件。
 - **转发待 Windows 双机验收。** 用两个测试设备核对地址簿与工具栏读取同一设备设置。验证取消后当前会话持续，确认开启只重连一次并选中中转，确认关闭只重连一次并恢复 P2P 优先。另用隔离网络制造直连失败，确认自动回退中转并核对画面、键鼠、剪贴板及双向文件哈希。使用全新设备配置确认被控鼠标默认隐藏，工具栏可以显示再关闭。额外核对代理、WebSocket 与登录前显式中转的原生行为。
 - **本轮约束。** 本地验证完成后继续保存工作区。测试分支推送、业务服务器联调和安装包验收留到功能开发完成且获得授权后。
 

@@ -1577,6 +1577,7 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
     bool isViewCamera = false,
     bool isTcpTunneling = false,
     bool isRDP = false,
+    String? desktopService,
     bool isTerminal = false,
     String loginMethod = ''}) async {
   var password = '';
@@ -1606,6 +1607,7 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
     }
   }
   connect(context, peer.id,
+      desktopService: desktopService,
       loginMethod: loginMethod,
       password: password,
       isSharedPassword: isSharedPassword,

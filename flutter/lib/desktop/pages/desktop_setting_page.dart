@@ -28,6 +28,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
 import '../mumudesk/mumudesk_settings.dart';
+import '../mumudesk/mumudesk_nav.dart';
 import '../mumudesk/mumudesk_theme.dart';
 
 const double _kTabWidth = 200;
@@ -105,7 +106,7 @@ class DesktopSettingPage extends StatefulWidget {
         Rx<SettingsTabKey> selected =
             Get.find<Rx<SettingsTabKey>>(tag: _kSettingPageTabKeyTag);
         selected.value = page;
-        controller.jumpToPage(index);
+        if (controller.hasClients) controller.jumpToPage(index);
       } else {
         DesktopTabPage.onAddSetting(initialPage: page);
       }
@@ -171,6 +172,17 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         return;
       }
       _canBeBlocked.value = blocked;
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!MuMuDesktopLayout.isNative(context) || controller.hasClients) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !controller.hasClients) return;
+      final index = DesktopSettingPage.tabKeys.indexOf(selectedTab.value);
+      if (index >= 0) controller.jumpToPage(index);
     });
   }
 
@@ -278,7 +290,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    if (bind.isCustomClient() && isDesktop && !kUseCompatibleUiMode) {
+    if (bind.isCustomClient() && isDesktop && !kUseCompatibleUiMode &&
+        !MuMuDesktopLayout.isNative(context)) {
       return Scaffold(
         backgroundColor: MuMuPalette.cream,
         body: _buildBlock(

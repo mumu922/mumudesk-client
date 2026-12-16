@@ -3033,6 +3033,20 @@ pub fn main_set_common(_key: String, _value: String) {
 
 pub fn session_set_common(session_id: SessionID, key: String, value: String) {
     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
+        if key == "mumudesk-open-cmd" && s.is_terminal() {
+            if let Ok((id, rows, cols)) = serde_json::from_str::<(i32, u16, u16)>(&value) {
+                if id > 0 && rows > 0 && cols > 0 {
+                    s.open_terminal_with_shell(id, u32::from(rows), u32::from(cols), true);
+                }
+            }
+            return;
+        }
+        if key == "mumudesk-close-local-service" {
+            if let Ok(port) = value.parse::<u16>() {
+                s.close_local_service(port);
+            }
+            return;
+        }
         if key == "continue-insecure-connection"
         {
             s.continue_insecure_connection(value == "Y");
@@ -3055,6 +3069,10 @@ pub fn session_get_common(
     #[allow(unused_variables)] param: String,
 ) -> Option<String> {
     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if key == "mumudesk-open-local-service" {
+            return s.open_local_service(&param).map(|port| port.to_string());
+        }
         let v = if key == "is_screenshot_supported" {
             s.is_screenshot_supported().to_string()
         } else if key == "login_method" {

@@ -18,6 +18,8 @@ import '../../models/platform_model.dart';
 import '../../models/shortcut_model.dart';
 import '../../models/state_model.dart';
 import '../common/widgets/keyboard_shortcuts/shortcut_utils.dart';
+import 'game_input.dart';
+import 'windows_pen.dart';
 import 'input_modifier_utils.dart';
 import 'local_flutter_shortcuts.dart';
 import 'relative_mouse_model.dart';
@@ -334,6 +336,45 @@ class ToReleaseKeys {
 }
 
 class InputModel {
+  bool get _deviceInputAllowed {
+    final ffi = parent.target;
+    return ffi != null && !ffi.closed && ffi.connType == ConnType.defaultConn &&
+        keyboardPerm && keyboardInputAllowed && !isViewOnly &&
+        ffi.ffiModel.pi.isSet.value && !ffi.ffiModel.waitForFirstImage.value &&
+        !ffi.cursorModel.isPeerControlProtected;
+  }
+
+  late final game = GameInput(
+    allowed: () => _deviceInputAllowed,
+    emit: (key, down) => inputKey(key, down: down, press: false),
+    sendReport: (event) => bind.sessionSendPointer(
+        sessionId: sessionId, msg: jsonEncode({'k': 'gamepad', 'v': event})),
+  );
+
+  bool get supportsPen => isWindows && appName == 'MuMuDesk' &&
+      parent.target?.ffiModel.isPeerWindows == true &&
+      parent.target?.ffiModel.pi.platformAdditions['mumudesk_pen'] == true;
+
+  late final pen = WindowsPen(
+    allowed: () => supportsPen && _deviceInputAllowed && !relativeMouseMode.value,
+    remotePoint: (position) {
+      final point = handlePointerDevicePos(kPointerEventKindMouse,
+          position.dx, position.dy, false, kMouseEventTypeDefault,
+          moveCanvas: false);
+      if (point == null) return null;
+      final remote = Point(point.x.floor(), point.y.floor());
+      final rect = parent.target?.ffiModel.rect;
+      return rect != null && rect.contains(Offset(remote.x.toDouble(),
+          remote.y.toDouble())) ? remote : null;
+    },
+    send: (event) => bind.sessionSendPointer(
+        sessionId: sessionId, msg: jsonEncode(modify({'k': 'pen', 'v': event}))),
+  );
+
+  void stopDeviceInput() {
+    game.stop();
+    pen.stop();
+  }
   // Side mouse button support for Linux.
   // Flutter's Linux embedder drops X11 button 8/9 events, so we capture them
   // natively via GDK and forward through the platform channel.
@@ -1454,6 +1495,10 @@ class InputModel {
   }
 
   void enterOrLeave(bool enter) {
+    if (!enter) {
+      game.pause();
+      pen.cancel();
+    }
     toReleaseKeys.release(handleKeyEvent);
     toReleaseRawKeys.release(handleRawKeyEvent);
     _pointerMovedAfterEnter = false;

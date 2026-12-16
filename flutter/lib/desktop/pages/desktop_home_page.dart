@@ -25,6 +25,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 import '../widgets/button.dart';
 import '../mumudesk/mumudesk_home_page.dart';
+import '../mumudesk/mumudesk_nav.dart';
 
 class DesktopHomePage extends StatefulWidget {
   const DesktopHomePage({Key? key}) : super(key: key);
@@ -61,6 +62,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     super.build(context);
     if (bind.isCustomClient() &&
         isDesktop &&
+        !MuMuDesktopLayout.isNative(context) &&
         !bind.isIncomingOnly() &&
         !bind.isOutgoingOnly()) {
       return _buildBlock(child: MumuDeskHomePage(svcStopped: svcStopped));
@@ -802,7 +804,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     rustDeskWinManager.setMethodHandler((call, fromWindowId) async {
       if (!isChattyMethod(call.method)) {
         debugPrint(
-          "[Main] call ${call.method} with args ${call.arguments} from window $fromWindowId");
+          "[Main] call ${call.method} from window $fromWindowId");
       }
       if (call.method == kWindowMainWindowOnTop) {
         windowOnTop(null);
@@ -825,6 +827,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           isTerminal: call.arguments['isTerminal'],
           isTcpTunneling: call.arguments['isTcpTunneling'],
           isRDP: call.arguments['isRDP'],
+          desktopService: call.arguments['desktopService'],
           password: call.arguments['password'],
           forceRelay: call.arguments['forceRelay'],
           connToken: call.arguments['connToken'],

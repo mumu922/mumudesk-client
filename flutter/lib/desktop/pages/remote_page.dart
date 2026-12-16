@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
+import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
@@ -13,6 +14,7 @@ import '../../common/widgets/overlay.dart';
 import '../../common/widgets/remote_input.dart';
 import '../../common.dart';
 import '../../common/widgets/dialog.dart';
+import '../../common/widgets/game_controls.dart';
 import '../../common/widgets/toolbar.dart';
 import '../../models/model.dart';
 import '../../models/input_model.dart';
@@ -68,6 +70,24 @@ class RemotePage extends StatefulWidget {
 
   FFI get ffi => (_lastState.value! as _RemotePageState)._ffi;
 
+  FFI? get attachedSession {
+    final state = _lastState.value as _RemotePageState?;
+    return state != null && state.mounted && !state._ffi.closed ? state._ffi : null;
+  }
+
+  bool get previewBlocked =>
+      (_lastState.value as _RemotePageState?)?._blockableOverlayState.middleBlocked.value ?? true;
+
+  void releaseInputForScreenWall() {
+    final state = _lastState.value as _RemotePageState?;
+    if (state == null || !state.mounted || state._ffi.closed) return;
+    final input = state._ffi.inputModel;
+    input.pen.stop();
+    if (input.relativeMouseMode.value) input.exitRelativeMouseModeWithKeyRelease();
+    state._rawKeyFocusNode.unfocus();
+    input.enterOrLeave(false);
+  }
+
   void releaseMacOSInputForTabTransfer() {
     if (!isMacOS) return;
     // Release before removing the source tab. Its delayed disposal must not
@@ -92,6 +112,7 @@ class _RemotePageState extends State<RemotePage>
   Timer? _timer;
   String keyboardMode = "legacy";
   bool _isWindowBlur = false;
+  final _penSurface = GlobalKey();
   // Known macOS remote-input trade-offs (kept simple intentionally):
   // 1. Dialogs rely on FocusNode loss plus middleBlocked, not mirrored dialog
   //    state. Reproduce: activate remote input, open a dialog, then type.
@@ -151,6 +172,20 @@ class _RemotePageState extends State<RemotePage>
   void initState() {
     super.initState();
     _ffi = FFI(widget.sessionId);
+    _ffi.inputModel.game.desktopFocused = () => mounted &&
+        !_isWindowBlur && _windowsCanFocusRemoteInput &&
+        _rawKeyFocusNode.hasPrimaryFocus;
+    if (isWindows && appName == 'MuMuDesk') {
+      _ffi.inputModel.game.canTouch = () => mounted &&
+          !_isWindowBlur && _windowsCanFocusRemoteInput;
+      _ffi.inputModel.pen.hitTest = _penPosition;
+      _tabStateSubscription = widget.tabController?.state.listen((_) {
+        if (!_isSelectedTab) {
+          _ffi.inputModel.game.pause();
+          _ffi.inputModel.pen.stop();
+        }
+      });
+    }
     if (isMacOS) {
       // SchedulerBinding.instance.lifecycleState is null in the first connection in a new window.
       _macOSLifecycleState = SchedulerBinding.instance.lifecycleState;
@@ -279,9 +314,23 @@ class _RemotePageState extends State<RemotePage>
     _pointerLockCenterDebounceTimer = null;
   }
 
+  Offset? _penPosition(Offset physical) {
+    if (!mounted || _isWindowBlur || !_windowsCanFocusRemoteInput ||
+        ModalRoute.of(context)?.isCurrent != true) return null;
+    final surface = _penSurface.currentContext?.findRenderObject();
+    if (surface == null || !surface.attached) return null;
+    final view = View.of(context);
+    final position = physical / view.devicePixelRatio;
+    final hits = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(hits, position, view.viewId);
+    // Ignore the toolbar, menus and game keys drawn above the remote image.
+    return hits.path.any((e) => identical(e.target, surface)) ? position : null;
+  }
+
   bool get _isSelectedTab {
     final controller = widget.tabController;
     if (controller == null) return true;
+    if (controller.showingScreenWall) return false;
     final tabState = controller.state.value;
     final selected = tabState.selected;
     return selected >= 0 &&
@@ -483,6 +532,8 @@ class _RemotePageState extends State<RemotePage>
   @override
   void onWindowBlur() {
     super.onWindowBlur();
+    _ffi.inputModel.game.pause();
+    _ffi.inputModel.pen.cancel();
     // On windows, we use `focus` way to handle keyboard better.
     // Now on Linux, there's some rdev issues which will break the input.
     // We disable the `focus` way for Linux temporarily.
@@ -618,6 +669,8 @@ class _RemotePageState extends State<RemotePage>
   @override
   void onWindowMinimize() {
     super.onWindowMinimize();
+    _ffi.inputModel.game.pause();
+    _ffi.inputModel.pen.cancel();
     WakelockManager.disable(_uniqueKey);
     if (isMacOS) {
       _macOSFullScreenFocusRecovery.cancel();
@@ -652,6 +705,11 @@ class _RemotePageState extends State<RemotePage>
 
   @override
   Future<void> dispose() async {
+    _ffi.inputModel.stopDeviceInput();
+    _ffi.inputModel.pen.hitTest = null;
+    _ffi.inputModel.game.desktopFocused = null;
+    _ffi.inputModel.game.canTouch = null;
+    _tabStateSubscription?.cancel();
     final closeSession = closeSessionOnDispose.remove(widget.id) ?? true;
 
     // https://github.com/flutter/flutter/issues/64935
@@ -660,7 +718,6 @@ class _RemotePageState extends State<RemotePage>
       if (closeSession) {
         _releaseMacOSRemoteInput();
       }
-      _tabStateSubscription?.cancel();
       WidgetsBinding.instance.removeObserver(this);
     }
     super.dispose();
@@ -739,6 +796,10 @@ class _RemotePageState extends State<RemotePage>
               child: RawKeyFocusScope(
                   focusNode: _rawKeyFocusNode,
                   onFocusChange: (bool imageFocused) {
+                    if (imageFocused && widget.tabController?.showingScreenWall == true) {
+                      _rawKeyFocusNode.unfocus();
+                      return;
+                    }
                     debugPrint(
                         "onFocusChange(window active:${!_isWindowBlur}) $imageFocused");
                     // See [onWindowBlur].
@@ -759,7 +820,18 @@ class _RemotePageState extends State<RemotePage>
                     }
                   },
                   inputModel: _ffi.inputModel,
-                  child: getBodyForDesktop(context))),
+                  child: isWindows && appName == 'MuMuDesk'
+                      ? Listener(key: _penSurface, child: getBodyForDesktop(context))
+                      : getBodyForDesktop(context))),
+          if (isWindows && appName == 'MuMuDesk')
+            Positioned.fill(
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _ffi.inputModel.game.visible,
+                builder: (context, visible, _) => visible
+                    ? ScreenGameKeys(ffi: _ffi)
+                    : const SizedBox.shrink(),
+              ),
+            ),
           Stack(
             children: [
               _ffi.ffiModel.pi.isSet.isTrue &&
@@ -848,6 +920,7 @@ class _RemotePageState extends State<RemotePage>
   }
 
   void enterView(PointerEnterEvent evt) {
+    if (widget.tabController?.showingScreenWall == true) return;
     _ffi.canvasModel.rearmEdgeScroll();
 
     _cursorOverImage.value = true;

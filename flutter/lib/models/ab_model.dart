@@ -9,11 +9,14 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:get/get.dart';
+import 'package:uuid/uuid.dart';
 import 'package:bot_toast/bot_toast.dart';
 
 import '../utils/http_service.dart' as http;
 import '../utils/mumudesk_api.dart';
+import '../utils/mumudesk_credentials.dart';
 import '../common.dart';
+import 'mumudesk_password_sync.dart';
 
 final syncAbOption = 'sync-ab-with-recent-sessions';
 bool shouldSyncAb() {
@@ -41,6 +44,7 @@ enum ForcePullAb {
 }
 
 class AbModel {
+  final passwordSync = MuMuPasswordSync();
   final addressbooks = Map<String, BaseAb>.fromEntries([]).obs;
   final RxString _currentName = ''.obs;
   RxString get currentName => _currentName;
@@ -98,6 +102,7 @@ class AbModel {
 
   reset() async {
     print("reset ab model");
+    passwordSync.error.value = null;
     addressbooks.clear();
     _currentName.value = '';
     _listPullError.value = '';
@@ -118,6 +123,7 @@ class AbModel {
   /// If `force` is `ForcePullAb.current`, the function will only pull the current address book.
   /// If `quiet` is true, the function will not display any notifications or errors.
   var _pulling = false;
+  bool get pulling => _pulling;
   Future<void> pullAb(
       {required ForcePullAb? force, required bool quiet}) async {
     if (bind.isDisableAb()) return;
@@ -187,9 +193,13 @@ class AbModel {
           trySetCurrentToLast();
         }
         if (!addressbooks.containsKey(_currentName.value)) {
-          setCurrentName(legacyMode.value
-              ? _legacyAddressBookName
-              : _personalAddressBookName);
+          if (legacyMode.value && appName == 'MuMuDesk') {
+            _currentName.value = _legacyAddressBookName;
+          } else {
+            setCurrentName(legacyMode.value
+                ? _legacyAddressBookName
+                : _personalAddressBookName);
+          }
         }
         // pull current address book
         await current.pullAb(quiet: quiet);
@@ -215,6 +225,9 @@ class AbModel {
     _callbackPeerUpdate();
     if (listInitialized && current.initialized) {
       _saveCache();
+      if (current.isLegacy() && desktopType == DesktopType.main) {
+        await passwordSync.refresh();
+      }
     }
   }
 
@@ -432,6 +445,7 @@ class AbModel {
     bool res = await current.changeAlias(id: id, alias: alias);
     await pullNonLegacyAfterChange();
     currentAbPeers.refresh();
+    if (appName == 'MuMuDesk') _refreshTab();
     _saveCache();
     return res;
   }
@@ -470,7 +484,17 @@ class AbModel {
   }
 
   Future<bool> deletePeers(List<String> ids) async {
+    final credentials = current.isLegacy()
+        ? ids.map(MuMuDeskCredential.forDevice).whereType<MuMuDeskCredential>().toList()
+        : <MuMuDeskCredential>[];
     final ret = await current.deletePeers(ids);
+    if (ret) {
+      for (final credential in credentials) {
+        if (!credential.delete()) {
+          passwordSync.error.value = '设备已移除，本机密码清理失败，请检查 Windows 凭据管理器';
+        }
+      }
+    }
     await pullNonLegacyAfterChange();
     currentAbPeers.refresh();
     _refreshTab();
@@ -975,6 +999,18 @@ abstract class BaseAb {
 
 class LegacyAb extends BaseAb {
   bool get _isMuMuDesk => appName == 'MuMuDesk';
+  String? _etag;
+  String? _loadedFor;
+  bool _pushing = false;
+
+  // Do not retain a second copy of the bearer token in a cached address book.
+  String? get _login {
+    final token = bind.mainGetLocalOption(key: 'access_token');
+    return token.isEmpty ? null : const Uuid().v5(Uuid.NAMESPACE_URL, token);
+  }
+
+  bool get readyForCurrentLogin => initialized && !abPulling && !_pushing &&
+      _loadedFor != null && _loadedFor == _login;
 
   bool get emtpy => peers.isEmpty && tags.isEmpty;
   // licensedDevices is obtained from personal ab, shared ab restrict it in server
@@ -1013,14 +1049,18 @@ class LegacyAb extends BaseAb {
   @override
   Future<bool> pullAbImpl({quiet = false}) async {
     bool ret = false;
+    if (_isMuMuDesk && _pushing) return false;
+    final authHeaders = getHttpHeaders();
     final api = "${await bind.mainGetApiServer()}/api/ab/get";
     int? statusCode;
     try {
-      var authHeaders = getHttpHeaders();
       authHeaders['Content-Type'] = "application/json";
       authHeaders['Accept-Encoding'] = "gzip";
       final resp = await http.post(Uri.parse(api),
           headers: authHeaders, body: '{}');
+      if (_isMuMuDesk && authHeaders['Authorization'] != getHttpHeaders()['Authorization']) {
+        return false;
+      }
       statusCode = resp.statusCode;
       if (statusCode != 200) {
         throw 'HTTP $statusCode';
@@ -1049,6 +1089,10 @@ class LegacyAb extends BaseAb {
           ret = true;
         }
       }
+      if (_isMuMuDesk && ret) {
+        _etag = resp.headers['etag'];
+        _loadedFor = _login;
+      }
     } catch (err) {
       if (!quiet) {
         pullError.value =
@@ -1068,17 +1112,30 @@ class LegacyAb extends BaseAb {
       {bool toastIfFail = true, bool toastIfSucc = true}) async {
     debugPrint("pushAb: toastIfFail:$toastIfFail, toastIfSucc:$toastIfSucc");
     if (!gFFI.userModel.isLogin) return false;
+    final authHeaders = getHttpHeaders();
+    if (_isMuMuDesk && (_pushing || abPulling ||
+        _loadedFor == null || _loadedFor != _login)) {
+      pushError.value = '请刷新地址簿后重试';
+      return false;
+    }
     pushError.value = '';
     bool ret = false;
+    _pushing = true;
     try {
       //https: //stackoverflow.com/questions/68249333/flutter-getx-updating-item-in-children-list-is-not-reactive
       peers.refresh();
       final api = "${await bind.mainGetApiServer()}/api/ab";
-      var authHeaders = getHttpHeaders();
+      if (_isMuMuDesk && _etag != null) authHeaders['If-Match'] = _etag!;
       authHeaders['Content-Type'] = "application/json";
       final body = jsonEncode({"data": jsonEncode(_serialize())});
       http.Response resp =
           await http.post(Uri.parse(api), headers: authHeaders, body: body);
+      if (_isMuMuDesk && authHeaders['Authorization'] != getHttpHeaders()['Authorization']) {
+        return false;
+      }
+      if (_isMuMuDesk && resp.statusCode == 412) {
+        throw '地址簿已在其他设备更新，请刷新后重试';
+      }
       if (resp.statusCode == 200 &&
           (resp.body.isEmpty || resp.body.toLowerCase() == 'null')) {
         ret = true;
@@ -1087,15 +1144,18 @@ class LegacyAb extends BaseAb {
             _jsonDecodeRespMap(decode_http_response(resp), resp.statusCode);
         if (json.containsKey('error')) {
           throw json['error'];
-        } else if (resp.statusCode == 200) {
+        } else if (resp.statusCode == 200 && (!_isMuMuDesk || json['ok'] != false)) {
           ret = true;
         } else {
           throw 'HTTP ${resp.statusCode}';
         }
       }
+      if (_isMuMuDesk && ret) _etag = resp.headers['etag'];
     } catch (e) {
       pushError.value =
           '${translate('push_ab_failed_tip')}: ${translate(e.toString())}';
+    } finally {
+      _pushing = false;
     }
 
     // The MuMuDesk editor reports cloud sync and local credential errors together.

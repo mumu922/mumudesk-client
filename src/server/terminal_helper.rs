@@ -292,8 +292,15 @@ pub fn encode_resize_message(rows: u16, cols: u16) -> Vec<u8> {
     encode_helper_message(MSG_TYPE_RESIZE, &payload)
 }
 
-/// Get the default shell for Windows.
-pub fn get_default_shell() -> String {
+/// Only the built-in command prompt or the default shell can be requested.
+pub fn windows_shell(windows_cmd: bool) -> String {
+    if windows_cmd {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        return std::path::PathBuf::from(root)
+            .join(r"System32\cmd.exe")
+            .to_string_lossy()
+            .into_owned();
+    }
     // Try PowerShell Core first (absolute paths only)
     let pwsh_paths = [
         "pwsh.exe",
@@ -707,6 +714,7 @@ pub fn launch_terminal_helper_with_token(
     terminal_id: i32,
     rows: u16,
     cols: u16,
+    windows_cmd: bool,
 ) -> Result<HelperProcessInfo> {
     let exe_path =
         std::env::current_exe().map_err(|e| anyhow!("Failed to get current exe path: {}", e))?;
@@ -714,8 +722,9 @@ pub fn launch_terminal_helper_with_token(
     // Build command line arguments (without exe path to avoid escaping issues)
     // lpApplicationName will contain the exe path separately
     let cmd_args = format!(
-        "--terminal-helper {} {} {} {} {}",
-        input_pipe_name, output_pipe_name, rows, cols, terminal_id
+        "--terminal-helper {} {} {} {} {}{}",
+        input_pipe_name, output_pipe_name, rows, cols, terminal_id,
+        if windows_cmd { " --cmd" } else { "" }
     );
 
     log::debug!("Launching terminal helper for terminal {}", terminal_id);
@@ -857,7 +866,7 @@ pub fn run_terminal_helper(args: &[String]) -> Result<()> {
     let pty_system = portable_pty::native_pty_system();
     let pty_pair = pty_system.openpty(pty_size).context("Failed to open PTY")?;
 
-    let shell = get_default_shell();
+    let shell = windows_shell(args.get(5).is_some_and(|v| v == "--cmd"));
     log::debug!("Using shell: {}", shell);
 
     let mut cmd = CommandBuilder::new(&shell);

@@ -41,7 +41,7 @@ Future<void> main(List<String> args) async {
   earlyAssert();
   WidgetsFlutterBinding.ensureInitialized();
 
-  debugPrint("launch args: $args");
+  debugPrint('Launch argument count: ${args.length}');
   kBootArgs = List.from(args);
 
   if (!isDesktop) {
@@ -363,7 +363,10 @@ hideCmWindow({bool isStartup = false}) async {
   }
 }
 
-ThemeData _mumuThemeData() => mumuThemeData().copyWith(
+bool get _fixedBrandTheme =>
+    bind.isCustomClient() && !(isWindows && appName == 'MuMuDesk');
+
+ThemeData muMuClientTheme() => mumuThemeData().copyWith(
       extensions: <ThemeExtension<dynamic>>[
         ColorThemeExtension.light,
         TabbarTheme.light,
@@ -381,10 +384,9 @@ void _runApp(
       navigatorKey: globalKey,
       debugShowCheckedModeBanner: false,
       title: title,
-      theme: bind.isCustomClient() ? _mumuThemeData() : MyTheme.lightTheme,
-      darkTheme: bind.isCustomClient() ? _mumuThemeData() : MyTheme.darkTheme,
-      themeMode:
-          bind.isCustomClient() ? ThemeMode.light : themeMode,
+      theme: bind.isCustomClient() ? muMuClientTheme() : MyTheme.lightTheme,
+      darkTheme: _fixedBrandTheme ? muMuClientTheme() : MyTheme.darkTheme,
+      themeMode: _fixedBrandTheme ? ThemeMode.light : themeMode,
       home: home,
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
@@ -451,7 +453,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.window.onPlatformBrightnessChanged = () {
-      if (bind.isCustomClient()) return;
+      if (_fixedBrandTheme) return;
       final userPreference = MyTheme.getThemeModePreference();
       if (userPreference != ThemeMode.system) return;
       WidgetsBinding.instance.handlePlatformBrightnessChanged();
@@ -522,13 +524,9 @@ class _AppState extends State<App> with WidgetsBindingObserver {
           title: isWeb
               ? '${bind.mainGetAppNameSync()} Web Client V2 (Preview)'
               : bind.mainGetAppNameSync(),
-          theme: bind.isCustomClient()
-              ? _mumuThemeData()
-              : MyTheme.lightTheme,
-          darkTheme: bind.isCustomClient()
-              ? _mumuThemeData()
-              : MyTheme.darkTheme,
-          themeMode: bind.isCustomClient()
+          theme: _fixedBrandTheme ? muMuClientTheme() : MyTheme.lightTheme,
+          darkTheme: _fixedBrandTheme ? muMuClientTheme() : MyTheme.darkTheme,
+          themeMode: _fixedBrandTheme
               ? ThemeMode.light
               : MyTheme.currentThemeMode(),
           home: isDesktop

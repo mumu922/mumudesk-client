@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/display.dart';
+import 'package:flutter_hbb/common/widgets/game_controls.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/models/chat_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -26,7 +27,9 @@ import './kb_layout_type_chooser.dart';
 import 'package:flutter_hbb/utils/scale.dart';
 import 'package:flutter_hbb/common/widgets/custom_scale_base.dart';
 import '../mumudesk/mumudesk_relay_switch.dart';
+import '../mumudesk/mumudesk_screen_wall.dart';
 import '../mumudesk/mumudesk_theme.dart';
+import 'tabbar_widget.dart' show DesktopTabController;
 
 enum _ToolbarEdge { top, right, bottom, left }
 
@@ -1340,6 +1343,15 @@ class _ControlMenu extends StatelessWidget {
         hoverColor: _ToolbarTheme.hoverBlueColor,
         ffi: ffi,
         menuChildrenGetter: (_) => [
+              if (isWindows && appName == 'MuMuDesk' &&
+                  ffi.connType == ConnType.defaultConn &&
+                  Get.isRegistered<DesktopTabController>())
+                MenuButton(
+                  ffi: ffi,
+                  child: const Text('屏幕墙').paddingOnly(left: 26),
+                  onPressed: () => showMuMuScreenWall(
+                      context, Get.find<DesktopTabController>()),
+                ),
               if (!isWeb &&
                   appName == 'MuMuDesk' &&
                   ffi.connType == ConnType.defaultConn &&
@@ -2617,6 +2629,41 @@ class _KeyboardMenu extends StatelessWidget {
               keyboardMode(),
               localKeyboardType(),
               inputSource(),
+              if (isWindows && appName == 'MuMuDesk' &&
+                  ffi.connType == ConnType.defaultConn) ...[
+                MenuButton(
+                  ffi: ffi,
+                  child: Text(ffi.inputModel.game.controller == null
+                          ? '手柄设置'
+                          : ffi.inputModel.game.native ? '手柄 · Xbox' : '手柄 · 按键映射')
+                      .paddingOnly(left: 26.0),
+                  onPressed: ffiModel.viewOnly
+                      ? null : () => showGameControls(ffi, onScreen: false),
+                ),
+                MenuButton(
+                  ffi: ffi,
+                  child: Text(ffi.inputModel.game.visible.value
+                          ? '触屏游戏键盘 · 已开启' : '触屏游戏键盘')
+                      .paddingOnly(left: 26.0),
+                  onPressed: ffiModel.viewOnly
+                      ? null : () => showGameControls(ffi, onScreen: true),
+                ),
+                if (ffi.inputModel.supportsPen)
+                  CkbMenuButton(
+                    ffi: ffi,
+                    value: ffi.inputModel.pen.enabled,
+                    onChanged: ffiModel.viewOnly ? null : (value) async {
+                      if (value == true) {
+                        if (!await ffi.inputModel.pen.enable()) {
+                          showToast('数位板未开启，请检查 Windows Ink、远控权限和相对鼠标模式');
+                        }
+                      } else {
+                        ffi.inputModel.pen.stop();
+                      }
+                    },
+                    child: const Text('数位板压感 · Windows Ink'),
+                  ),
+              ],
               Divider(),
               viewMode(),
               if ([kPeerPlatformWindows, kPeerPlatformMacOS, kPeerPlatformLinux]

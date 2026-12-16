@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/desktop/mumudesk/mumudesk_nav.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
@@ -96,15 +97,27 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
             backgroundColor: Theme.of(context).colorScheme.background,
             body: DesktopTab(
               controller: tabController,
-              tail: Offstage(
-                offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
-                child: ActionIcon(
-                  message: 'Settings',
-                  icon: IconFont.menu,
-                  onTap: DesktopTabPage.onAddSetting,
-                  isClose: false,
+              tail: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (isWindows &&
+                    !kUseCompatibleUiMode &&
+                    isCustomClient &&
+                    appName == 'MuMuDesk')
+                  ActionIcon(
+                    message: '返回沐木界面',
+                    icon: Icons.dashboard_rounded,
+                    onTap: () => mumuNativeLayout.value = false,
+                    isClose: false,
+                  ),
+                Offstage(
+                  offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
+                  child: ActionIcon(
+                    message: 'Settings',
+                    icon: IconFont.menu,
+                    onTap: DesktopTabPage.onAddSetting,
+                    isClose: false,
+                  ),
                 ),
-              ),
+              ]),
             )));
     return isMacOS || kUseCompatibleUiMode
         ? tabWidget

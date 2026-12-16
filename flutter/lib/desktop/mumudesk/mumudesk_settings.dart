@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +6,12 @@ import 'package:flutter_hbb/common.dart' hide Dialog;
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart'
     show changeIdDialog, checkUnlockPinDialog;
+import 'package:flutter_hbb/common/widgets/setting_widgets.dart'
+    show
+        customImageQualitySetting,
+        getOtherDefaultSettingOption,
+        isOtherDefaultSettingReadOnly,
+        setOtherDefaultSettingOption;
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart'
     show setPasswordDialog;
 import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
@@ -20,6 +25,7 @@ import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 import 'mumudesk_theme.dart';
+import 'mumudesk_usb_host.dart';
 
 enum MuMuSettingsTab { general, safety, network, display, about }
 
@@ -705,9 +711,7 @@ class _SafetyTabState extends State<_SafetyTab> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                online
-                                    ? '服务在线，可以更改 ID'
-                                    : '服务未就绪时无法更改 ID',
+                                online ? '服务在线，可以更改 ID' : '服务未就绪时无法更改 ID',
                                 style: muMuText(
                                   fontSize: 11.5,
                                   color: online
@@ -923,6 +927,13 @@ class _SafetyTabState extends State<_SafetyTab> {
               ),
             ],
           ),
+          if (isWindows &&
+              !isTcpTunnelingMenuHidden() &&
+              !bind.isDisableSettings())
+            MuMuUsbHost(
+                canShare: _accessMode == 'full' ||
+                    (_accessMode == 'custom' &&
+                        _perms[kOptionEnableTunnel] == true)),
         ]);
       },
     );
@@ -1185,7 +1196,9 @@ class _GeneralTabState extends State<_GeneralTab> {
       children: [
         _MuMuSwitchRow(
           title: '在新标签页中打开连接',
-          subtitle: '关闭后，新连接会替换当前标签页。',
+          subtitle: isWindows
+              ? '开启后，可以在同一远控窗口的屏幕墙查看多个会话。关闭后，新连接在独立窗口中打开。'
+              : '关闭后，新连接在独立窗口中打开。',
           value: _openNewTab,
           onChanged: (v) async {
             setState(() => _openNewTab = v);
@@ -1561,6 +1574,7 @@ class _DisplayTabState extends State<_DisplayTab> {
   late String _imageQuality;
   late String _viewStyle;
   late String _codec;
+  late final Widget _qualityControls = customImageQualitySetting();
 
   @override
   void initState() {
@@ -1576,6 +1590,22 @@ class _DisplayTabState extends State<_DisplayTab> {
 
   Future<void> _setOption(String key, String value) async {
     await bind.mainSetUserDefaultOption(key: key, value: value);
+  }
+
+  Widget _displayDefault(String key, String title, String subtitle) {
+    final locked = isOtherDefaultSettingReadOnly(key);
+    return _MuMuSwitchRow(
+      title: title,
+      subtitle: locked ? '管理员已锁定' : subtitle,
+      value: getOtherDefaultSettingOption(key) == 'Y',
+      onChanged: locked
+          ? null
+          : (v) async {
+              await setOtherDefaultSettingOption(
+                  key, v ? 'Y' : defaultOptionNo);
+              if (mounted) setState(() {});
+            },
+    );
   }
 
   List<MuMuSelectOption<String>> _codecOptions() {
@@ -1610,21 +1640,18 @@ class _DisplayTabState extends State<_DisplayTab> {
 
   @override
   Widget build(BuildContext context) {
-    final imageOptions = <MuMuSelectOption<String>>[
-      const MuMuSelectOption(value: kRemoteImageQualityBest, label: '最佳画质'),
-      const MuMuSelectOption(value: kRemoteImageQualityBalanced, label: '均衡'),
-      const MuMuSelectOption(value: kRemoteImageQualityLow, label: '低延迟'),
-    ];
-    if (!imageOptions.any((o) => o.value == _imageQuality)) {
-      imageOptions.add(
-        MuMuSelectOption(value: _imageQuality, label: '自定义'),
-      );
+    final qualityLocked = isOptionFixed(kOptionImageQuality);
+    final viewLocked = isOptionFixed(kOptionViewStyle);
+    void changeQuality(String v) {
+      setState(() => _imageQuality = v);
+      _setOption(kOptionImageQuality, v);
     }
+
     return _tabBody(context, [
       const _TextScaleCard(),
       MuMuSettingsCard(
         title: '远程画面',
-        subtitle: '新建远程会话时使用的默认画质与缩放方式；会话中可在工具栏随时调整。',
+        subtitle: '新设备连接时使用这些默认值。已有设备可以在会话工具栏单独调整。',
         icon: Icons.hd_outlined,
         children: [
           Text(
@@ -1637,38 +1664,35 @@ class _DisplayTabState extends State<_DisplayTab> {
             groupValue: _imageQuality,
             title: '最佳画质',
             subtitle: '画面最清晰，占用带宽较高，适合高速网络。',
-            onChanged: (v) {
-              setState(() => _imageQuality = v);
-              _setOption(kOptionImageQuality, v);
-            },
+            onChanged: qualityLocked ? null : changeQuality,
           ),
           _ChoiceTile<String>(
             value: kRemoteImageQualityBalanced,
             groupValue: _imageQuality,
             title: '均衡',
             subtitle: '在清晰度与流畅度之间自动平衡，推荐日常使用。',
-            onChanged: (v) {
-              setState(() => _imageQuality = v);
-              _setOption(kOptionImageQuality, v);
-            },
+            onChanged: qualityLocked ? null : changeQuality,
           ),
           _ChoiceTile<String>(
             value: kRemoteImageQualityLow,
             groupValue: _imageQuality,
             title: '低延迟',
             subtitle: '优先保证操作响应速度，适合弱网环境。',
-            onChanged: (v) {
-              setState(() => _imageQuality = v);
-              _setOption(kOptionImageQuality, v);
-            },
+            onChanged: qualityLocked ? null : changeQuality,
           ),
-          if (_imageQuality == kRemoteImageQualityCustom)
-            _ChoiceTile<String>(
-              value: kRemoteImageQualityCustom,
-              groupValue: _imageQuality,
-              title: '自定义',
-              subtitle: '当前使用自定义画质参数。',
-            ),
+          _ChoiceTile<String>(
+            value: kRemoteImageQualityCustom,
+            groupValue: _imageQuality,
+            title: '自定义',
+            subtitle: '调节码率和帧率上限。实际帧率取决于网络和两端设备能力。',
+            onChanged: qualityLocked ? null : changeQuality,
+          ),
+          Offstage(
+              offstage: _imageQuality != kRemoteImageQualityCustom,
+              child: _qualityControls),
+          _displayDefault(kOptionI444, '真彩色（4:4:4）', '减少小字和彩色边缘失真，需要兼容的编码器。'),
+          _displayDefault(
+              kOptionShowQualityMonitor, '显示画质信息', '在远控窗口查看码率、帧率、延迟和编码。'),
           const SizedBox(height: 8),
           Text(
             '画面缩放',
@@ -1680,21 +1704,43 @@ class _DisplayTabState extends State<_DisplayTab> {
             groupValue: _viewStyle,
             title: '自适应窗口',
             subtitle: '按窗口大小等比例缩放远程画面，推荐。',
-            onChanged: (v) {
-              setState(() => _viewStyle = v);
-              _setOption(kOptionViewStyle, v);
-            },
+            onChanged: viewLocked
+                ? null
+                : (v) {
+                    setState(() => _viewStyle = v);
+                    _setOption(kOptionViewStyle, v);
+                  },
           ),
           _ChoiceTile<String>(
             value: kRemoteViewStyleOriginal,
             groupValue: _viewStyle,
             title: '原始比例',
             subtitle: '保持远程桌面原始分辨率显示，超出部分可滚动查看。',
-            onChanged: (v) {
-              setState(() => _viewStyle = v);
-              _setOption(kOptionViewStyle, v);
-            },
+            onChanged: viewLocked
+                ? null
+                : (v) {
+                    setState(() => _viewStyle = v);
+                    _setOption(kOptionViewStyle, v);
+                  },
           ),
+        ],
+      ),
+      MuMuSettingsCard(
+        title: '多屏与鼠标',
+        subtitle: '连接多屏设备后，可以在工具栏选择单屏、全部屏幕或分窗口查看。',
+        icon: Icons.monitor_outlined,
+        children: [
+          _displayDefault(kKeyShowMonitorsToolbar, '工具栏显示屏幕编号', '快速切换被控端的显示器。'),
+          _displayDefault(kKeyShowDisplaysAsIndividualWindows, '每个屏幕在独立窗口中打开',
+              '在多个窗口中分别查看被控端的屏幕。'),
+          _displayDefault(kKeyUseAllMyDisplaysForTheRemoteSession, '使用本机所有显示器',
+              '两端都有多个屏幕时，按屏幕顺序分配远程画面。'),
+          _displayDefault(
+              kOptionShowRemoteCursor, '显示被控端鼠标', '默认隐藏。连接后也可在工具栏随时切换。'),
+          _displayDefault(
+              kOptionFollowRemoteCursor, '跟随被控端鼠标', '在多屏会话中跟随鼠标所在的屏幕。'),
+          _displayDefault(
+              kOptionFollowRemoteWindow, '跟随被控端窗口焦点', '自动切换至当前活动窗口所在的屏幕。'),
         ],
       ),
       MuMuSettingsCard(
@@ -1718,10 +1764,12 @@ class _DisplayTabState extends State<_DisplayTab> {
                 width: 230,
                 value: _codec,
                 options: _codecOptions(),
-                onChanged: (v) {
-                  setState(() => _codec = v);
-                  _setOption(kOptionCodecPreference, v);
-                },
+                onChanged: isOptionFixed(kOptionCodecPreference)
+                    ? null
+                    : (v) {
+                        setState(() => _codec = v);
+                        _setOption(kOptionCodecPreference, v);
+                      },
               ),
             ],
           ),

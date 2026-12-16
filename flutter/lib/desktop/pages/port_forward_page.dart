@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
+import 'package:flutter_hbb/desktop/mumudesk/mumudesk_tunnels.dart';
+import 'package:flutter_hbb/utils/mumudesk_services.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:get/get.dart';
@@ -32,10 +34,14 @@ class PortForwardPage extends StatefulWidget {
     this.loginMethod = '',
     required this.tabController,
     required this.isRDP,
+    String initialService = 'tcp',
     required this.isSharedPassword,
     this.forceRelay,
     this.connToken,
-  }) : super(key: key);
+  })  : service = initialService.obs,
+        super(key: key);
+  final RxString service;
+  String get tabKey => isRDP ? 'rdp:$id' : id;
   final String id;
   final String? password;
   final String loginMethod;
@@ -76,11 +82,12 @@ class _PortForwardPageState extends State<PortForwardPage>
         forceRelay: widget.forceRelay,
         connToken: widget.connToken,
         isRdp: widget.isRDP);
-    Get.put<FFI>(_ffi, tag: 'pf_${widget.id}');
+    Get.put<FFI>(_ffi, tag: 'pf_${widget.tabKey}');
+    if (!widget.isRDP) refreshTunnelConfig();
     debugPrint("Port forward page init success with id ${widget.id}");
     // Call onSelected in post frame callback, since we cannot guarantee that the callback will not call setState.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      widget.tabController.onSelected?.call(widget.id);
+      if (mounted) widget.tabController.onSelected?.call(widget.tabKey);
     });
   }
 
@@ -88,45 +95,44 @@ class _PortForwardPageState extends State<PortForwardPage>
   void dispose() {
     _ffi.close();
     _ffi.dialogManager.dismissAll();
-    Get.delete<FFI>(tag: 'pf_${widget.id}');
+    localPortController.dispose();
+    remotePortController.dispose();
+    remoteHostController.dispose();
+    Get.delete<FFI>(tag: 'pf_${widget.tabKey}');
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final mapping = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        buildPrompt(context),
+        Expanded(
+            child: Container(
+          decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surface,
+              border: Border.all(width: 1, color: MyTheme.border)),
+          child: widget.isRDP ? buildRdp(context) : buildTunnel(context),
+        )),
+      ],
+    );
+    final services = !widget.isRDP &&
+        isWindows &&
+        appName == 'MuMuDesk' &&
+        !isTcpTunnelingMenuHidden();
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: FutureBuilder(future: () async {
-        if (!widget.isRDP) {
-          refreshTunnelConfig();
-        }
-      }(), builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.done) {
-          return Container(
-            decoration: BoxDecoration(
-                border: Border.all(
-                    width: 20,
-                    color: Theme.of(context).scaffoldBackgroundColor)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                buildPrompt(context),
-                Flexible(
-                  child: Container(
-                    decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.background,
-                        border: Border.all(width: 1, color: MyTheme.border)),
-                    child:
-                        widget.isRDP ? buildRdp(context) : buildTunnel(context),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-        return const Offstage();
-      }),
+      body: Padding(
+        padding: const EdgeInsets.all(18),
+        child: services
+            ? MuMuTunnels(
+                ffi: _ffi,
+                peerId: widget.id,
+                selected: widget.service,
+                mapping: mapping)
+            : mapping,
+      ),
     );
   }
 
@@ -209,24 +215,32 @@ class _PortForwardPageState extends State<PortForwardPage>
             inputFormatters: portInputFormatter),
         ElevatedButton(
           onPressed: () async {
-            int? localPort = int.tryParse(localPortController.text);
-            int? remotePort = int.tryParse(remotePortController.text);
-            if (localPort != null &&
-                remotePort != null &&
-                (remoteHostController.text.isEmpty ||
-                    remoteHostController.text.trim().isNotEmpty)) {
-              await bind.sessionAddPortForward(
-                  sessionId: _ffi.sessionId,
-                  localPort: localPort,
-                  remoteHost: remoteHostController.text.trim().isEmpty
-                      ? 'localhost'
-                      : remoteHostController.text.trim(),
-                  remotePort: remotePort);
-              localPortController.clear();
-              remoteHostController.clear();
-              remotePortController.clear();
-              refreshTunnelConfig();
+            final localPort = parseServicePort(localPortController.text);
+            final remotePort = parseServicePort(remotePortController.text);
+            if (localPort == null || remotePort == null) {
+              showToast('请输入 1–65535 之间的端口号');
+              return;
             }
+            if (pfs.any((mapping) => mapping.localPort == localPort)) {
+              showToast('该本机端口已配置，请更换端口');
+              return;
+            }
+            if (remoteHostController.text.trim().contains(RegExp(r'\s'))) {
+              showToast('远程主机名不能包含空格');
+              return;
+            }
+            await bind.sessionAddPortForward(
+                sessionId: _ffi.sessionId,
+                localPort: localPort,
+                remoteHost: remoteHostController.text.trim().isEmpty
+                    ? 'localhost'
+                    : remoteHostController.text.trim(),
+                remotePort: remotePort);
+            if (!mounted) return;
+            localPortController.clear();
+            remoteHostController.clear();
+            remotePortController.clear();
+            refreshTunnelConfig();
           },
           child: Text(
             translate('Add'),
@@ -286,9 +300,11 @@ class _PortForwardPageState extends State<PortForwardPage>
   }
 
   void refreshTunnelConfig() async {
-    String peer = bind.mainGetPeerSync(id: widget.id);
-    Map<String, dynamic> config = jsonDecode(peer);
-    List<dynamic> infos = config['port_forwards'] as List;
+    if (!mounted) return;
+    final peer = bind.mainGetPeerSync(id: widget.id);
+    if (peer.isEmpty) return;
+    final config = jsonDecode(peer);
+    final infos = config['port_forwards'] as List? ?? [];
     List<_PortForward> result = List.empty(growable: true);
     for (var e in infos) {
       result.add(_PortForward.fromJson(e));

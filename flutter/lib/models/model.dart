@@ -236,6 +236,7 @@ class FfiModel with ChangeNotifier {
     final hasKeyboardPerm = _permissions['keyboard'] != false;
     if (hadKeyboardPerm && !hasKeyboardPerm) {
       final inputModel = parent.target?.inputModel;
+      inputModel?.stopDeviceInput();
       if (inputModel != null && inputModel.relativeMouseMode.value) {
         inputModel.setRelativeMouseMode(false);
         showToast(translate('rel-mouse-permission-lost-tip'));
@@ -338,6 +339,16 @@ class FfiModel with ChangeNotifier {
         closeConnection(id: peerId);
       } else if (name == 'toast') {
         handleToast(evt, sessionId, peerId);
+      } else if (name == 'mumudesk_gamepad') {
+        final pad = parent.target?.inputModel.game;
+        if (pad != null && pad.native) {
+          if (evt['state'] == 'ready') {
+            showToast('被控端已接入虚拟 Xbox 手柄');
+          } else {
+            pad.setController(null);
+            showToast('无法接入虚拟手柄，请检查被控端 ViGEmBus 驱动或改用按键映射');
+          }
+        }
       } else if (name == 'set_multiple_windows_session') {
         handleMultipleWindowsSession(evt, sessionId, peerId);
       } else if (name == 'peer_info') {
@@ -1119,6 +1130,7 @@ class FfiModel with ChangeNotifier {
 
   void reconnect(OverlayDialogManager dialogManager, SessionID sessionId,
       bool forceRelay) {
+    parent.target?.inputModel.stopDeviceInput();
     // Disable relative mouse mode before reconnecting to ensure cursor is released.
     parent.target?.inputModel.setRelativeMouseMode(false);
     _cancelPendingMonitorRestore();
@@ -1416,6 +1428,18 @@ class FfiModel with ChangeNotifier {
     if (isMobile) {
       virtualMouseMode.loadOptions();
     }
+    if (connType == ConnType.defaultConn || connType == ConnType.viewCamera ||
+        connType == ConnType.terminal) {
+      _pi.platformAdditions = {};
+      final additions = evt['platform_additions'];
+      if (additions is String && additions.isNotEmpty) {
+        try {
+          _pi.platformAdditions = json.decode(additions);
+        } catch (_) {
+          debugPrint('Failed to decode platformAdditions');
+        }
+      }
+    }
     if (connType == ConnType.fileTransfer) {
       parent.target?.fileModel.onReady();
     } else if (connType == ConnType.terminal) {
@@ -1478,17 +1502,6 @@ class FfiModel with ChangeNotifier {
       setShowMyCursor(bind.sessionGetToggleOptionSync(
           sessionId: sessionId, arg: kOptionToggleShowMyCursor));
     }
-    if (connType == ConnType.defaultConn || connType == ConnType.viewCamera) {
-      final platformAdditions = evt['platform_additions'];
-      if (platformAdditions != null && platformAdditions != '') {
-        try {
-          _pi.platformAdditions = json.decode(platformAdditions);
-        } catch (e) {
-          debugPrint('Failed to decode platformAdditions $e');
-        }
-      }
-    }
-
     _pi.isSet.value = true;
     stateGlobal.resetLastResolutionGroupValues(peerId);
 
@@ -1849,6 +1862,7 @@ class FfiModel with ChangeNotifier {
       //
     }
     if (_viewOnly != value) {
+      if (value) parent.target?.inputModel.stopDeviceInput();
       _viewOnly = value;
       notifyListeners();
     }
@@ -4401,6 +4415,7 @@ class FFI {
 
   /// Close the remote session.
   Future<void> close({bool closeSession = true}) async {
+    inputModel.stopDeviceInput();
     closed = true;
     if (isWeb) {
       platformFFI.clearVideoFrameCallback();

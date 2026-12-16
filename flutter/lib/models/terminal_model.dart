@@ -44,6 +44,7 @@ TerminalClipboardWritePermission terminalClipboardWritePermission(
 }
 
 class TerminalModel with ChangeNotifier {
+  final bool windowsCmd;
   final String id; // peer id
   final FFI parent;
   final int terminalId;
@@ -158,7 +159,7 @@ class TerminalModel with ChangeNotifier {
     }
   }
 
-  TerminalModel(this.parent, [this.terminalId = 0]) : id = parent.id {
+  TerminalModel(this.parent, [this.terminalId = 0, this.windowsCmd = false]) : id = parent.id {
     terminal = RustDeskTerminal(
       maxLines: 10000,
       onClipboardWrite: writeTerminalClipboard,
@@ -229,8 +230,11 @@ class TerminalModel with ChangeNotifier {
 
   Future<void> openTerminal({bool force = false}) async {
     if (_terminalOpened && !force) return;
-    // Request the remote side to open a terminal with default shell
-    // The remote side will decide which shell to use based on its OS
+    final useCmd = windowsCmd && parent.ffiModel.isPeerWindows &&
+        parent.ffiModel.pi.platformAdditions['mumudesk_cmd'] == true;
+    if (windowsCmd && !useCmd && !force) {
+      showToast('对方未提供 CMD 选项，已使用默认终端');
+    }
 
     // Get terminal dimensions, ensuring they are valid
     int rows = 24;
@@ -246,14 +250,19 @@ class TerminalModel with ChangeNotifier {
     debugPrint(
         '[TerminalModel] Opening terminal $terminalId, sessionId: ${parent.sessionId}, size: ${cols}x$rows');
     try {
-      await bind
-          .sessionOpenTerminal(
-        sessionId: parent.sessionId,
-        terminalId: terminalId,
-        rows: rows,
-        cols: cols,
-      )
-          .timeout(
+      final request = useCmd
+          ? bind.sessionSetCommon(
+              sessionId: parent.sessionId,
+              key: 'mumudesk-open-cmd',
+              value: jsonEncode([terminalId, rows, cols]),
+            )
+          : bind.sessionOpenTerminal(
+              sessionId: parent.sessionId,
+              terminalId: terminalId,
+              rows: rows,
+              cols: cols,
+            );
+      await request.timeout(
         const Duration(seconds: 5),
         onTimeout: () {
           throw TimeoutException(

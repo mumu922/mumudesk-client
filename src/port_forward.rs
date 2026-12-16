@@ -16,13 +16,13 @@ use hbb_common::{
 };
 use base::message_proto::*;
 
-fn run_rdp(port: u16, name: &str) {
-    std::process::Command::new("cmdkey")
-        .arg("/delete:localhost")
-        .output()
-        .ok();
-    let username = std::env::var("rdp_username").unwrap_or_default();
-    let password = std::env::var("rdp_password").unwrap_or_default();
+fn run_rdp(port: u16, name: &str, lc: &Arc<RwLock<LoginConfigHandler>>) {
+    // Concurrent RDP windows must not share credentials via the environment.
+    let (username, password) = {
+        let lc = lc.read().unwrap();
+        (lc.get_option("rdp_username"), lc.get_option("rdp_password"))
+    };
+    let mut client = std::process::Command::new("mstsc");
     if !username.is_empty() || !password.is_empty() {
         let mut args = vec!["/generic:localhost".to_owned()];
         if !username.is_empty() {
@@ -35,10 +35,14 @@ fn run_rdp(port: u16, name: &str) {
             .args(&args)
             .output()
             .ok();
+    } else {
+        // Ask Windows for this connection's credentials without deleting any
+        // existing localhost credential owned by the user.
+        client.arg("/prompt");
     }
     // Keep using /v instead of a generated .rdp file: mstsc then preserves the
     // user's Default.rdp settings and avoids unsigned-file warnings or policies.
-    match std::process::Command::new("mstsc")
+    match client
         .arg(format!("/v:localhost:{}", port))
         .spawn()
     {
@@ -80,13 +84,18 @@ pub async fn listen(
     lc: Arc<RwLock<LoginConfigHandler>>,
     remote_host: String,
     remote_port: i32,
+    bound: Option<Arc<std::net::TcpListener>>,
 ) -> ResultType<()> {
-    let listener = tcp::new_listener(format!("127.0.0.1:{}", port), true).await?;
+    let listener = if let Some(socket) = bound {
+        tokio::net::TcpListener::from_std(socket.try_clone()?)?
+    } else {
+        tcp::new_listener(format!("127.0.0.1:{}", port), true).await?
+    };
     let addr = listener.local_addr()?;
     log::info!("listening on port {:?}", addr);
     let is_rdp = port == 0;
     if is_rdp {
-        run_rdp(addr.port(), &rdp_display_name(&lc, &id));
+        run_rdp(addr.port(), &rdp_display_name(&lc, &id), &lc);
     }
     let mut ui_receiver = ui_receiver;
     // One tunnel per mapping; the listener drops it on its way out, and that
@@ -147,7 +156,7 @@ pub async fn listen(
                     }
                     Some(Data::NewRDP) => {
                         println!("receive run_rdp from ui_receiver");
-                        run_rdp(addr.port(), &rdp_display_name(&lc, &id));
+                        run_rdp(addr.port(), &rdp_display_name(&lc, &id), &lc);
                     }
                     _ => {}
                 }

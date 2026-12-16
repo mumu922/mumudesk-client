@@ -59,6 +59,17 @@ class HttpService {
   }) async {
     final client = http.Client();
     try {
+      if (!kIsWeb && method == HttpMethod.post &&
+          url.host == 'desk.521015.xyz' && url.path.startsWith('/api/') &&
+          body is String) {
+        if (url.scheme != 'https') throw const FormatException('HTTPS required');
+        final request = http.Request('POST', url)
+          ..followRedirects = false
+          ..headers.addAll(headers ?? const {})
+          ..body = body;
+        return await client.send(request)
+            .then(http.Response.fromStream).timeout(_requestTimeout);
+      }
       var response = http.Response('', 400);
 
       switch (method) {
@@ -115,9 +126,8 @@ class HttpService {
       }
       int statusCode = parsedJson['status_code'];
       return http.Response(body, statusCode, headers: headers);
-    } catch (e) {
-      print('Failed to parse response\n$responseJson\nError:\n$e');
-      throw Exception('Failed to parse response.\n$responseJson');
+    } catch (_) {
+      throw const FormatException('Failed to parse response.');
     }
   }
 }

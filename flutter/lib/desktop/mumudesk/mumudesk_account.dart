@@ -8,6 +8,7 @@ import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/common/hbbs/hbbs.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
+import 'package:flutter_hbb/models/mumudesk_password_sync.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -16,9 +17,11 @@ import 'package:flutter_hbb/utils/http_service.dart' as http;
 import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
 import 'package:get/get.dart';
 
+import 'mumudesk_connect.dart';
 import 'mumudesk_nav.dart';
 import 'mumudesk_relay_switch.dart';
 import 'mumudesk_theme.dart';
+import 'mumudesk_vault_dialog.dart';
 
 enum _LoginStep { credentials, code, register }
 
@@ -298,6 +301,12 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     final action = sendCode ? '发送验证码' : '注册';
     try {
       final server = await bind.mainGetApiServer();
+      final endpoint = Uri.parse(server);
+      if (endpoint.scheme != 'https' &&
+          !(endpoint.scheme == 'http' && endpoint.host == '127.0.0.1')) {
+        _error = '注册需要 HTTPS 连接';
+        return;
+      }
       final path =
           sendCode ? '/api/client/register/send_code' : '/api/client/register';
       final response = await http.post(
@@ -316,8 +325,13 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
       if (data is! Map ||
           data['ok'] != true ||
           data['error'] != null ||
-          response.statusCode < 200 ||
-          response.statusCode >= 300) {
+          (sendCode
+              ? response.statusCode != 200 ||
+                  data['expires_in'] is! int ||
+                  data['expires_in'] <= 0
+              : response.statusCode != 201 ||
+                  data['user'] is! Map ||
+                  data['user']['email']?.toString().toLowerCase() != email)) {
         final message = data is Map ? data['error'] : null;
         _error =
             message is String && RegExp(r'[\u4e00-\u9fff]').hasMatch(message)
@@ -1400,7 +1414,19 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     );
   }
 
+  Future<void> _openVault() async {
+    final message = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const MuMuVaultDialog(),
+    );
+    if (!mounted) return;
+    setState(() {});
+    if (message != null) showToast(message);
+  }
+
   Widget _buildMyDevices() {
+    final sync = gFFI.abModel.passwordSync;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1460,18 +1486,26 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                 ],
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 8),
             Wrap(
-              spacing: 8,
+              spacing: 5,
               children: [
-                _outlineAction(
-                  icon: Icons.sync_rounded,
-                  label: '刷新在线状态',
-                  onTap: () {
+                IconButton(
+                  icon: const Icon(Icons.sync_rounded, size: 19),
+                  tooltip: '刷新在线状态',
+                  onPressed: () {
                     _refreshOnlineStates();
                     showToast('正在刷新设备在线状态');
                   },
                 ),
+                if (isWindows)
+                  _outlineAction(
+                    icon: sync.enabled
+                        ? Icons.enhanced_encryption_outlined
+                        : Icons.lock_outline_rounded,
+                    label: sync.enabled ? '已加密同步' : '密码同步',
+                    onTap: _openVault,
+                  ),
                 _filledAction(
                   icon: Icons.add_rounded,
                   label: '添加设备',
@@ -1481,6 +1515,16 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
             ),
           ],
         ),
+        if (isWindows)
+          ValueListenableBuilder<String?>(
+            valueListenable: sync.error,
+            builder: (_, error, __) => error == null
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: _dialogError(error),
+                  ),
+          ),
         const SizedBox(height: 15),
         AnimatedBuilder(
           animation: gFFI.abModel.peersModel,
@@ -1881,6 +1925,12 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   side: const BorderSide(color: MuMuPalette.border),
                 ),
                 onSelected: (action) {
+                  for (final mode in MuMuConnection.menu(peer)) {
+                    if (mode.name == action) {
+                      mode.open(context, peer.id, peer: peer);
+                      return;
+                    }
+                  }
                   if (action == 'rename') _showDeviceDialog(peer);
                   if (action == 'delete') _confirmDeletePeer(peer);
                   if (action == 'copy') {
@@ -1901,6 +1951,8 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   ),
                   const PopupMenuDivider(height: 9),
                   MuMuRelaySwitch(peer.id),
+                  for (final mode in MuMuConnection.menu(peer))
+                    _peerMenuItem(mode.name, mode.icon, mode.label),
                   const PopupMenuDivider(height: 9),
                   _peerMenuItem(
                     'delete',
@@ -2055,6 +2107,12 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
 
   Future<void> _showDeviceDialog([Peer? peer]) async {
     final editing = peer != null;
+    final account = MuMuDeskCredential.currentAccount;
+    final token = bind.mainGetLocalOption(key: 'access_token');
+    bool sameAccount() =>
+        account == MuMuDeskCredential.currentAccount &&
+        token == bind.mainGetLocalOption(key: 'access_token');
+    final errorKey = GlobalKey();
     var idText = peer?.id ?? '';
     var aliasText = peer?.alias ?? '';
     var password = '';
@@ -2072,6 +2130,12 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
             setDialogState(() {
               busy = false;
               error = message;
+            });
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final target = errorKey.currentContext;
+              if (target != null) {
+                Scrollable.ensureVisible(target, alignment: 1);
+              }
             });
           }
 
@@ -2092,6 +2156,14 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               }
             }
             final credential = MuMuDeskCredential.forDevice(id);
+            if (!sameAccount() ||
+                !book.current.initialized ||
+                book.current.abPulling ||
+                (savedId != null &&
+                    !book.currentAbPeers.any((p) => p.id == id))) {
+              fail('地址簿尚未就绪或设备已移除，请刷新信息后重试');
+              return;
+            }
             if (password.isNotEmpty && credential == null) {
               fail('本机凭据管理器不可用，请在 Windows 客户端登录后保存密码');
               return;
@@ -2108,21 +2180,30 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               if (savedId == null) {
                 final err = await book.addIdToCurrent(id, alias, '', [], '');
                 if (err != null) {
-                  fail('设备同步失败，请检查网络和登录状态后重试');
+                  fail(book.currentAbPushError.value.isNotEmpty
+                      ? book.currentAbPushError.value
+                      : '设备同步失败，请检查网络和登录状态后重试');
                   return;
                 }
               } else if (alias != savedAlias &&
                   !await book.changeAlias(id: id, alias: alias)) {
-                fail('备注同步失败，请检查网络和登录状态后重试');
+                fail(book.currentAbPushError.value.isNotEmpty
+                    ? book.currentAbPushError.value
+                    : '备注同步失败，请检查网络和登录状态后重试');
                 return;
               }
               savedId = id;
               savedAlias = alias;
-              if (password.isNotEmpty && !credential!.save(password)) {
-                fail('设备已同步，但本机未能保存密码。请重试或留空保留原密码');
+              if (!sameAccount()) {
+                fail('登录状态已变化，请重新打开地址簿');
                 return;
               }
+              if (password.isNotEmpty) {
+                await book.passwordSync.save(id, password);
+              }
               if (dialogContext.mounted) Navigator.of(dialogContext).pop(true);
+            } on PasswordSyncError catch (e) {
+              fail('设备信息已保存。${e.message}');
             } catch (_) {
               fail('保存未完成，请检查地址簿和本机凭据管理器后重试');
             }
@@ -2132,7 +2213,9 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
             canPop: !busy,
             child: _muMuDialogShell(
               title: editing ? '编辑设备' : '添加设备',
-              subtitle: '设备 ID 和备注随账号同步，连接密码只保存在本机。',
+              subtitle: gFFI.abModel.passwordSync.enabled
+                  ? '设备 ID 和备注随账号同步，连接密码会加密同步。'
+                  : '设备 ID 和备注随账号同步，连接密码只保存在本机。',
               icon: editing ? Icons.edit_rounded : Icons.add_to_queue_rounded,
               width: 440,
               actions: Wrap(
@@ -2202,7 +2285,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   ),
                   if (error != null) ...[
                     const SizedBox(height: 12),
-                    _dialogError(error!),
+                    KeyedSubtree(key: errorKey, child: _dialogError(error!)),
                   ],
                 ],
               ),
@@ -2218,6 +2301,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
   }
 
   Future<void> _confirmDeletePeer(Peer peer) async {
+    final token = bind.mainGetLocalOption(key: 'access_token');
     final name = peer.alias.isNotEmpty
         ? peer.alias
         : peer.hostname.isNotEmpty
@@ -2226,19 +2310,19 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     final confirmed = await _showMuMuConfirmDialog(
       context,
       title: '删除设备',
-      message: '确定移除“$name”及本机地址簿中保存的连接密码吗？当前连接不会中断。',
+      message: '确定移除“$name”及本机和云端保存的连接密码吗？当前连接不会中断。',
       confirmLabel: '删除设备',
       destructive: true,
     );
-    if (confirmed != true) return;
-    final credential = MuMuDeskCredential.forDevice(peer.id);
+    if (confirmed != true ||
+        token != bind.mainGetLocalOption(key: 'access_token')) return;
     final ok = await gFFI.abModel.deletePeers([peer.id]);
-    final removed = ok && (credential?.delete() ?? true);
     if (!mounted) return;
     if (!ok) {
-      showToast('删除失败，请稍后重试');
+      final error = gFFI.abModel.currentAbPushError.value;
+      showToast(error.isEmpty ? '删除失败，请稍后重试' : error);
     } else {
-      showToast(removed ? '已从地址簿移除' : '设备已移除，本机凭据删除失败');
+      showToast('已从地址簿移除');
     }
   }
 

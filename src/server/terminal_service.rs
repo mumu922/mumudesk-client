@@ -106,11 +106,11 @@ pub fn generate_service_id() -> String {
     format!("ts_{}", uuid::Uuid::new_v4())
 }
 
-fn get_default_shell() -> String {
+fn get_default_shell(_windows_cmd: bool) -> String {
     #[cfg(target_os = "windows")]
     {
         // Use shared implementation from terminal_helper
-        super::terminal_helper::get_default_shell()
+        super::terminal_helper::windows_shell(_windows_cmd)
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -1181,7 +1181,7 @@ impl TerminalServiceProxy {
         let pty_pair = pty_system.openpty(pty_size).context("Failed to open PTY")?;
 
         // Use default shell for the platform
-        let shell = get_default_shell();
+        let shell = get_default_shell(open.windows_cmd);
         log::debug!("Using shell: {}", shell);
 
         #[allow(unused_mut)]
@@ -1429,6 +1429,7 @@ impl TerminalServiceProxy {
             open.terminal_id,
             open.rows as u16,
             open.cols as u16,
+            open.windows_cmd,
         )?;
 
         // Use HelperProcessGuard for RAII cleanup - terminates process on error

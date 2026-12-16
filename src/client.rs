@@ -5072,7 +5072,7 @@ pub enum Data {
     CreateDir((i32, String, bool)),
     CancelJob(i32),
     RemovePortForward(i32),
-    AddPortForward((i32, String, i32)),
+    AddPortForward((i32, String, i32), Option<Arc<std::net::TcpListener>>),
     #[cfg(all(target_os = "windows", not(feature = "flutter")))]
     ToggleClipboardFile,
     NewRDP,
