@@ -60,8 +60,9 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
       change(next);
       final encoded = next.encode();
       await bind.setLocalFlutterOption(k: _key, v: encoded);
-      if (!mounted || widget.account != MuMuDeskCredential.currentAccount)
+      if (!mounted || widget.account != MuMuDeskCredential.currentAccount) {
         return;
+      }
       if (bind.getLocalFlutterOption(k: _key) != encoded) {
         _load();
         showToast('本机分组保存失败，请重试');
@@ -241,7 +242,7 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
     final peers = includeLocal
         ? widget.peers
         : widget.peers
-            .where((p) => groups!.groupOf(p.id) == _selected)
+            .where((p) => groups.groupOf(p.id) == _selected)
             .toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (groups != null)

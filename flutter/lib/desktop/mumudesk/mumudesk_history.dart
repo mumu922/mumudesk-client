@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
-import 'package:intl/intl.dart';
 
 import 'mumudesk_theme.dart';
 
@@ -26,6 +25,8 @@ class _Entry {
   final String route;
   final DateTime started;
   final int? seconds;
+
+  String get localTime => started.toString().split('.').first;
 
   _Entry(Map<String, dynamic> data)
       : key = data['key'] as String,
@@ -63,7 +64,6 @@ class _HistoryDialog extends StatefulWidget {
 }
 
 class _HistoryDialogState extends State<_HistoryDialog> {
-  final _date = DateFormat('yyyy-MM-dd HH:mm:ss', 'en_US');
   List<_Entry> _entries = [];
   String _query = '';
   String? _error;
@@ -112,7 +112,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
         title: Text(entry == null ? '清空全部连接记录？' : '删除此记录？'),
         content: Text(entry == null
             ? '将清空当前 Windows 用户的全部连接记录，包括搜索结果以外的记录。地址簿和最近设备会保留。'
-            : '将删除 ${entry.peer} 于 ${_date.format(entry.started)} 的本机记录。'),
+            : '将删除 ${entry.peer} 于 ${entry.localTime} 的本机记录。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
@@ -129,7 +129,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
   Widget build(BuildContext context) {
     final visible = _entries
         .where((entry) =>
-            '${entry.peer} ${entry.details} ${_date.format(entry.started)}'
+            '${entry.peer} ${entry.details} ${entry.localTime}'
                 .toLowerCase()
                 .contains(_query))
         .toList();
@@ -202,7 +202,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                                 overflow: TextOverflow.ellipsis),
                             isThreeLine: true,
                             subtitle: Text(
-                                '${entry.details}\n${_date.format(entry.started)} · ${entry.duration}'),
+                                '${entry.details}\n${entry.localTime} · ${entry.duration}'),
                             trailing: IconButton(
                               tooltip: '删除记录',
                               icon: const Icon(Icons.delete_outline, size: 18),

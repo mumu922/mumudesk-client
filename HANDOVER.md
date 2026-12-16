@@ -1,8 +1,31 @@
 # 沐木远控交接记录
 
-更新于 2026-12-16 19:29 UTC。产品 1.0.0，核心 1.5.5。已确认的添加、编辑设备弹窗及重连回归用例在 `main` 的 `d277c3474`。本节记录其后的 Windows 开发存档，随代码提交到 `main`，使用 `[skip ci]` 避免自动打包。
+更新于 2026-12-16 20:41 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
 
 ## 当前交接与问题卡（优先于下文历史记录）
+
+**额度剩 10%，用户要求立即存档停工，不再开新功能。** 仅 Windows。未连业务服务器、未发真实邮件、未推测试分支、未打包或发布。保留原生功能入口、默认打洞优先失败回退、按设备强制中转、被控鼠标默认隐藏可切换、地址簿密码可选加密同步。
+
+### 本次功能与回归范围
+
+[Windows 逐项清单](WINDOWS_FEATURES.md) 的开发前基线为 `b147d97bc` 所记录的 40 项，36 项有代码路径，3 项部分实现，1 项缺失。以下四项已加入代码。当前版本 40 项均未完成 Windows 双机验收，未证实与各竞品所有版本等价。
+
+| 存档 | 入口与行为 | 既有文件和需要复核的路径 |
+| --- | --- | --- |
+| `7f4810697` 个人分组 | 账号页支持新建、改名、移动、筛选、删除。本机按账号保存，普通地址簿仍只同步 ID 和备注，原生服务端分组另保留。 | `mumudesk_account.dart` 的设备网格与操作菜单，检查切换账号、重启和删除分组后设备保留。 |
+| `dfadb5283` 游戏模式 | 显示菜单可选本次会话 60、90、120 FPS 上限，相对鼠标独立开关。实际帧率受网络和设备限制。 | `remote_toolbar.dart`、`src/client.rs`、`ui_session_interface.rs`、`flutter_ffi.rs` 处理画质、帧率和重连，检查关闭恢复与原生手动改画质。 |
+| `e53b13f55` 连接记录 | 侧栏按当前 Windows 用户保存最近 200 次主控登录与被控授权，支持搜索、单删、清空。缺结束时间会明确显示。 | `mumudesk_shell.dart`、`src/mumudesk.rs`、`client/io_loop.rs`、`port_forward.rs`、`port_forward_mux.rs`、`ui_cm_interface.rs`、`flutter_ffi.rs` 记录会话生命周期，检查重连、并发及清空后断开。 |
+| `e376f0546` 白板标注 | 控制菜单进入白板，默认本机绘制，可选共享、换色、调线宽、撤销和清空。共享需要新版 Windows 10 及以上被控端和控制权限。 | `mumudesk_screen_wall.dart`、`remote_toolbar.dart` 复用实时画面与输入释放，`libs/base/protos/message.proto`、`src/flutter.rs`、`server/connection.rs`、`whiteboard/{mod,client,server,windows}.rs` 增加可选笔迹消息、权限检查与覆盖层。重点验首次笔迹、多屏负坐标、只读、撤权及断开清理。 |
+
+收尾提交修正分组和历史页的 Dart 分析提示，`libs/scrap/build.rs` 改为按 Windows 目标选择 DXGI，避免 Linux 交叉检查误选 X11。
+
+### 本轮统一测试进度
+
+- Linux 云机上 Flutter 3.24.5 定向用例 **200 通过、5 跳过**，其中 4 项 Windows 专用，1 项 Web 专用。后端临时数据库与回环 **13 通过**。Windows 数位笔 C++ 语法检查通过。清理提示后 Dart 复查无错误、无警告，保留原工具栏 26 条弃用提示。清理后的完整用例未重跑。
+- 按停工指令中止 Windows GNU 交叉 `cargo check` 和本机 Rust 定向 `cargo test`，均仍在编译依赖，**未得出结果**。Wine 仅准备工具，未运行。Windows MSVC、真实凭据管理器、双机画面和输入、跨机密码同步、直连回退及外设均待验。
+- 本云机已恢复 Flutter、锁定依赖及校验过的旧 CI 桥接文件，只改现有 FFI 函数体。环境临时文件在 `/workspace/scratch/mumudesk-setup`，未入库。获准继续后先用 `source /workspace/scratch/mumudesk-setup/check-env.sh` 再执行 `cargo +1.85.1 check --locked --target x86_64-pc-windows-gnu --lib --features flutter`。本机 Rust 测试另用新 shell 加载同目录 `linux-env.sh`，执行 `cargo +1.75.0 test --locked --lib --features flutter -- --test-threads=1 mumudesk::history:: client::game_mode:: whiteboard::ink:: client::retry_tests:: client::io_loop::tests:: flutter::mumudesk_device_tests::`。新云机需重新准备工具，旧环境草稿中的 FFI 文件哈希早于本轮修改。
+
+### 19:29 UTC 历史存档
 
 **Windows 工作已恢复，先存档，再统一测试。** 远端 `main` 的 `fef953949` 包含 `543c4498f` 的功能代码和停工交接。本次让普通远控与只看模式共用被控鼠标显示偏好，恢复原生可访问设备分组入口，并在同步密码写入前检查地址簿内容，避免覆盖其他电脑已移除的密码。分组数据仍依赖服务器提供原生分组接口，自动更新仍需沐木自己的发布渠道。保留固定服务器和公钥、按设备选择强制中转以及默认打洞失败后回退中转。
 
