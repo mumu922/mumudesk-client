@@ -18,6 +18,7 @@ import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
 import 'package:get/get.dart';
 
 import 'mumudesk_connect.dart';
+import 'mumudesk_groups.dart';
 import 'mumudesk_nav.dart';
 import 'mumudesk_relay_switch.dart';
 import 'mumudesk_theme.dart';
@@ -1534,29 +1535,11 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                 if (a.online != b.online) return a.online ? -1 : 1;
                 return a.getId().compareTo(b.getId());
               });
-            return LayoutBuilder(
-              builder: (context, constraints) {
-                final columns = constraints.maxWidth >= 980
-                    ? 3
-                    : constraints.maxWidth >= 640
-                        ? 2
-                        : 1;
-                return GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: peers.length + 1,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    mainAxisExtent: 176,
-                    crossAxisSpacing: 15,
-                    mainAxisSpacing: 15,
-                  ),
-                  itemBuilder: (context, index) {
-                    if (index == 0) return _buildLocalDeviceCard();
-                    return _buildPeerCard(peers[index - 1]);
-                  },
-                );
-              },
+            return MuMuDeviceGrid(
+              account: MuMuDeskCredential.currentAccount,
+              peers: peers,
+              localCard: _buildLocalDeviceCard,
+              peerCard: _buildPeerCard,
             );
           },
         ),
@@ -1833,7 +1816,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     );
   }
 
-  Widget _buildPeerCard(Peer peer) {
+  Widget _buildPeerCard(Peer peer, String? group, VoidCallback? move) {
     final name = peer.alias.isNotEmpty
         ? peer.alias
         : peer.hostname.isNotEmpty
@@ -1900,7 +1883,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      subtitle,
+                      group == null ? subtitle : '$group · $subtitle',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: muMuText(
@@ -1932,6 +1915,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     }
                   }
                   if (action == 'rename') _showDeviceDialog(peer);
+                  if (action == 'group') move?.call();
                   if (action == 'delete') _confirmDeletePeer(peer);
                   if (action == 'copy') {
                     Clipboard.setData(ClipboardData(text: peer.id));
@@ -1949,6 +1933,12 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     Icons.drive_file_rename_outline_rounded,
                     '编辑设备',
                   ),
+                  if (move != null)
+                    _peerMenuItem(
+                      'group',
+                      Icons.drive_file_move_outline,
+                      '移至分组',
+                    ),
                   const PopupMenuDivider(height: 9),
                   MuMuRelaySwitch(peer.id),
                   for (final mode in MuMuConnection.menu(peer))

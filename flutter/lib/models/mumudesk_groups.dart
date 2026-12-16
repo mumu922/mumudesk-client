@@ -1,0 +1,88 @@
+import 'dart:convert';
+
+import 'package:uuid/uuid.dart';
+
+/// Personal folders live only in the current user's Windows Flutter settings.
+/// The legacy address-book payload still contains only device IDs and aliases.
+class MuMuGroups {
+  static const all = '全部设备';
+  static const unassigned = '未分组';
+
+  final Map<String, String> _devices = {};
+  final Set<String> _names = {};
+
+  static String storageKey(String account) =>
+      'mumudesk-groups-v1-${const Uuid().v5(Uuid.NAMESPACE_URL, account)}';
+
+  MuMuGroups.decode(String raw) {
+    if (raw.isEmpty) return;
+    final entries = jsonDecode(raw);
+    if (entries is! Map<String, dynamic>) throw const FormatException();
+    for (final entry in entries.entries) {
+      if (entry.value is! List ||
+          entry.key.trim() != entry.key ||
+          validate(entry.key) != null) {
+        throw const FormatException();
+      }
+      _names.add(entry.key);
+      for (final id in entry.value) {
+        if (id is! String || id.isEmpty || _devices.containsKey(id)) {
+          throw const FormatException();
+        }
+        _devices[id] = entry.key;
+      }
+    }
+  }
+
+  Iterable<String> get names => _names;
+
+  String? validate(String name, {String? replacing}) {
+    name = name.trim();
+    if (name.trim().isEmpty || name.runes.length > 32) {
+      return '请输入 1–32 个字符的分组名';
+    }
+    if (name == all || name == unassigned) return '请使用其他分组名';
+    if (_names.any((existing) =>
+        existing != replacing &&
+        existing.toLowerCase() == name.toLowerCase())) {
+      return '已存在同名分组';
+    }
+    return null;
+  }
+
+  String groupOf(String id) => _devices[id] ?? unassigned;
+
+  void rename(String? current, String name) {
+    name = name.trim();
+    final error = validate(name, replacing: current);
+    if (error != null) throw FormatException(error);
+    if (current != null) {
+      if (current == name && _names.contains(current)) return;
+      if (!_names.remove(current)) throw const FormatException('分组已移除');
+      _devices.updateAll((_, value) => value == current ? name : value);
+    }
+    _names.add(name);
+  }
+
+  void remove(String name) {
+    _names.remove(name);
+    _devices.removeWhere((_, group) => group == name);
+  }
+
+  void move(String id, String name) {
+    if (id.isEmpty) throw const FormatException('缺少设备 ID');
+    if (name == unassigned) {
+      _devices.remove(id);
+    } else if (_names.contains(name)) {
+      _devices[id] = name;
+    } else {
+      throw const FormatException('分组已移除');
+    }
+  }
+
+  String encode() {
+    final entries = {for (final name in _names) name: <String>[]};
+    _devices.forEach((id, name) => entries[name]!.add(id));
+    return jsonEncode(entries);
+  }
+}
