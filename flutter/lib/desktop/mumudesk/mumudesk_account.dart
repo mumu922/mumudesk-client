@@ -13,6 +13,7 @@ import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/user_model.dart';
 import 'package:flutter_hbb/utils/http_service.dart' as http;
+import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
 import 'package:get/get.dart';
 
 import 'mumudesk_nav.dart';
@@ -1473,7 +1474,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                 _filledAction(
                   icon: Icons.add_rounded,
                   label: '添加设备',
-                  onTap: _showAddDeviceDialog,
+                  onTap: _showDeviceDialog,
                 ),
               ],
             ),
@@ -1879,7 +1880,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   side: const BorderSide(color: MuMuPalette.border),
                 ),
                 onSelected: (action) {
-                  if (action == 'rename') _showRenameDialog(peer);
+                  if (action == 'rename') _showDeviceDialog(peer);
                   if (action == 'delete') _confirmDeletePeer(peer);
                   if (action == 'copy') {
                     Clipboard.setData(ClipboardData(text: peer.id));
@@ -1895,7 +1896,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   _peerMenuItem(
                     'rename',
                     Icons.drive_file_rename_outline_rounded,
-                    '重命名 / 备注',
+                    '编辑设备',
                   ),
                   _peerMenuItem(
                     'delete',
@@ -2048,269 +2049,167 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     );
   }
 
-  Future<void> _showAddDeviceDialog() async {
-    final idController = TextEditingController();
-    final aliasController = TextEditingController();
-    final passwordController = TextEditingController();
-    final noteController = TextEditingController();
+  Future<void> _showDeviceDialog([Peer? peer]) async {
+    final editing = peer != null;
+    var idText = peer?.id ?? '';
+    var aliasText = peer?.alias ?? '';
+    var password = '';
+    var savedId = peer?.id;
+    var savedAlias = peer?.alias;
+    var busy = false;
+    String? error;
     final result = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) {
-        var busy = false;
-        String? error;
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            Future<void> submit() async {
-              if (busy) return;
-              final id = idController.text.replaceAll(' ', '').trim();
-              if (id.isEmpty) {
-                setDialogState(() => error = '请输入设备 ID');
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          void fail(String message) {
+            if (!dialogContext.mounted) return;
+            setDialogState(() {
+              busy = false;
+              error = message;
+            });
+          }
+
+          Future<void> submit() async {
+            if (busy) return;
+            final id = idText.replaceAll(' ', '').trim();
+            final alias = aliasText.trim();
+            final book = gFFI.abModel;
+            if (savedId == null) {
+              if (!RegExp(r'^(?:[0-9]{6,16}|[A-Za-z][A-Za-z0-9_-]{5,15})$')
+                  .hasMatch(id)) {
+                fail('请输入 6–16 位数字 ID，或以字母开头的自定义 ID');
                 return;
               }
-              if (!RegExp(r'^[A-Za-z0-9_-]{6,16}$').hasMatch(id)) {
-                setDialogState(() => error = '请输入 6–16 位设备 ID（字母、数字、下划线或短横线）');
+              if (book.currentAbPeers.any((p) => p.id == id)) {
+                fail('该设备已在地址簿中，请选择编辑设备');
                 return;
-              }
-              setDialogState(() {
-                busy = true;
-                error = null;
-              });
-              final err = await gFFI.abModel.addIdToCurrent(
-                id,
-                aliasController.text.trim(),
-                passwordController.text,
-                <dynamic>[],
-                noteController.text.trim(),
-              );
-              if (!mounted) return;
-              if (err != null) {
-                setDialogState(() {
-                  busy = false;
-                  error = '保存失败：$err';
-                });
-                return;
-              }
-              if (dialogContext.mounted) {
-                Navigator.of(dialogContext).pop(true);
               }
             }
+            final credential = MuMuDeskCredential.forDevice(id);
+            if (password.isNotEmpty && credential == null) {
+              fail('本机凭据管理器不可用，请在 Windows 客户端登录后保存密码');
+              return;
+            }
+            if (password.length > 1280) {
+              fail('连接密码过长，无法保存在 Windows 凭据管理器');
+              return;
+            }
+            setDialogState(() {
+              busy = true;
+              error = null;
+            });
+            try {
+              if (savedId == null) {
+                final err = await book.addIdToCurrent(id, alias, '', [], '');
+                if (err != null) {
+                  fail('设备同步失败，请检查网络和登录状态后重试');
+                  return;
+                }
+              } else if (alias != savedAlias &&
+                  !await book.changeAlias(id: id, alias: alias)) {
+                fail('备注同步失败，请检查网络和登录状态后重试');
+                return;
+              }
+              savedId = id;
+              savedAlias = alias;
+              if (password.isNotEmpty && !credential!.save(password)) {
+                fail('设备已同步，但本机未能保存密码。请重试或留空保留原密码');
+                return;
+              }
+              if (dialogContext.mounted) Navigator.of(dialogContext).pop(true);
+            } catch (_) {
+              fail('保存未完成，请检查地址簿和本机凭据管理器后重试');
+            }
+          }
 
-            return _muMuDialogShell(
-              title: '添加设备到地址簿',
-              subtitle: '填写对方设备 ID，登录状态下会同步到你的$kMuMuAppDisplayName账号。',
-              icon: Icons.add_to_queue_rounded,
+          return PopScope(
+            canPop: !busy,
+            child: _muMuDialogShell(
+              title: editing ? '编辑设备' : '添加设备',
+              subtitle: '设备 ID 和备注随账号同步，连接密码只保存在本机。',
+              icon: editing ? Icons.edit_rounded : Icons.add_to_queue_rounded,
               width: 440,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (error != null) ...[
-                    _dialogError(error!),
-                    const SizedBox(height: 12),
-                  ],
-                  _dialogFieldLabel('设备 ID *'),
-                  TextField(
-                    controller: idController,
-                    autofocus: true,
+                  _dialogFieldLabel('设备 ID'),
+                  TextFormField(
+                    initialValue: idText,
+                    readOnly: savedId != null || busy,
+                    autofocus: !editing,
                     style: muMuText(fontSize: 14, mono: true),
                     decoration: const InputDecoration(
-                      hintText: '例如 123456789',
+                      hintText: '输入数字 ID 或自定义 ID',
                     ),
-                    onChanged: (_) {
-                      if (error != null) setDialogState(() => error = null);
-                    },
+                    textInputAction: TextInputAction.next,
+                    onChanged: (text) => idText = text,
                   ),
-                  const SizedBox(height: 13),
-                  _dialogFieldLabel('备注名称'),
-                  TextField(
-                    controller: aliasController,
+                  const SizedBox(height: 12),
+                  _dialogFieldLabel('备注名'),
+                  TextFormField(
+                    initialValue: aliasText,
+                    readOnly: busy,
+                    autofocus: editing,
                     style: muMuText(fontSize: 14),
                     decoration: const InputDecoration(
-                      hintText: '例如 公司电脑（可选）',
+                      hintText: '选填，例如办公室电脑',
                     ),
+                    textInputAction: TextInputAction.next,
+                    onChanged: (text) => aliasText = text,
                   ),
-                  const SizedBox(height: 13),
+                  const SizedBox(height: 12),
                   _dialogFieldLabel('连接密码'),
-                  TextField(
-                    controller: passwordController,
+                  TextFormField(
+                    readOnly: busy,
                     obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
                     style: muMuText(fontSize: 14),
-                    decoration: const InputDecoration(
-                      hintText: '保存对方固定密码（可选）',
+                    decoration: InputDecoration(
+                      hintText: savedId == null
+                          ? '选填，保存后下次连接自动使用'
+                          : '留空保留原密码，输入新密码可替换',
+                      suffixIcon:
+                          const Icon(Icons.lock_outline_rounded, size: 18),
                     ),
+                    onChanged: (text) => password = text,
+                    onFieldSubmitted: (_) => submit(),
                   ),
-                  const SizedBox(height: 13),
-                  _dialogFieldLabel('备注'),
-                  TextField(
-                    controller: noteController,
-                    style: muMuText(fontSize: 14),
-                    decoration: const InputDecoration(
-                      hintText: '补充说明（可选）',
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      SizedBox(
-                        height: 40,
-                        child: OutlinedButton(
-                          onPressed: busy
-                              ? null
-                              : () => Navigator.of(dialogContext).pop(false),
-                          child: Text(
-                            '取消',
-                            style: muMuText(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: MuMuPalette.ink,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      SizedBox(
-                        height: 40,
-                        child: ElevatedButton(
-                          onPressed: busy ? null : submit,
-                          child: Text(
-                            busy ? '保存中…' : '保存设备',
-                            style: muMuText(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-    if (result == true) {
-      showToast('设备已添加到地址簿');
-    }
-  }
-
-  Future<void> _showRenameDialog(Peer peer) async {
-    final aliasController = TextEditingController(text: peer.alias);
-    final noteController = TextEditingController(text: peer.note);
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        var busy = false;
-        String? error;
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            Future<void> submit() async {
-              if (busy) return;
-              setDialogState(() {
-                busy = true;
-                error = null;
-              });
-              final alias = aliasController.text.trim();
-              final note = noteController.text.trim();
-              final okAlias = alias == peer.alias
-                  ? true
-                  : await gFFI.abModel.changeAlias(id: peer.id, alias: alias);
-              final okNote = note == peer.note
-                  ? true
-                  : await gFFI.abModel.changeNote(id: peer.id, note: note);
-              if (!mounted) return;
-              if (!okAlias || !okNote) {
-                setDialogState(() {
-                  busy = false;
-                  error = '保存失败，请稍后重试';
-                });
-                return;
-              }
-              if (dialogContext.mounted) {
-                Navigator.of(dialogContext).pop(true);
-              }
-            }
-
-            return _muMuDialogShell(
-              title: '编辑设备信息',
-              subtitle: formatID(peer.id),
-              icon: Icons.edit_rounded,
-              width: 420,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
                   if (error != null) ...[
-                    _dialogError(error!),
                     const SizedBox(height: 12),
+                    _dialogError(error!),
                   ],
-                  _dialogFieldLabel('备注名称'),
-                  TextField(
-                    controller: aliasController,
-                    autofocus: true,
-                    style: muMuText(fontSize: 14),
-                    decoration: const InputDecoration(
-                      hintText: '留空则显示主机名',
-                    ),
-                  ),
-                  const SizedBox(height: 13),
-                  _dialogFieldLabel('备注'),
-                  TextField(
-                    controller: noteController,
-                    style: muMuText(fontSize: 14),
-                    decoration: const InputDecoration(
-                      hintText: '补充说明（可选）',
-                    ),
-                  ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 18),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      SizedBox(
-                        height: 40,
-                        child: OutlinedButton(
-                          onPressed: busy
-                              ? null
-                              : () => Navigator.of(dialogContext).pop(false),
-                          child: Text(
-                            '取消',
-                            style: muMuText(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: MuMuPalette.ink,
-                            ),
-                          ),
-                        ),
+                      OutlinedButton(
+                        onPressed: busy
+                            ? null
+                            : () => Navigator.of(dialogContext).pop(false),
+                        child: const Text('取消'),
                       ),
                       const SizedBox(width: 10),
-                      SizedBox(
-                        height: 40,
-                        child: ElevatedButton(
-                          onPressed: busy ? null : submit,
-                          child: Text(
-                            busy ? '保存中…' : '保存修改',
-                            style: muMuText(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
+                      ElevatedButton(
+                        onPressed: busy ? null : submit,
+                        child: Text(busy ? '保存中…' : '保存设备'),
                       ),
                     ],
                   ),
                 ],
               ),
-            );
-          },
-        );
-      },
+            ),
+          );
+        },
+      ),
     );
-    if (result == true) {
-      showToast('设备信息已更新');
+    password = '';
+    if (mounted && result == true) {
+      showToast(editing ? '设备信息已更新' : '设备已添加到地址簿');
     }
   }
 
@@ -2323,14 +2222,19 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     final confirmed = await _showMuMuConfirmDialog(
       context,
       title: '删除设备',
-      message: '确定从地址簿移除“$name”吗？不会卸载对方设备，也不会断开正在进行的远控。',
+      message: '确定移除“$name”及本机地址簿中保存的连接密码吗？当前连接不会中断。',
       confirmLabel: '删除设备',
       destructive: true,
     );
     if (confirmed != true) return;
+    final credential = MuMuDeskCredential.forDevice(peer.id);
     final ok = await gFFI.abModel.deletePeers([peer.id]);
-    if (mounted) {
-      showToast(ok ? '已从地址簿移除' : '删除失败，请稍后重试');
+    final removed = ok && (credential?.delete() ?? true);
+    if (!mounted) return;
+    if (!ok) {
+      showToast('删除失败，请稍后重试');
+    } else {
+      showToast(removed ? '已从地址簿移除' : '设备已移除，本机凭据删除失败');
     }
   }
 

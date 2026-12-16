@@ -7,8 +7,11 @@ import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_account.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
+import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
+import 'package:flutter_test/flutter_test.dart' hide isWindows;
+import 'package:uuid/uuid.dart';
 
 class _Binding extends Fake implements RustdeskImpl {
   String hidePasswordLogin = '';
@@ -16,6 +19,11 @@ class _Binding extends Fake implements RustdeskImpl {
   Future<String?>? loginOptionsResponse;
   final registrationRequests = <Map<String, dynamic>>[];
   String? registrationError;
+  Map<String, dynamic>? addressBook;
+  String? localAccount;
+
+  @override
+  String mainGetAppNameSync({dynamic hint}) => 'MuMuDesk';
 
   @override
   String translate(
@@ -27,8 +35,13 @@ class _Binding extends Fake implements RustdeskImpl {
       key == kOptionHideAccountPasswordLogin ? hidePasswordLogin : '';
 
   @override
-  String mainGetLocalOption({required String key, dynamic hint}) =>
-      key == kOptionEnableFlutterHttpOnRust ? 'Y' : '';
+  String mainGetLocalOption({required String key, dynamic hint}) {
+    if (localAccount != null) {
+      if (key == 'access_token') return 'active';
+      if (key == 'user_info') return jsonEncode({'name': localAccount});
+    }
+    return key == kOptionEnableFlutterHttpOnRust ? 'Y' : '';
+  }
 
   @override
   String getLocalFlutterOption({required String k, dynamic hint}) => '';
@@ -54,6 +67,11 @@ class _Binding extends Fake implements RustdeskImpl {
       required String header,
       dynamic hint}) async {
     final path = Uri.parse(url).path;
+    if (path == '/api/ab') {
+      addressBook = jsonDecode(jsonDecode(body!)['data']);
+      return;
+    }
+    if (path == '/api/ab/get') return;
     if (path.startsWith('/api/client/register')) {
       registrationRequests
           .add({'method': method, 'path': path, 'body': jsonDecode(body!)});
@@ -64,6 +82,13 @@ class _Binding extends Fake implements RustdeskImpl {
 
   @override
   Future<String?> mainGetHttpStatus({required String url, dynamic hint}) async {
+    if (Uri.parse(url).path.startsWith('/api/ab')) {
+      return jsonEncode({
+        'body': jsonEncode({'data': addressBook}),
+        'headers': {'content-type': 'application/json'},
+        'status_code': 200,
+      });
+    }
     if (Uri.parse(url).path.startsWith('/api/client/register')) {
       return jsonEncode({
         'body': jsonEncode(registrationError == null
@@ -111,6 +136,52 @@ void main() {
     addTearDown(gFFI.dialogManager.dismissAll);
     await tester.pumpAndSettle();
   }
+
+  test('MuMuDesk syncs only IDs and aliases and keeps remembered hashes local',
+      () async {
+    gFFI.userModel.userName.value = 'tester';
+    addTearDown(() => gFFI.userModel.userName.value = '');
+    final book = LegacyAb();
+    binding.addressBook = {
+      'peers': [
+        {'id': 'device01', 'alias': '书房', 'hash': 'stale', 'password': 'old'}
+      ]
+    };
+    expect(await book.pullAbImpl(quiet: true), isTrue);
+    expect(book.peers.single.password, isEmpty);
+    expect(book.peers.single.hash, isEmpty);
+    expect(await book.changePersonalHashPassword('device01', 'local'), isTrue);
+    expect(await book.pushAb(toastIfSucc: false, toastIfFail: false), isTrue);
+    expect(binding.addressBook!['peers'], [
+      {'id': 'device01', 'alias': '书房'}
+    ]);
+    expect(await book.pullAbImpl(quiet: true), isTrue);
+    expect(book.peers.single.hash, 'local');
+  });
+
+  test('Windows saves connection passwords only for the signed-in account', () {
+    final account = const Uuid().v4();
+    binding.localAccount = account;
+    final device = MuMuDeskCredential.forDevice('device01')!;
+    addTearDown(() {
+      binding.localAccount = null;
+      device.delete();
+    });
+    final secret = [' 口令', const Uuid().v4(), ' '].join();
+    expect(device.save(secret), isTrue);
+    expect(MuMuDeskCredential.forDevice('device01')!.read() == secret, isTrue);
+    expect(MuMuDeskCredential.forDevice('device02')!.read() == null, isTrue);
+    binding.localAccount = const Uuid().v4();
+    expect(MuMuDeskCredential.forDevice('device01')!.read() == null, isTrue);
+    binding.localAccount = null;
+    expect(MuMuDeskCredential.forDevice('device01'), isNull);
+    binding.localAccount = account;
+    final replacement = const Uuid().v4();
+    expect(device.save(replacement), isTrue);
+    expect(device.read() == replacement, isTrue);
+    expect(device.delete(), isTrue);
+    expect(device.read() == null, isTrue);
+  }, skip: !isWindows);
 
   testWidgets('MuMuDesk registers in the client and returns to password login',
       (tester) async {

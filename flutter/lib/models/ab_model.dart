@@ -974,6 +974,8 @@ abstract class BaseAb {
 }
 
 class LegacyAb extends BaseAb {
+  bool get _isMuMuDesk => appName == 'MuMuDesk';
+
   bool get emtpy => peers.isEmpty && tags.isEmpty;
   // licensedDevices is obtained from personal ab, shared ab restrict it in server
   var licensedDevices = 0;
@@ -1096,6 +1098,8 @@ class LegacyAb extends BaseAb {
           '${translate('push_ab_failed_tip')}: ${translate(e.toString())}';
     }
 
+    // The MuMuDesk editor reports cloud sync and local credential errors together.
+    if (_isMuMuDesk) return ret;
     if (!ret && toastIfFail) {
       BotToast.showText(contentColor: Colors.red, text: pushError.value);
     }
@@ -1108,6 +1112,7 @@ class LegacyAb extends BaseAb {
 // #region Peer
   @override
   Future<String?> addPeers(List<Map<String, dynamic>> ps) async {
+    final previous = _isMuMuDesk ? peers.map(Peer.copy).toList() : null;
     bool full = false;
     for (var p in ps) {
       if (!isFull()) {
@@ -1125,6 +1130,7 @@ class LegacyAb extends BaseAb {
       }
     }
     if (!await pushAb()) {
+      if (previous != null) peers.assignAll(previous);
       return "Failed to push to server";
     } else if (full) {
       return translate("exceed_max_devices");
@@ -1163,8 +1169,12 @@ class LegacyAb extends BaseAb {
     if (it.isEmpty) {
       return false;
     }
-    it.first.alias = alias;
-    return await pushAb();
+    final peer = it.first;
+    final previous = peer.alias;
+    peer.alias = alias;
+    final saved = await pushAb();
+    if (!saved && _isMuMuDesk) peer.alias = previous;
+    return saved;
   }
 
   @override
@@ -1182,6 +1192,7 @@ class LegacyAb extends BaseAb {
   @override
   Future<void> syncFromRecent(List<Peer> recents) async {
     bool peerSyncEqual(Peer a, Peer b) {
+      if (_isMuMuDesk) return a.alias == b.alias;
       return a.hash == b.hash &&
           a.username == b.username &&
           a.platform == b.platform &&
@@ -1231,7 +1242,7 @@ class LegacyAb extends BaseAb {
         changed = true;
       }
     }
-    if (changed) {
+    if (changed && !_isMuMuDesk) {
       return await pushAb(toastIfSucc: false, toastIfFail: false);
     }
     return true;
@@ -1239,8 +1250,11 @@ class LegacyAb extends BaseAb {
 
   @override
   Future<bool> deletePeers(List<String> ids) async {
+    final previous = _isMuMuDesk ? peers.toList() : null;
     peers.removeWhere((e) => ids.contains(e.id));
-    return await pushAb();
+    final saved = await pushAb();
+    if (!saved && previous != null) peers.assignAll(previous);
+    return saved;
   }
 // #endregion
 
@@ -1317,6 +1331,13 @@ class LegacyAb extends BaseAb {
 // #endregion
 
   Map<String, dynamic> _serialize() {
+    if (_isMuMuDesk) {
+      return {
+        'peers': peers.map((p) => {'id': p.id, 'alias': p.alias}).toList(),
+        'tags': [],
+        'tag_colors': '{}',
+      };
+    }
     final peersJsonData =
         peers.map((e) => e.toCustomJson(includingHash: true)).toList();
     for (var e in tags) {
@@ -1334,6 +1355,30 @@ class LegacyAb extends BaseAb {
 
   _deserialize(dynamic data) {
     if (data == null) return;
+    if (_isMuMuDesk) {
+      final entries = data['peers'];
+      if (entries is! List) throw const FormatException('地址簿响应格式错误');
+      final local = {for (final peer in peers) peer.id: peer};
+      final incoming = entries.map((entry) {
+        if (entry is! Map) throw const FormatException('地址簿设备格式错误');
+        final id = entry['id'];
+        final alias = entry['alias'] ?? '';
+        if ((id is! String && id is! int) ||
+            id.toString().trim().isEmpty ||
+            alias is! String) {
+          throw const FormatException('地址簿设备格式错误');
+        }
+        final deviceId = id.toString().trim();
+        final old = local[deviceId];
+        return Peer.fromJson({'id': deviceId, 'alias': alias})
+          ..hash = old?.hash ?? ''
+          ..online = old?.online ?? false;
+      }).toList();
+      tags.clear();
+      tagColors.clear();
+      peers.assignAll(incoming);
+      return;
+    }
     final oldOnlineIDs = peers.where((e) => e.online).map((e) => e.id).toList();
     tags.clear();
     tagColors.clear();

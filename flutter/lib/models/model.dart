@@ -28,6 +28,7 @@ import 'package:flutter_hbb/models/desktop_render_texture.dart';
 import 'package:flutter_hbb/models/terminal_model.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
+import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
 import 'package:flutter_hbb/utils/http_service.dart' as http;
 import 'package:tuple/tuple.dart';
 import 'package:image/image.dart' as img2;
@@ -4168,6 +4169,18 @@ class FFI {
     // If tabWindowId != null, this session is a "tab -> window" one.
     // Else this session is a new one.
     if (isNewPeer) {
+      // Look up the secret in this window, never in launch arguments or tab IPC.
+      if ((password == null || password.isEmpty) &&
+          isSharedPassword != true &&
+          loginMethod.isEmpty &&
+          (switchUuid ?? '').isEmpty &&
+          (connToken ?? '').isEmpty &&
+          !isViewCamera &&
+          !isPortForward &&
+          !isRdp &&
+          !isTerminal) {
+        password = MuMuDeskCredential.forDevice(id)?.read();
+      }
       // ignore: unused_local_variable
       final addRes = bind.sessionAddSync(
         sessionId: sessionId,
