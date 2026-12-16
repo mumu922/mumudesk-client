@@ -317,7 +317,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               constraints: const BoxConstraints(maxWidth: 1000),
               child: wide
                   ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(flex: 5, child: _buildBrandPanel()),
                         const SizedBox(width: 26),

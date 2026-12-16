@@ -181,8 +181,6 @@ class _MumuDeskHomePageState extends State<MumuDeskHomePage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _HomeHeader(svcStopped: widget.svcStopped),
-                        const SizedBox(height: 12),
                         _HeroSection(
                           svcStopped: widget.svcStopped,
                           connectController: _connectController,
@@ -231,124 +229,6 @@ class _MumuDeskHomePageState extends State<MumuDeskHomePage> {
   }
 }
 
-class _HomeHeader extends StatelessWidget {
-  final RxBool svcStopped;
-
-  const _HomeHeader({Key? key, required this.svcStopped}) : super(key: key);
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 32,
-          height: 32,
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: MuMuPalette.amberSoft.withOpacity(0.9),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: MuMuPalette.amber.withOpacity(0.16)),
-          ),
-          child: SvgPicture.asset('assets/icon.svg'),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '远程控制',
-                style: muMuText(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: MuMuPalette.ink,
-                  height: 1.15,
-                  letterSpacing: -0.4,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '输入对方设备 ID 即可连接，或分享本机 ID 让对方控制。',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: muMuText(
-                  fontSize: 11,
-                  color: MuMuPalette.inkMuted,
-                  height: 1.35,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 10),
-        _ServiceStatusPill(svcStopped: svcStopped),
-      ],
-    );
-  }
-}
-
-class _ServiceStatusPill extends StatelessWidget {
-  final RxBool svcStopped;
-
-  const _ServiceStatusPill({Key? key, required this.svcStopped})
-      : super(key: key);
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: gFFI.serverModel,
-      builder: (context, _) => Obx(() {
-        final visual = _serviceVisual(svcStopped.value);
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: MuMuPalette.surface.withOpacity(0.9),
-            borderRadius: BorderRadius.circular(99),
-            border: Border.all(color: MuMuPalette.border),
-            boxShadow: const [
-              BoxShadow(
-                color: MuMuPalette.shadow,
-                blurRadius: 12,
-                offset: Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: visual.color,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: visual.color.withOpacity(0.28),
-                      blurRadius: 0,
-                      spreadRadius: 2.5,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 7),
-              Text(
-                visual.label,
-                style: muMuText(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: MuMuPalette.ink,
-                ),
-              ),
-            ],
-          ),
-        );
-      }),
-    );
-  }
-}
-
 class _HeroSection extends StatelessWidget {
   final RxBool svcStopped;
   final TextEditingController connectController;
@@ -387,7 +267,8 @@ class _HeroSection extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 860;
+        final wide = constraints.maxWidth >= 860 &&
+            MediaQuery.textScalerOf(context).scale(1) <= 1.1;
         final localCard = _LocalDeviceCard(
           svcStopped: svcStopped,
           fillHeight: wide,
@@ -476,7 +357,7 @@ class _LocalDeviceCard extends StatelessWidget {
         final labelStyle = muMuText(
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
-          color: MuMuPalette.mint.withOpacity(0.58),
+          color: MuMuPalette.mint,
           letterSpacing: 0.6,
         );
         return Container(
@@ -534,33 +415,24 @@ class _LocalDeviceCard extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        Container(
-                          width: 32,
-                          height: 32,
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: Colors.white.withOpacity(0.08),
-                            ),
-                          ),
-                          child: SvgPicture.asset('assets/icon.svg'),
+                        const Icon(
+                          Icons.desktop_windows_rounded,
+                          color: MuMuPalette.mint,
+                          size: 20,
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Row(
                             children: [
                               Text(
                                 '本机设备',
                                 style: muMuText(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: MuMuPalette.mint.withOpacity(0.72),
-                                  letterSpacing: 0.4,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
                                 ),
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 14),
                               Obx(() {
                                 final visual = _serviceVisual(svcStopped.value);
                                 return Row(
@@ -576,14 +448,14 @@ class _LocalDeviceCard extends StatelessWidget {
                                     ),
                                     const SizedBox(width: 5),
                                     Text(
-                                      visual.cardLabel,
+                                      visual.label,
                                       style: muMuText(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
+                                        fontSize: 12,
+                                        color: MuMuPalette.mint,
                                       ),
                                     ),
-                                    if (visual.color != MuMuPalette.online) ...[
+                                    if (svcStopped.value ||
+                                        model.connectStatus < 0) ...[
                                       const SizedBox(width: 6),
                                       GestureDetector(
                                         behavior: HitTestBehavior.opaque,
@@ -617,7 +489,10 @@ class _LocalDeviceCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    if (fillHeight)
+                      const Spacer()
+                    else
+                      const SizedBox(height: 8),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -626,7 +501,7 @@ class _LocalDeviceCard extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('本机设备 ID', style: labelStyle),
+                              Text('设备 ID', style: labelStyle),
                               const SizedBox(height: 3),
                               Row(
                                 children: [
@@ -642,7 +517,7 @@ class _LocalDeviceCard extends StatelessWidget {
                                           fontWeight: FontWeight.w700,
                                           color: Colors.white,
                                           letterSpacing: 1.2,
-                                          mono: true,
+                                          mono: rawId.isNotEmpty,
                                           height: 1.15,
                                         ),
                                       ),
@@ -676,22 +551,20 @@ class _LocalDeviceCard extends StatelessWidget {
                               Row(
                                 children: [
                                   Flexible(
-                                    child: Text(
-                                      passwordValue,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: muMuText(
-                                        fontSize: passwordValue.length > 10
-                                            ? 12.5
-                                            : 18,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
-                                        mono: passwordValue.length <= 10,
-                                        letterSpacing:
-                                            passwordValue.length <= 10
-                                                ? 0.8
-                                                : 0,
-                                        height: 1.35,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        passwordValue,
+                                        maxLines: 1,
+                                        style: muMuText(
+                                          fontSize: canCopyPassword ? 20 : 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white,
+                                          mono: canCopyPassword,
+                                          letterSpacing:
+                                              canCopyPassword ? 1 : 0,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -729,7 +602,7 @@ class _LocalDeviceCard extends StatelessWidget {
                         Icon(
                           Icons.lock_outline_rounded,
                           size: 12.5,
-                          color: MuMuPalette.mint.withOpacity(0.56),
+                          color: MuMuPalette.mint.withOpacity(0.84),
                         ),
                         const SizedBox(width: 6),
                         Expanded(
@@ -739,7 +612,7 @@ class _LocalDeviceCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: muMuText(
                               fontSize: 10.5,
-                              color: MuMuPalette.mint.withOpacity(0.6),
+                              color: MuMuPalette.mint.withOpacity(0.84),
                             ),
                           ),
                         ),
@@ -802,48 +675,23 @@ class _ConnectCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: MuMuPalette.amberSoft,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(
-                  Icons.near_me_rounded,
-                  color: MuMuPalette.amber,
-                  size: 17,
-                ),
+              const Icon(
+                Icons.near_me_rounded,
+                color: MuMuPalette.teal,
+                size: 20,
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '连接到另一台设备',
-                      style: muMuText(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w800,
-                        color: MuMuPalette.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      '输入对方的$kMuMuAppDisplayName ID，立即建立安全连接',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: muMuText(
-                        fontSize: 11,
-                        color: MuMuPalette.inkMuted,
-                      ),
-                    ),
-                  ],
+              const SizedBox(width: 8),
+              Text(
+                '远程控制',
+                style: muMuText(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: MuMuPalette.ink,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          if (fillHeight) const Spacer() else const SizedBox(height: 10),
           LayoutBuilder(
             builder: (context, constraints) {
               final input = AnimatedContainer(
@@ -954,7 +802,7 @@ class _ConnectCard extends StatelessWidget {
               );
             },
           ),
-          const SizedBox(height: 10),
+          if (fillHeight) const Spacer() else const SizedBox(height: 10),
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -1352,7 +1200,7 @@ class _AddressBookSection extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      '在线状态一眼可见，点击即可连接。',
+                      '双击设备卡片即可连接',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: muMuText(
@@ -1395,9 +1243,9 @@ class _AddressBookSection extends StatelessWidget {
               }
               return LayoutBuilder(
                 builder: (context, constraints) {
-                  final columns = constraints.maxWidth >= 930
+                  final columns = constraints.maxWidth >= 820
                       ? 3
-                      : constraints.maxWidth >= 600
+                      : constraints.maxWidth >= 480
                           ? 2
                           : 1;
                   final maxCount = columns * 2;
@@ -1412,9 +1260,10 @@ class _AddressBookSection extends StatelessWidget {
                         itemCount: visiblePeers.length,
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: columns,
-                          mainAxisExtent: 132,
-                          crossAxisSpacing: 15,
-                          mainAxisSpacing: 15,
+                          mainAxisExtent:
+                              40 + MediaQuery.textScalerOf(context).scale(28),
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
                         ),
                         itemBuilder: (context, index) {
                           return _AddressPeerCard(peer: visiblePeers[index]);
@@ -1878,10 +1727,10 @@ class _AddressPeerCardState extends State<_AddressPeerCard> {
         onDoubleTap: _connect,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.fromLTRB(16, 15, 16, 13),
+          padding: const EdgeInsets.symmetric(horizontal: 13),
           decoration: BoxDecoration(
             color: MuMuPalette.surface,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(
               color: _hovered
                   ? MuMuPalette.teal.withOpacity(0.62)
@@ -1898,98 +1747,96 @@ class _AddressPeerCardState extends State<_AddressPeerCard> {
               ),
             ],
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 42,
-                    height: 42,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: peer.online
-                          ? const Color(0xFFE6F4EE)
-                          : MuMuPalette.surfaceMuted,
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    child: peer.platform.isEmpty
-                        ? const Icon(
-                            Icons.desktop_windows_rounded,
-                            size: 22,
-                            color: MuMuPalette.teal,
-                          )
-                        : getPlatformImage(peer.platform, size: 27),
-                  ),
-                  const SizedBox(width: 11),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: muMuText(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: MuMuPalette.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          formatID(peer.id),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: muMuText(
-                            fontSize: 11.5,
-                            color: MuMuPalette.inkMuted,
-                            letterSpacing: 0.3,
-                            mono: true,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const Spacer(),
               Container(
-                height: 1,
-                color: MuMuPalette.border.withOpacity(0.72),
+                width: 42,
+                height: 42,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: peer.online
+                      ? const Color(0xFFE6F4EE)
+                      : MuMuPalette.surfaceMuted,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: peer.platform.isEmpty
+                    ? const Icon(
+                        Icons.desktop_windows_rounded,
+                        size: 22,
+                        color: MuMuPalette.teal,
+                      )
+                    : getPlatformImage(peer.platform, size: 27),
               ),
-              const SizedBox(height: 9),
-              Row(
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: muMuText(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: MuMuPalette.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      formatID(peer.id),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: muMuText(
+                        fontSize: 11.5,
+                        color: MuMuPalette.inkMuted,
+                        letterSpacing: 0.3,
+                        mono: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: statusColor,
-                      shape: BoxShape.circle,
-                      boxShadow: peer.online
-                          ? [
-                              BoxShadow(
-                                color: statusColor.withOpacity(0.22),
-                                blurRadius: 0,
-                                spreadRadius: 2.5,
-                              ),
-                            ]
-                          : null,
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: statusColor,
+                          shape: BoxShape.circle,
+                          boxShadow: peer.online
+                              ? [
+                                  BoxShadow(
+                                    color: statusColor.withOpacity(0.22),
+                                    blurRadius: 0,
+                                    spreadRadius: 2.5,
+                                  ),
+                                ]
+                              : null,
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        peer.online ? '在线' : '离线',
+                        style: muMuText(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: peer.online
+                              ? const Color(0xFF27785F)
+                              : MuMuPalette.inkFaint,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 7),
-                  Text(
-                    peer.online ? '在线' : '离线',
-                    style: muMuText(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: peer.online
-                          ? const Color(0xFF27785F)
-                          : MuMuPalette.inkFaint,
-                    ),
-                  ),
-                  const Spacer(),
+                  const SizedBox(height: 1),
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: _connect,
@@ -2277,16 +2124,14 @@ class _SmallOutlineButtonState extends State<_SmallOutlineButton> {
 
 class _ServiceVisual {
   final String label;
-  final String cardLabel;
   final Color color;
 
-  const _ServiceVisual(this.label, this.cardLabel, this.color);
+  const _ServiceVisual(this.label, this.color);
 }
 
 _ServiceVisual _serviceVisual(bool stopped) {
   if (stopped) {
     return const _ServiceVisual(
-      '本机服务未运行',
       '服务未运行',
       MuMuPalette.amber,
     );
@@ -2294,20 +2139,17 @@ _ServiceVisual _serviceVisual(bool stopped) {
   final status = gFFI.serverModel.connectStatus;
   if (status == 1) {
     return const _ServiceVisual(
-      '本机在线，可接受远控',
-      '本机在线',
+      '在线',
       MuMuPalette.online,
     );
   }
   if (status == 0) {
     return const _ServiceVisual(
-      '正在连接安全服务',
       '正在连接服务',
       MuMuPalette.amber,
     );
   }
   return const _ServiceVisual(
-    '服务暂不可用',
     '服务暂不可用',
     MuMuPalette.coral,
   );
