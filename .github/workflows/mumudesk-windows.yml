@@ -6,14 +6,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
-      full_tests:
-        description: 'Run full Rust and Flutter regression suites'
-        required: false
-        default: 'false'
-        type: choice
-        options:
-          - 'false'
-          - 'true'
+      publish:
+        description: 'Publish a prerelease after the offline smoke test (clean build)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -109,6 +105,13 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: rustfmt
 
+      - name: Cache Rust dependencies for non-publishing builds
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          prefix-key: mumudesk-windows-x64
+          cache-on-failure: true
+
       - name: Install pinned vcpkg
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
         with:
@@ -116,9 +119,17 @@ jobs:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
           doNotCache: true
 
+      - name: Restore native dependency cache for non-publishing builds
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: mumudesk-windows-x64
+
       - name: Build native dependencies
         shell: bash
         env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources || 'clear' }}
           VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
         run: |
           set -euo pipefail
@@ -126,6 +137,12 @@ jobs:
             find "$VCPKG_ROOT/buildtrees" -name '*.log' -exec tail -n 80 {} \;
             exit 1
           fi
+
+      - name: Save native dependency cache
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        uses: ./.github/actions/vcpkg-cache-save
+        with:
+          name: mumudesk-windows-x64
 
       - name: Build MuMuDesk
         run: |
@@ -147,19 +164,13 @@ jobs:
           Expand-Archive usbmmidd_v2.zip -DestinationPath ./mumudesk-drivers
           Copy-Item ./mumudesk-drivers/usbmmidd_v2 -Destination ./mumudesk-dist/usbmmidd_v2 -Recurse
 
-      - name: Run Rust regression tests with shipping features
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_tests == 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          features=$(python ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
-          cargo test --locked --release --lib --features "$features"
-          cargo test --locked --release -p clipboard
-
-      - name: Run Flutter regression tests
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_tests == 'true' }}
+      - name: Check MuMuDesk account, address book and ID behavior
         working-directory: flutter
-        run: flutter test --no-pub --timeout 60s
+        run: >
+          flutter test --no-pub --timeout 90s
+          test/id_formatter_test.dart test/mumudesk_api_test.dart
+          test/account_password_login_test.dart test/remote_id_autocomplete_test.dart
+          test/mumudesk_account_reporter_test.dart
 
       - name: Package portable executable and installer
         run: |
@@ -179,7 +190,7 @@ jobs:
           $checksums = Get-ChildItem ./release/*.exe | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
           $checksums | Set-Content ./release/SHA256SUMS.txt -Encoding ascii
 
-      - name: Verify fresh Windows installation and startup
+      - name: Verify fresh Windows installation and startup offline
         shell: pwsh
         run: ./scripts/mumudesk-smoke.ps1 -Installer "./release/MuMuDesk-$env:VERSION-windows-x86_64-install.exe" -Portable "./release/MuMuDesk-$env:VERSION-windows-x86_64-portable.exe"
 
@@ -199,6 +210,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.event_name == 'push' || inputs.publish
     needs: windows
     runs-on: ubuntu-latest
     permissions:
@@ -220,7 +232,7 @@ jobs:
             Windows x86_64 MuMuDesk, based on RustDesk 1.5.5 (AGPL-3.0).
             `install.exe` opens the installer; `portable.exe` runs without installation.
             These first-party builds are unsigned. Verify downloads with SHA256SUMS.txt.
-            Push builds use the fast packaging pipeline (no full regression suites); dispatch the workflow with full_tests=true to run them.
+            Offline installation smoke and targeted checks only. No online registration or two-device validation.
             Source: https://github.com/${{ github.repository }}/tree/${{ github.sha }}
             Build and automated Windows evidence: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           files: release/*

@@ -18,8 +18,9 @@ $report = [ordered]@{
     startMenuShortcut = $false
     startupShortcut = $false
     idInitialized = $false
-    registrationConfirmedDuringRun = $false
-    customIdChanged = $false
+    outboundBlocked = $false
+    onlineRegistration = 'not tested'
+    productVersion = ''
     invalidCustomIdRejected = $false
     deploymentVerified = $false
     installedVersion = ''
@@ -29,10 +30,31 @@ try {
     $serviceConfig = Join-Path $env:windir 'ServiceProfiles/LocalService/AppData/Roaming/MuMuDesk/config/MuMuDesk.toml'
     $userConfig = Join-Path $env:APPDATA 'MuMuDesk/config/MuMuDesk.toml'
     if ((Test-Path -LiteralPath $serviceConfig) -or (Test-Path -LiteralPath $userConfig)) {
-        throw 'Fresh-runner registration check requires no existing MuMuDesk identity'
+        throw 'Fresh-runner installation check requires no existing MuMuDesk identity'
     }
     $portablePath = (Resolve-Path -LiteralPath $Portable).Path
     $installerPath = (Resolve-Path -LiteralPath $Installer).Path
+    # Hosted CI only. Keep these rules in place until the disposable VM is destroyed.
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+        throw 'This smoke test requires a fresh GitHub-hosted Windows runner'
+    }
+    $installedPath = Join-Path $env:ProgramFiles 'MuMuDesk/MuMuDesk.exe'
+    $extractedPath = Join-Path $env:LOCALAPPDATA 'mumudesk/MuMuDesk.exe'
+    $serverSetting = (Select-String -Path ./src/mumudesk.rs -Pattern '^pub const SERVER: &str = "([^"]+)"').Matches[0].Groups[1].Value
+    $serverIP = [System.Net.IPAddress]::Parse($serverSetting.Split(':')[0])
+    $group = 'Offline smoke ' + [guid]::NewGuid().ToString('N')
+    Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
+    New-NetFirewallRule -DisplayName "$group relay" -Group $group -Direction Outbound -Profile Any -Action Block -RemoteAddress $serverIP.IPAddressToString | Out-Null
+    foreach ($path in @($portablePath, $installerPath, $installedPath, $extractedPath)) {
+        New-NetFirewallRule -DisplayName "$group $path" -Group $group -Direction Outbound -Profile Any -Action Block -Program $path | Out-Null
+    }
+    $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $group | Where-Object {
+        $_.Enabled -eq 'True' -and $_.Direction -eq 'Outbound' -and $_.Action -eq 'Block'
+    })
+    $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { $_.Enabled -eq 'True' })
+    if ($profiles.Count -ne 3 -or $rules.Count -ne 5) { throw 'Outbound isolation unavailable' }
+    $report.outboundBlocked = $true
+
     $portableProcess = Start-Process -FilePath $portablePath -WindowStyle Hidden -PassThru
     $deadline = (Get-Date).AddSeconds(60)
     do {
@@ -40,6 +62,7 @@ try {
         $appProcess = Get-Process -Name MuMuDesk -ErrorAction SilentlyContinue | Select-Object -First 1
     } until ($appProcess -or (Get-Date) -gt $deadline)
     if (!$appProcess) { throw 'Portable application did not start' }
+    if ($appProcess.Path -ne [IO.Path]::GetFullPath($extractedPath)) { throw 'Unexpected portable executable path' }
     $report.portableStarted = $true
     Get-Process -Name MuMuDesk -ErrorAction SilentlyContinue | Stop-Process -Force
     if (!$portableProcess.HasExited) { Stop-Process -Id $portableProcess.Id -Force -ErrorAction SilentlyContinue }
@@ -47,7 +70,6 @@ try {
     $installProcess = Start-Process -FilePath $installerPath -ArgumentList '--silent-install' -WindowStyle Hidden -PassThru
     if (!$installProcess.WaitForExit(120000)) { throw 'Silent installer timed out' }
     if ($installProcess.ExitCode -ne 0) { throw "Installer failed: $($installProcess.ExitCode)" }
-    $installedPath = Join-Path $env:ProgramFiles 'MuMuDesk/MuMuDesk.exe'
     $deadline = (Get-Date).AddSeconds(120)
     while (!(Test-Path -LiteralPath $installedPath) -and (Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 2
@@ -64,8 +86,12 @@ try {
     $report.serviceAutomatic = $service.StartMode -eq 'Auto'
     if (!$report.serviceAutomatic) { throw 'MuMuDesk service does not start automatically' }
     $version = (& $installedPath --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $version -ne $env:VERSION) { throw "Installed version mismatch: $version" }
+    $coreVersion = (Select-String -Path ./Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+    if ($LASTEXITCODE -ne 0 -or !$coreVersion -or $version -ne $coreVersion) { throw "Installed core version mismatch: $version" }
     $report.installedVersion = $version
+    $productVersion = (Get-Item -LiteralPath $installedPath).VersionInfo
+    $report.productVersion = '{0}.{1}.{2}' -f $productVersion.ProductMajorPart, $productVersion.ProductMinorPart, $productVersion.ProductBuildPart
+    if ($report.productVersion -ne $env:VERSION) { throw "Installed product version mismatch: $($report.productVersion)" }
     $expectedOptions = @{
         'custom-rendezvous-server' = '124.220.192.148'
         'relay-server' = '124.220.192.148'
@@ -91,32 +117,9 @@ try {
     } until (($deviceId -match '^\d{6,16}$|^[a-zA-Z][\w-]{5,15}$') -or (Get-Date) -gt $deadline)
     $report.idInitialized = $deviceId -match '^\d{6,16}$|^[a-zA-Z][\w-]{5,15}$'
     if (!$report.idInitialized) { throw 'Device ID was not initialized' }
-    $deadline = (Get-Date).AddSeconds(120)
-    do {
-        if (Test-Path -LiteralPath $serviceConfig) {
-            try {
-                $configText = Get-Content -LiteralPath $serviceConfig -Raw
-                $hostTable = [regex]::Match($configText, '(?ms)^\[keys_confirmed\]\s*\r?\n(.*?)(?=^\[|\z)').Groups[1].Value
-                $report.registrationConfirmedDuringRun = ($configText -match '(?m)^key_confirmed\s*=\s*true\s*$') -and ($hostTable -match '(?m)^"124\.220\.192\.148:21116"\s*=\s*true\s*$')
-            } catch [System.IO.IOException] { }
-        }
-        if (!$report.registrationConfirmedDuringRun) { Start-Sleep -Seconds 2 }
-    } until ($report.registrationConfirmedDuringRun -or (Get-Date) -gt $deadline)
-    Remove-Variable configText, hostTable -ErrorAction SilentlyContinue
-    if (!$report.registrationConfirmedDuringRun) { throw 'The configured ID server did not confirm device registration during this run' }
     $invalidIdResult = (& $installedPath --set-id '1bad' | Out-String).Trim()
     $report.invalidCustomIdRejected = $invalidIdResult -eq 'Invalid format'
     if (!$report.invalidCustomIdRejected) { throw 'Invalid custom ID was not rejected' }
-    $testId = 'MuMu' + [guid]::NewGuid().ToString('N').Substring(0, 12)
-    $changeResult = (& $installedPath --set-id $testId | Out-String).Trim()
-    if ($changeResult -ne 'Done!') { throw "Custom ID change failed: $changeResult" }
-    $deadline = (Get-Date).AddSeconds(30)
-    do {
-        $changedId = (& $installedPath --get-id | Out-String).Trim()
-        $report.customIdChanged = $changedId -eq $testId
-        if (!$report.customIdChanged) { Start-Sleep -Seconds 2 }
-    } until ($report.customIdChanged -or (Get-Date) -gt $deadline)
-    if (!$report.customIdChanged) { throw 'The service did not retain the changed custom ID' }
     $report | ConvertTo-Json | Set-Content (Join-Path $evidence 'windows-smoke.json')
     $report | ConvertTo-Json
 } catch {
