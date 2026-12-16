@@ -17,6 +17,11 @@ use hbb_common::{
 use lazy_static::lazy_static;
 use std::{collections::HashMap, sync::RwLock, time::Instant};
 
+#[cfg(windows)]
+mod annotations;
+#[cfg(windows)]
+pub(crate) use annotations::Annotations;
+
 lazy_static! {
     static ref TX_WHITEBOARD: RwLock<Option<UnboundedSender<(String, CustomEvent)>>> =
         RwLock::new(None);

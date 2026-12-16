@@ -222,6 +222,8 @@ message PointerDeviceEvent {
     TouchEvent touch_event = 1;
     PenEvent pen_event = 3;
     GamepadEvent gamepad_event = 4;
+    // Optional Windows annotation snapshot. Empty string ends the overlay.
+    string whiteboard = 5;
   }
   repeated ControlKey modifiers = 2;
 }

@@ -428,6 +428,8 @@ pub struct Connection<'a> {
     // by peer
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     show_my_cursor: bool,
+    #[cfg(windows)]
+    annotations: crate::whiteboard::Annotations,
     // by peer
     disable_clipboard: bool,
     // by peer
@@ -672,6 +674,8 @@ impl Connection<'_> {
             disable_keyboard: false,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             show_my_cursor: false,
+            #[cfg(windows)]
+            annotations: Default::default(),
             tx_input,
             video_ack_required: false,
             server_audit_conn: "".to_owned(),
@@ -2088,6 +2092,9 @@ impl Connection<'_> {
             platform_additions.insert("mumudesk_cmd".into(), json!(true));
             if self.is_remote() {
                 platform_additions.insert("mumudesk_gamepad".into(), json!(true));
+                if crate::platform::windows::is_win_10_or_greater() && !crate::platform::is_prelogin() {
+                    platform_additions.insert("mumudesk_ink".into(), json!(true));
+                }
             }
             if self.is_remote() && supports_pen() {
                 platform_additions.insert("mumudesk_pen".into(), json!(true));
@@ -2640,6 +2647,7 @@ impl Connection<'_> {
         if !self.is_remote() {
             return;
         }
+        self.annotations.close();
         let mut event = PointerDeviceEvent::new();
         event.set_pen_event(PenEvent {
             phase: pen_event::Phase::CANCEL.into(),
@@ -3417,6 +3425,17 @@ impl Connection<'_> {
                     self.update_auto_disconnect_timer();
                 }
                 Some(message::Union::PointerDeviceEvent(pde)) => {
+                    if pde.has_whiteboard() {
+                        #[cfg(windows)]
+                        if self.authorized && self.is_remote() && self.peer_keyboard_enabled()
+                            && crate::platform::windows::is_win_10_or_greater()
+                        {
+                            let mut pde = pde;
+                            self.annotations.update(self.inner.id(), pde.take_whiteboard());
+                            self.update_auto_disconnect_timer();
+                        }
+                        return true;
+                    }
                     if (pde.has_pen_event() || pde.has_gamepad_event())
                         && (!self.authorized || !self.is_remote())
                     {

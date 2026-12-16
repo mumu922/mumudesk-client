@@ -2004,6 +2004,20 @@ pub fn session_send_pointer(session_id: SessionID, msg: String) {
         match (m.get("k"), m.get("v")) {
             (Some(k), Some(v)) => match k.as_str() {
                 Some("touch") => session_send_touch_event(session_id, v, alt, ctrl, shift, command),
+                #[cfg(windows)]
+                Some("whiteboard") => {
+                    let (Some(session), Some(raw)) = (sessions::get_session_by_session_id(&session_id), v.as_str()) else {
+                        return;
+                    };
+                    if !session.is_default() || raw.len() > crate::whiteboard::ink::MAX_BYTES
+                        || (!raw.is_empty() && session.lc.read().unwrap().get_toggle_option("view-only"))
+                    {
+                        return;
+                    }
+                    let mut event = PointerDeviceEvent::new();
+                    event.set_whiteboard(raw.to_owned());
+                    send_pointer_device_event(event, false, false, false, false, &*session);
+                }
                 Some(kind @ ("pen" | "gamepad")) => {
                     let Some(session) = sessions::get_session_by_session_id(&session_id) else {
                         return;

@@ -2,6 +2,8 @@ use serde_derive::{Deserialize, Serialize};
 
 mod client;
 mod server;
+#[cfg(any(windows, all(test, target_os = "linux")))]
+pub(crate) mod ink;
 
 #[cfg(target_os = "windows")]
 mod windows;
@@ -26,6 +28,8 @@ pub use server::*;
 #[serde(tag = "t", content = "c")]
 pub enum CustomEvent {
     Cursor(Cursor),
+    #[cfg(windows)]
+    Ink(ink::Drawing),
     Clear,
     Exit,
 }

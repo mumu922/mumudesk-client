@@ -29,6 +29,7 @@ import 'package:flutter_hbb/common/widgets/custom_scale_base.dart';
 import '../mumudesk/mumudesk_relay_switch.dart';
 import '../mumudesk/mumudesk_screen_wall.dart';
 import '../mumudesk/mumudesk_theme.dart';
+import '../mumudesk/mumudesk_whiteboard.dart';
 import 'tabbar_widget.dart' show DesktopTabController;
 
 enum _ToolbarEdge { top, right, bottom, left }
@@ -1345,13 +1346,20 @@ class _ControlMenu extends StatelessWidget {
         menuChildrenGetter: (_) => [
               if (isWindows && appName == 'MuMuDesk' &&
                   ffi.connType == ConnType.defaultConn &&
-                  Get.isRegistered<DesktopTabController>())
+                  Get.isRegistered<DesktopTabController>()) ...[
                 MenuButton(
                   ffi: ffi,
                   child: const Text('屏幕墙').paddingOnly(left: 26),
                   onPressed: () => showMuMuScreenWall(
                       context, Get.find<DesktopTabController>()),
                 ),
+                MenuButton(
+                  ffi: ffi,
+                  child: const Text('白板标注').paddingOnly(left: 26),
+                  onPressed: () => showMuMuWhiteboard(
+                      context, Get.find<DesktopTabController>(), ffi),
+                ),
+              ],
               if (!isWeb &&
                   appName == 'MuMuDesk' &&
                   ffi.connType == ConnType.defaultConn &&

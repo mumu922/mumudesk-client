@@ -205,7 +205,7 @@ class _WallTile extends StatelessWidget {
                             final image = ffi.imageModel;
                             if (image.useTextureRender ||
                                 peer.pi.forceTextureRender) {
-                              return _textures(ffi);
+                              return muMuDisplayTextures(ffi, _waiting);
                             }
                             return image.image == null
                                 ? _waiting()
@@ -248,11 +248,12 @@ class _WallTile extends StatelessWidget {
         child: Text('点选查看连接状态',
             style: muMuText(fontSize: 12, color: Colors.white70)),
       );
+}
 
-  Widget _textures(FFI ffi) {
+Widget muMuDisplayTextures(FFI ffi, Widget Function() waiting) {
     final peer = ffi.ffiModel;
     final rect = peer.rect;
-    if (rect == null || rect.isEmpty) return _waiting();
+    if (rect == null || rect.isEmpty) return waiting();
     final displays = peer.pi.getCurDisplays();
     final layers = <Widget>[];
     for (final (index, display) in displays.indexed) {
@@ -270,7 +271,7 @@ class _WallTile extends StatelessWidget {
         child: Texture(textureId: id, filterQuality: FilterQuality.low),
       ));
     }
-    if (layers.isEmpty) return _waiting();
+    if (layers.isEmpty) return waiting();
     return FittedBox(
       fit: BoxFit.contain,
       child: SizedBox(
@@ -278,5 +279,4 @@ class _WallTile extends StatelessWidget {
           height: rect.height,
           child: Stack(children: layers)),
     );
-  }
 }

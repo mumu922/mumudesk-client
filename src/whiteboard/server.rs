@@ -91,6 +91,16 @@ async fn handle_new_stream(mut conn: Connection) {
                                     log::info!("whiteboard ipc connection closed");
                                     break;
                                 } else {
+                                    #[cfg(windows)]
+                                    if matches!(&evt, CustomEvent::Ink(_)) {
+                                        // IPC can accept the first drawing before the window exists.
+                                        for _ in 0..40 {
+                                            if EVENT_PROXY.read().unwrap().is_some() {
+                                                break;
+                                            }
+                                            tokio::time::sleep(Duration::from_millis(50)).await;
+                                        }
+                                    }
                                     EVENT_PROXY.read().unwrap().as_ref().map(|ep| {
                                         allow_err!(ep.send_event((k, evt)));
                                     });

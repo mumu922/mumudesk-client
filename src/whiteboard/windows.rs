@@ -71,10 +71,12 @@ pub(super) fn create_event_loop() -> ResultType<()> {
 
     let mut ripples: Vec<Ripple> = Vec::new();
     let mut last_cursors: HashMap<String, Cursor> = HashMap::new();
+    let mut drawings: HashMap<String, super::ink::Drawing> = HashMap::new();
     let mut resized = final_size.is_none();
 
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Poll;
+        let static_drawing = !drawings.is_empty() && ripples.is_empty() && resized;
+        *control_flow = if static_drawing { ControlFlow::Wait } else { ControlFlow::Poll };
 
         match event {
             Event::WindowEvent { event, .. } => match event {
@@ -89,6 +91,7 @@ pub(super) fn create_event_loop() -> ResultType<()> {
                         window.set_inner_size(size);
                     }
                     resized = true;
+                    window.request_redraw();
                     return;
                 }
 
@@ -122,6 +125,14 @@ pub(super) fn create_event_loop() -> ResultType<()> {
                     return;
                 };
                 pixmap.fill(Color::TRANSPARENT);
+
+                if !drawings.is_empty() {
+                    if let Ok(origin) = window.inner_position() {
+                        for drawing in drawings.values() {
+                            drawing.paint(&mut pixmap, (origin.x, origin.y));
+                        }
+                    }
+                }
 
                 Ripple::retain_active(&mut ripples);
                 for ripple in &ripples {
@@ -205,11 +216,23 @@ pub(super) fn create_event_loop() -> ResultType<()> {
                     return;
                 }
             }
-            Event::MainEventsCleared => {
+            Event::MainEventsCleared if !static_drawing => {
                 window.request_redraw();
             }
             Event::UserEvent((k, evt)) => match evt {
+                CustomEvent::Ink(drawing) => {
+                    drawings.insert(k, drawing);
+                    window.request_redraw();
+                }
+                CustomEvent::Clear => {
+                    drawings.remove(&k);
+                    last_cursors.remove(&k);
+                    window.request_redraw();
+                }
                 CustomEvent::Cursor(cursor) => {
+                    if !drawings.is_empty() {
+                        window.request_redraw();
+                    }
                     if cursor.btns != 0 {
                         ripples.push(Ripple {
                             x: cursor.x,
@@ -222,7 +245,6 @@ pub(super) fn create_event_loop() -> ResultType<()> {
                 CustomEvent::Exit => {
                     *control_flow = ControlFlow::Exit;
                 }
-                _ => {}
             },
             _ => (),
         }
