@@ -6,7 +6,7 @@
 
 **Windows 工作已恢复，先存档，再统一测试。** 远端 `main` 的 `fef953949` 包含 `543c4498f` 的功能代码和停工交接。本次让普通远控与只看模式共用被控鼠标显示偏好，恢复原生可访问设备分组入口，并在同步密码写入前检查地址簿内容，避免覆盖其他电脑已移除的密码。分组数据仍依赖服务器提供原生分组接口，自动更新仍需沐木自己的发布渠道。保留固定服务器和公钥、按设备选择强制中转以及默认打洞失败后回退中转。
 
-当前云机已恢复 `libs/hbb_common` 并安装 Rust 1.75.0 和 Windows GNU 目标。Flutter 3.24.5 的 `storage.googleapis.com`、GitHub 桥接产物的 `productionresultssa3.blob.core.windows.net` 在本机被出站策略拦截。统一验收需覆盖 Windows 只看模式的光标开关、两台电脑之间的密码删除与冲突、分组入口及原表中的功能。业务服务、真实邮件、移动端和打包留在本次范围之外。
+当前云机已恢复 `libs/hbb_common` 并安装 Rust 1.75.0 和 Windows GNU 目标。出站策略拦截了 Flutter SDK 的 `storage.googleapis.com`、GitHub 桥接产物的 `productionresultssa3.blob.core.windows.net`，以及 Rust 拉取 libwebm 所需的 `chromium.googlesource.com`。安装与启动说明及这三个域名已保存到云环境草稿，等待从设置应用。统一验收需覆盖 Windows 只看模式的光标开关、两台电脑之间的密码删除与冲突、分组入口及原表中的功能。业务服务、真实邮件、移动端和打包留在本次范围之外。
 
 ### 上次停工存档
 
