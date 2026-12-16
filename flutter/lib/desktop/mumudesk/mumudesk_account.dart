@@ -2135,6 +2135,23 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               subtitle: '设备 ID 和备注随账号同步，连接密码只保存在本机。',
               icon: editing ? Icons.edit_rounded : Icons.add_to_queue_rounded,
               width: 440,
+              actions: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton(
+                    onPressed: busy
+                        ? null
+                        : () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('取消'),
+                  ),
+                  ElevatedButton(
+                    onPressed: busy ? null : submit,
+                    child: Text(busy ? '保存中…' : '保存设备'),
+                  ),
+                ],
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2187,23 +2204,6 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     const SizedBox(height: 12),
                     _dialogError(error!),
                   ],
-                  const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      OutlinedButton(
-                        onPressed: busy
-                            ? null
-                            : () => Navigator.of(dialogContext).pop(false),
-                        child: const Text('取消'),
-                      ),
-                      const SizedBox(width: 10),
-                      ElevatedButton(
-                        onPressed: busy ? null : submit,
-                        child: Text(busy ? '保存中…' : '保存设备'),
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ),
@@ -2280,14 +2280,19 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     required IconData icon,
     required double width,
     required Widget child,
+    required Widget actions,
   }) {
+    final compact =
+        MediaQuery.sizeOf(context).height <= kMuMuMainWindowMinSize.height;
     return Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
-      insetPadding: const EdgeInsets.all(24),
+      insetPadding:
+          EdgeInsets.symmetric(horizontal: 24, vertical: compact ? 12 : 24),
       child: Container(
         width: width,
-        padding: const EdgeInsets.fromLTRB(24, 22, 24, 22),
+        padding:
+            EdgeInsets.symmetric(horizontal: 24, vertical: compact ? 16 : 22),
         decoration: BoxDecoration(
           color: MuMuPalette.surface,
           borderRadius: BorderRadius.circular(24),
@@ -2344,8 +2349,15 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 18),
-            child,
+            SizedBox(height: compact ? 12 : 18),
+            Flexible(
+              child: SingleChildScrollView(
+                primary: false,
+                child: child,
+              ),
+            ),
+            SizedBox(height: compact ? 12 : 18),
+            actions,
           ],
         ),
       ),

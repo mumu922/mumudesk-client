@@ -2,13 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common.dart' hide Dialog;
 import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_account.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_relay_switch.dart';
+import 'package:flutter_hbb/desktop/mumudesk/mumudesk_theme.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
+import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
 import 'package:flutter_test/flutter_test.dart' hide isWindows;
@@ -85,6 +87,12 @@ class _Binding extends Fake implements RustdeskImpl {
 
   @override
   bool isDisableGroupPanel({dynamic hint}) => false;
+
+  @override
+  String mainResolveAvatarUrl({required String avatar, dynamic hint}) => '';
+
+  @override
+  Future<void> queryOnlines({required List<String> ids, dynamic hint}) async {}
 
   @override
   Future<String> mainGetApiServer({dynamic hint}) async =>
@@ -230,11 +238,79 @@ void main() {
     expect(device.read() == null, isTrue);
   }, skip: !isWindows);
 
+  for (final editing in [false, true]) {
+    testWidgets('${editing ? 'Edit' : 'Add'} device fits at 720×500 and 130%',
+        (tester) async {
+      tester.view.physicalSize = const Size(720, 500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final peers = gFFI.abModel.peersModel;
+      final previous = peers.peers;
+      peers.peers = [Peer.fromJson({'id': 'device01', 'alias': '书房电脑'})];
+      gFFI.userModel.userName.value = 'tester';
+      addTearDown(() {
+        peers.peers = previous;
+        gFFI.userModel.userName.value = '';
+      });
+
+      await tester.pumpWidget(MaterialApp(
+        theme: mumuThemeData(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(1.3)),
+          child: child!,
+        ),
+        home: const Scaffold(body: MuMuDeskAccountPage()),
+      ));
+      if (editing) {
+        final menu = find.byTooltip('设备操作');
+        await tester.ensureVisible(menu);
+        await tester.tap(menu);
+        await tester.pumpAndSettle();
+      }
+      final open = find.text(editing ? '编辑设备' : '添加设备');
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+
+      final dialog = find.byType(Dialog);
+      final fields =
+          find.descendant(of: dialog, matching: find.byType(TextField));
+      expect(fields, findsNWidgets(3));
+      expect(tester.widget<TextField>(fields.first).readOnly, editing);
+      expect(tester.widget<TextField>(fields.last).obscureText, isTrue);
+      final editable = find.descendant(
+          of: fields.at(editing ? 1 : 0), matching: find.byType(EditableText));
+      expect(tester.widget<EditableText>(editable).focusNode.hasFocus, isTrue);
+      expect(fields.last.hitTestable(), findsOneWidget);
+      expect(find.text('保存设备').hitTestable(), findsOneWidget);
+      if (!editing) {
+        await tester.tap(find.text('保存设备'));
+        await tester.pumpAndSettle();
+        final error = find.text('请输入 6–16 位数字 ID，或以字母开头的自定义 ID');
+        await tester.ensureVisible(error);
+        await tester.pumpAndSettle();
+        expect(error.hitTestable(), findsOneWidget);
+        expect(find.text('保存设备').hitTestable(), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('MuMuDesk only switches relay and reconnects after confirmation',
       (tester) async {
     const device = 'device01';
     const option = (device, kOptionForceAlwaysRelay);
+    const otherDevice = ('device02', kOptionForceAlwaysRelay);
     binding.peerOptions[option] = 'Y';
+    binding.peerOptions[otherDevice] = 'Y';
+    addTearDown(binding.peerOptions.clear);
+    addTearDown(binding.reconnects.clear);
     addTearDown(gFFI.dialogManager.dismissAll);
     await tester.pumpWidget(MaterialApp(
       navigatorKey: globalKey,
@@ -246,25 +322,32 @@ void main() {
       ),
     ));
 
-    Future<void> requestSwitch() async {
+    Future<void> requestSwitch(bool active, List<bool> reconnects) async {
       await tester.tap(find.text('控制操作'));
       await tester.pumpAndSettle();
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      expect(tester.widget<Switch>(find.byType(Switch)).value, active);
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
       expect(find.text('切换转发通道'), findsOneWidget);
-      expect(binding.peerOptions, {option: 'Y'});
-      expect(binding.reconnects, isEmpty);
+      expect(binding.peerOptions, {option: active ? 'Y' : 'N', otherDevice: 'Y'});
+      expect(binding.reconnects, reconnects);
     }
 
-    await requestSwitch();
+    await requestSwitch(true, []);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    await requestSwitch();
+    await requestSwitch(true, []);
     await tester.tap(find.text('切换并重连'));
     await tester.pump();
-    expect(binding.peerOptions, {option: 'N'});
+    expect(binding.peerOptions, {option: 'N', otherDevice: 'Y'});
     expect(binding.reconnects, [false]);
+    gFFI.dialogManager.dismissAll();
+    await tester.pumpAndSettle();
+    await requestSwitch(false, [false]);
+    await tester.tap(find.text('切换并重连'));
+    await tester.pump();
+    expect(binding.peerOptions, {option: 'Y', otherDevice: 'Y'});
+    expect(binding.reconnects, [false, true]);
     gFFI.dialogManager.dismissAll();
     await tester.pumpAndSettle();
   });
