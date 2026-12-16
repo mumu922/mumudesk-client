@@ -350,7 +350,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'MuMuDesk',
+                kMuMuAppDisplayName,
                 style: muMuText(
                   fontSize: 19,
                   fontWeight: FontWeight.w800,
@@ -429,7 +429,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               ),
               const SizedBox(height: 24),
               Text(
-                'MuMuDesk',
+                kMuMuAppDisplayName,
                 style: muMuText(
                   fontSize: 30,
                   fontWeight: FontWeight.w800,
@@ -573,7 +573,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      codeStep ? '安全验证' : '登录 MuMuDesk',
+                      codeStep ? '安全验证' : '登录$kMuMuAppDisplayName',
                       style: muMuText(
                         fontSize: compact ? 18 : 22,
                         fontWeight: FontWeight.w800,
@@ -587,7 +587,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                           ? (_isEmailCode
                               ? '请输入发送到邮箱的 6 位验证码'
                               : '请输入身份验证器中的 6 位动态码')
-                          : '使用注册的 MuMuDesk 账号登录，同步设备与地址簿',
+                          : '使用注册的$kMuMuAppDisplayName账号登录，同步设备与地址簿',
                       style: muMuText(
                         fontSize: compact ? 11.5 : 12.5,
                         color: MuMuPalette.inkMuted,
@@ -1144,7 +1144,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      'MuMuDesk 账号',
+                      '$kMuMuAppDisplayName账号',
                       style: muMuText(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
@@ -2139,7 +2139,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
 
             return _muMuDialogShell(
               title: '添加设备到地址簿',
-              subtitle: '填写对方设备 ID，登录状态下会同步到你的 MuMuDesk 账号。',
+              subtitle: '填写对方设备 ID，登录状态下会同步到你的$kMuMuAppDisplayName账号。',
               icon: Icons.add_to_queue_rounded,
               width: 440,
               child: Column(

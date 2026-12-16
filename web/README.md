@@ -1,6 +1,6 @@
-# MuMuDesk 网页控制台
+# 沐木远控网页控制台
 
-`desk.521015.xyz` 的前后端源码，视觉与 MuMuDesk Windows 客户端保持同一套品牌（猫/木元素、forest/cream 配色）。
+`desk.521015.xyz` 的前后端源码，视觉与沐木远控 Windows 客户端保持同一套品牌（猫/木元素、forest/cream 配色）。
 
 - **后端**：纯 Python 标准库（`http.server.ThreadingHTTPServer` + `sqlite3` + `smtplib` + `urllib`），**零第三方依赖**，单进程同时提供 API、静态文件和 SPA 路由回退。
 - **前端**：原生 ES Module（无构建步骤、无 npm 依赖），由后端直接托管 `frontend/`。
@@ -127,7 +127,7 @@ node tests/e2e_console.mjs \
 | `MUMUDESK_DB` | `web/data/mumudesk.db` | SQLite 数据库路径 |
 | `MUMUDESK_FRONTEND_DIR` | `web/frontend` | 前端静态目录 |
 | `MUMUDESK_DEV_MODE` | `0` | `1/true/yes/on` 开启开发模式（见上） |
-| `MUMUDESK_SITE_NAME` | `MuMuDesk` | `/api/config` 返回的站点名 |
+| `MUMUDESK_SITE_NAME` | `沐木远控` | `/api/config` 返回的站点名 |
 | `MUMUDESK_PUBLIC_URL` | `https://desk.521015.xyz` | 对外地址 |
 | `MUMUDESK_TURNSTILE_SITE_KEY` | 空 | Cloudflare Turnstile site key（前端渲染用） |
 | `MUMUDESK_TURNSTILE_SECRET_KEY` | 空 | Cloudflare Turnstile secret key（服务端 siteverify 用） |
@@ -263,7 +263,7 @@ python backend/migrate.py --old-db /path/old.db --new-db /path/mumudesk.db
 
    ```ini
    [Unit]
-   Description=MuMuDesk web console
+   Description=沐木远控网页控制台
    After=network.target
 
    [Service]

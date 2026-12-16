@@ -1,12 +1,14 @@
-# MuMuDesk
+# 沐木远控
 
-![MuMuDesk icon](res/mumudesk.svg)
+![沐木远控 icon](res/mumudesk.svg)
 
-MuMuDesk 1.0.0 是基于 [RustDesk 1.5.5](https://github.com/rustdesk/rustdesk/tree/1.5.5) 的 Windows x86_64 远程桌面客户端，使用 Rust + Flutter。上游基线提交为 `c8fcee54fa301850cbe22190e0c2dc38ba4f67bf`，保留上游远控、固定/一次性密码、托盘、Windows 服务、文件传输和剪贴板功能。原始介绍见 [README.upstream.md](README.upstream.md)。
+沐木远控 1.0.0 是基于 [RustDesk 1.5.5](https://github.com/rustdesk/rustdesk/tree/1.5.5) 的 Windows x86_64 远程桌面客户端，使用 Rust + Flutter。上游基线提交为 `c8fcee54fa301850cbe22190e0c2dc38ba4f67bf`，保留上游远控、固定/一次性密码、托盘、Windows 服务、文件传输和剪贴板功能。原始介绍见 [README.upstream.md](README.upstream.md)。
 
 ## 下载与使用
 
 从本仓库 [Releases](https://github.com/mumu922/mumudesk-client/releases) 下载：
+
+> 说明：界面与产品显示名称已改为「沐木远控」；为保证已有安装、配置目录、Windows 服务与 CI 打包兼容，可执行文件与安装包内部文件名仍沿用 `MuMuDesk`（`MuMuDesk.exe`、`%APPDATA%\MuMuDesk`、`MuMuDesk-1.0.0-*.exe`）。
 
 - `MuMuDesk-1.0.0-windows-x86_64-install.exe`：双击打开安装界面，安装 Windows 服务、开始菜单及登录托盘启动项。
 - `MuMuDesk-1.0.0-windows-x86_64-portable.exe`：免安装运行。无人值守、登录屏和开机可连接需求请安装服务。
@@ -54,6 +56,6 @@ CI 执行 Rust/Flutter 回归测试，并在干净 Windows runner 中检查便�
 
 ## 开源许可与来源
 
-本项目是 RustDesk 的修改版本，按 **GNU AGPL-3.0** 发布，保留 [LICENCE](LICENCE)、原版权和第三方声明。MuMuDesk 品牌与客户端部署配置不代表 RustDesk 官方背书。
+本项目是 RustDesk 的修改版本，按 **GNU AGPL-3.0** 发布，保留 [LICENCE](LICENCE)、原版权和第三方声明。沐木远控品牌与客户端部署配置不代表 RustDesk 官方背书。
 
 分发二进制时必须同时提供对应完整修改源码与构建说明，并遵守 AGPL 的其他要求；不提供闭源分发版本。每个 Release 链接其精确源码提交，子模块提交由 Git 固定，可递归检出。

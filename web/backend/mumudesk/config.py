@@ -62,7 +62,7 @@ class Config:
     dev_mode: bool = False
 
     # Public site
-    site_name: str = "MuMuDesk"
+    site_name: str = "沐木远控"
     public_url: str = "https://desk.521015.xyz"
 
     # Cloudflare Turnstile (never hard-code secrets; read from the environment)
@@ -120,7 +120,7 @@ class Config:
             db_path=os.environ.get("MUMUDESK_DB", str(DEFAULT_DB_PATH)),
             frontend_dir=os.environ.get("MUMUDESK_FRONTEND_DIR", str(DEFAULT_FRONTEND_DIR)),
             dev_mode=_as_bool(os.environ.get("MUMUDESK_DEV_MODE"), False),
-            site_name=os.environ.get("MUMUDESK_SITE_NAME", "MuMuDesk"),
+            site_name=os.environ.get("MUMUDESK_SITE_NAME", "沐木远控"),
             public_url=os.environ.get("MUMUDESK_PUBLIC_URL", "https://desk.521015.xyz").rstrip("/"),
             turnstile_site_key=os.environ.get("MUMUDESK_TURNSTILE_SITE_KEY", "").strip(),
             turnstile_secret_key=os.environ.get("MUMUDESK_TURNSTILE_SECRET_KEY", "").strip(),

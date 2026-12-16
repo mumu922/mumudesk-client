@@ -1,4 +1,4 @@
-// MuMuDesk account console — vanilla ES module frontend (no build step).
+// 沐木远控 account console — vanilla ES module frontend (no build step).
 
 import { api, ApiError, session, setToken, clearToken, onUnauthorized } from './api.js';
 
@@ -317,11 +317,11 @@ function connectionGuideModal({ iconName = 'monitor', title, subtitle, id, rows 
       h('div', { class: 'steps-box' },
         h('div', { class: 'steps-title' }, icon('link', 15), '如何连接这台设备'),
         h('ol', { class: 'steps' },
-          h('li', {}, '打开 MuMuDesk 客户端，进入首页「远程控制」。'),
+          h('li', {}, '打开沐木远控客户端，进入首页「远程控制」。'),
           h('li', {}, '在「连接到另一台设备」输入上面的设备 ID。'),
           h('li', {}, '点击「连接」，输入对方密码或等待对方确认。'),
         ),
-        h('p', { class: 'steps-note' }, '如果对方离线，请先确认对方已开机并启动 MuMuDesk 服务。'),
+        h('p', { class: 'steps-note' }, '如果对方离线，请先确认对方已开机并启动沐木远控服务。'),
       ),
     ],
   });
@@ -381,15 +381,15 @@ function authBrand() {
   );
   return h('section', { class: 'brand-panel' },
     h('div', { class: 'brand-top' },
-      h('div', { class: 'brand-logo' }, h('img', { src: '/assets/icon.svg', alt: 'MuMuDesk' })),
+      h('div', { class: 'brand-logo' }, h('img', { src: '/assets/icon.svg', alt: '沐木远控' })),
       h('div', { class: 'brand-heading' },
-        h('h1', {}, 'MuMuDesk'),
+        h('h1', {}, '沐木远控'),
         h('p', { class: 'brand-tag' }, '登录账号，让常用设备跟着你走'),
       ),
     ),
     h('div', { class: 'brand-features' },
       feature('monitor', '我的设备', '登录该账号的电脑自动出现在设备卡片里，在线状态一目了然。'),
-      feature('book', '地址簿同步', '与 MuMuDesk 客户端共享同一份地址簿，网页和客户端实时同步。'),
+      feature('book', '地址簿同步', '与沐木远控客户端共享同一份地址簿，网页和客户端实时同步。'),
       feature('shield', '安全远控', '复用 RustDesk 端到端加密与自有中转服务。'),
     ),
     h('div', { class: 'brand-foot' },
@@ -417,7 +417,7 @@ function domainAllowed(email, domains) {
 }
 
 async function renderLogin(root) {
-  document.title = '登录 · MuMuDesk 控制台';
+  document.title = '登录 · 沐木远控控制台';
   const params = new URLSearchParams(location.search);
   const prefillEmail = params.get('email') || '';
   let busy = false;
@@ -509,7 +509,7 @@ async function renderLogin(root) {
     h('div', { class: 'auth-head' },
       h('div', { class: 'auth-title-row' },
         h('div', {},
-          h('h2', { class: 'auth-title' }, '登录 MuMuDesk'),
+          h('h2', { class: 'auth-title' }, '登录沐木远控'),
           h('p', { class: 'auth-sub' }, '使用注册邮箱和密码登录控制台'),
         ),
         h('div', { class: 'auth-badge' }, icon('lock', 20)),
@@ -537,7 +537,7 @@ async function renderLogin(root) {
 }
 
 async function renderRegister(root) {
-  document.title = '注册 · MuMuDesk 控制台';
+  document.title = '注册 · 沐木远控控制台';
   const cfg = session.config || {};
   const siteKey = cfg.turnstile_site_key || '';
   const turnstileRequired = Boolean(cfg.turnstile_required) && Boolean(siteKey);
@@ -803,7 +803,7 @@ async function renderRegister(root) {
         h('span', { class: 'input-icon' }, icon('ticket', 18)),
         inviteInput,
       ),
-      h('div', { class: 'field-hint' }, '由管理员发放；注册完成后可回到 MuMuDesk 客户端登录'),
+      h('div', { class: 'field-hint' }, '由管理员发放；注册完成后可回到沐木远控客户端登录'),
     ),
     turnstileBox,
     devHint,
@@ -815,7 +815,7 @@ async function renderRegister(root) {
     h('div', { class: 'auth-head' },
       h('div', { class: 'auth-title-row' },
         h('div', {},
-          h('h2', { class: 'auth-title' }, '注册 MuMuDesk 账号'),
+          h('h2', { class: 'auth-title' }, '注册沐木远控账号'),
           h('p', { class: 'auth-sub' }, '邮箱验证码 + 邀请码注册，注册后可在网页端和客户端登录'),
         ),
         h('div', { class: 'auth-badge' }, icon('userPlus', 20)),
@@ -844,7 +844,7 @@ function buildTopbar(shell) {
   return h('header', { class: 'topbar-mobile' },
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': '打开菜单', onclick: () => shell.classList.add('nav-open') }, icon('menu', 20)),
     h('img', { class: 'topbar-logo', src: '/assets/icon.svg', alt: '' }),
-    h('span', { class: 'topbar-title' }, 'MuMuDesk'),
+    h('span', { class: 'topbar-title' }, '沐木远控'),
     h('span', { class: 'topbar-spacer' }),
     avatarBox(session.user, 32),
   );
@@ -898,7 +898,7 @@ function buildSidebar(shell) {
     h('div', { class: 'sidebar-brand' },
       h('div', { class: 'sidebar-brand-logo' }, h('img', { src: '/assets/icon.svg', alt: '' })),
       h('div', {},
-        h('div', { class: 'sidebar-brand-name' }, 'MuMuDesk'),
+        h('div', { class: 'sidebar-brand-name' }, '沐木远控'),
         h('div', { class: 'sidebar-brand-sub' }, '账号控制台'),
       ),
     ),
@@ -953,10 +953,10 @@ function sectionCard({ icon: iconName, title, subtitle, children, className = ''
 /* ------------------------------------------------------------------ devices page */
 
 async function renderDevices(root) {
-  document.title = '我的设备 · MuMuDesk 控制台';
+  document.title = '我的设备 · 沐木远控控制台';
   const { content } = buildShell(root);
   const refreshBtn = h('button', { class: 'btn btn-outline btn-sm', type: 'button' }, icon('refresh', 15), '刷新');
-  content.appendChild(pageHead('我的设备', '登录到此账号的 MuMuDesk 客户端会自动显示在这里。', [refreshBtn]));
+  content.appendChild(pageHead('我的设备', '登录到此账号的沐木远控客户端会自动显示在这里。', [refreshBtn]));
 
   const statsRow = h('div', { class: 'chip-row' });
   const body = h('div');
@@ -979,7 +979,7 @@ async function renderDevices(root) {
       body.replaceChildren(h('div', { class: 'card empty-state' },
         h('div', { class: 'empty-icon' }, icon('monitor', 30)),
         h('h3', { class: 'empty-title' }, '还没有设备登录这个账号'),
-        h('p', { class: 'empty-text' }, '在 MuMuDesk 客户端「账号」页登录同一个账号后，这台电脑会自动出现在这里；在线状态每 15 秒自动刷新。'),
+        h('p', { class: 'empty-text' }, '在沐木远控客户端「账号」页登录同一个账号后，这台电脑会自动出现在这里；在线状态每 15 秒自动刷新。'),
         h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => load(true) }, icon('refresh', 15), '刷新看看'),
       ));
       return;
@@ -1023,7 +1023,7 @@ async function renderDevices(root) {
 
 function deviceCard(dev) {
   const name = dev.hostname || '未命名设备';
-  const meta = [dev.os, dev.version ? `v${dev.version}` : ''].filter(Boolean).join(' · ') || 'MuMuDesk 设备';
+  const meta = [dev.os, dev.version ? `v${dev.version}` : ''].filter(Boolean).join(' · ') || '沐木远控设备';
   return h('article', {
     class: `device-card ${dev.online ? 'is-online' : ''}`,
     tabindex: '0',
@@ -1081,7 +1081,7 @@ function showDeviceDetail(dev) {
   connectionGuideModal({
     iconName: 'monitor',
     title: dev.hostname || '未命名设备',
-    subtitle: 'MuMuDesk 设备详情',
+    subtitle: '沐木远控设备详情',
     id: dev.id,
     rows,
   });
@@ -1111,10 +1111,10 @@ function cloneJson(value) {
 }
 
 async function renderAddressBook(root) {
-  document.title = '地址簿 · MuMuDesk 控制台';
+  document.title = '地址簿 · 沐木远控控制台';
   const { content } = buildShell(root);
   const addBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('plus', 15), '添加设备');
-  content.appendChild(pageHead('设备地址簿', '与 MuMuDesk 客户端同步的常用设备；添加或删除后会立即同步到账号。', [addBtn]));
+  content.appendChild(pageHead('设备地址簿', '与沐木远控客户端同步的常用设备；添加或删除后会立即同步到账号。', [addBtn]));
   const body = h('div');
   content.appendChild(body);
 
@@ -1131,7 +1131,7 @@ async function renderAddressBook(root) {
       body.replaceChildren(h('div', { class: 'card empty-state' },
         h('div', { class: 'empty-icon' }, icon('book', 30)),
         h('h3', { class: 'empty-title' }, '地址簿里还没有设备'),
-        h('p', { class: 'empty-text' }, '添加常用电脑的 MuMuDesk ID 和备注名称，之后在客户端和这里都能快速找到并连接。'),
+        h('p', { class: 'empty-text' }, '添加常用电脑的沐木远控 ID 和备注名称，之后在客户端和这里都能快速找到并连接。'),
         h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: openAddDialog }, icon('plus', 15), '添加第一台设备'),
       ));
       return;
@@ -1268,13 +1268,13 @@ async function renderAddressBook(root) {
     const modal = openModal({
       icon: 'plus',
       title: '添加设备到地址簿',
-      subtitle: '保存后会同步到 MuMuDesk 客户端的地址簿。',
+      subtitle: '保存后会同步到沐木远控客户端的地址簿。',
       body: h('div', { class: 'modal-form' },
         errBox,
         h('div', { class: 'field' },
           h('label', { class: 'field-label', for: 'ab-peer-id' }, '设备 ID ', h('span', { class: 'req' }, '*')),
           idInput,
-          h('div', { class: 'field-hint' }, '对方 MuMuDesk 首页「本机设备 ID」中的号码'),
+          h('div', { class: 'field-hint' }, '对方沐木远控首页「本机设备 ID」中的号码'),
         ),
         h('div', { class: 'field' },
           h('label', { class: 'field-label', for: 'ab-peer-alias' }, '备注名称'),
@@ -1406,7 +1406,7 @@ function inviteRow(code) {
 }
 
 async function renderAccount(root) {
-  document.title = '账户 · MuMuDesk 控制台';
+  document.title = '账户 · 沐木远控控制台';
   const { content } = buildShell(root);
   content.appendChild(pageHead('账户', '管理个人资料、登录密码和你的邀请码。'));
 
@@ -1531,7 +1531,7 @@ async function renderAccount(root) {
   grid.appendChild(sectionCard({
     icon: 'ticket',
     title: '我的邀请码',
-    subtitle: '管理员分配给你的邀请码，可分享给朋友注册 MuMuDesk。',
+    subtitle: '管理员分配给你的邀请码，可分享给朋友注册沐木远控。',
     className: 'card-wide',
     children: inviteBody,
   }));
@@ -1553,7 +1553,7 @@ async function renderAccount(root) {
 /* ------------------------------------------------------------------ admin page */
 
 async function renderAdmin(root) {
-  document.title = '管理后台 · MuMuDesk 控制台';
+  document.title = '管理后台 · 沐木远控控制台';
   const { content } = buildShell(root);
   content.appendChild(pageHead('管理后台', '管理用户、查看全部设备、分配邀请码。'));
 
@@ -2026,7 +2026,7 @@ async function boot() {
     session.config = await api('GET', '/api/config', undefined, { auth: false });
   } catch (_) {
     session.config = {
-      site_name: 'MuMuDesk',
+      site_name: '沐木远控',
       public_url: 'https://desk.521015.xyz',
       dev_mode: false,
       turnstile_site_key: '',

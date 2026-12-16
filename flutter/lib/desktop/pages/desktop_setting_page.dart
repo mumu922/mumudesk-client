@@ -2657,14 +2657,14 @@ class _AboutState extends State<_About> {
       final scrollController = ScrollController();
       return SingleChildScrollView(
         controller: scrollController,
-        child: _Card(title: '关于 MuMuDesk', children: [
+        child: _Card(title: '关于$kMuMuAppDisplayName', children: [
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(
                 height: 8.0,
               ),
-              const SelectableText('MuMuDesk · 基于 RustDesk 开源客户端，遵循 AGPL-3.0'),
+              const SelectableText('$kMuMuAppDisplayName · 基于 RustDesk 开源客户端，遵循 AGPL-3.0'),
               SelectionArea(
                   child: Text('${translate('Version')}: $version')
                       .marginSymmetric(vertical: 4.0)),
@@ -2711,7 +2711,7 @@ class _AboutState extends State<_About> {
                           ),
                           InkWell(
                             onTap: () => launchUrlString('https://github.com/mumu922/mumudesk-client'),
-                            child: const Text('MuMuDesk 修改源码 · AGPL-3.0',
+                            child: const Text('$kMuMuAppDisplayName 修改源码 · AGPL-3.0',
                                 style: TextStyle(color: Colors.white, decoration: TextDecoration.underline)),
                           ),
                           Text(

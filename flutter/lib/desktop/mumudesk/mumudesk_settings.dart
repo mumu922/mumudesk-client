@@ -176,7 +176,7 @@ class _SettingsHeader extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 5),
                                   Text(
-                                    'MuMuDesk 设置',
+                                    '$kMuMuAppDisplayName设置',
                                     style: muMuText(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w700,
@@ -978,7 +978,7 @@ class _GeneralTabState extends State<_GeneralTab> {
         final rawId = gFFI.serverModel.serverId.text.trim();
         return MuMuSettingsCard(
           title: '本机服务',
-          subtitle: 'MuMuDesk 服务负责接受其他设备的远程控制。',
+          subtitle: '$kMuMuAppDisplayName服务负责接受其他设备的远程控制。',
           icon: Icons.dns_outlined,
           trailing: SizedBox(
             height: 36,
@@ -1547,7 +1547,7 @@ class _TextScaleCard extends StatelessWidget {
       };
       return MuMuSettingsCard(
         title: '界面文字大小',
-        subtitle: '调整 MuMuDesk 界面的文字显示比例，立即生效并自动保存。',
+        subtitle: '调整$kMuMuAppDisplayName界面的文字显示比例，立即生效并自动保存。',
         icon: Icons.format_size_rounded,
         trailing: TextButton(
           onPressed: scale == 1.0 ? null : () => _setScale(1.0),
@@ -1657,7 +1657,7 @@ class _TextScaleCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  '输入设备 ID，安全远程控制另一台电脑。MuMuDesk',
+                  '输入设备 ID，安全远程控制另一台电脑。$kMuMuAppDisplayName',
                   style: muMuText(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -1871,7 +1871,7 @@ class _AboutTabState extends State<_AboutTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'MuMuDesk',
+                        kMuMuAppDisplayName,
                         style: muMuText(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
@@ -1926,7 +1926,7 @@ class _AboutTabState extends State<_AboutTab> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'MuMuDesk 基于 RustDesk 1.5.5 修改，遵循 GNU Affero General Public License v3.0（AGPL-3.0）开源许可。修改后的源码同样以 AGPL-3.0 发布。',
+                        '$kMuMuAppDisplayName基于 RustDesk 1.5.5 修改，遵循 GNU Affero General Public License v3.0（AGPL-3.0）开源许可。修改后的源码同样以 AGPL-3.0 发布。',
                         style: muMuText(
                           fontSize: 12,
                           color: MuMuPalette.ink,
@@ -1940,7 +1940,7 @@ class _AboutTabState extends State<_AboutTab> {
               const SizedBox(height: 8),
               _AboutLink(
                 icon: Icons.code_rounded,
-                title: 'MuMuDesk 源码仓库',
+                title: '$kMuMuAppDisplayName源码仓库',
                 subtitle: 'github.com/mumu922/mumudesk-client',
                 onTap: () => _openUrl(_kSourceUrl),
               ),
@@ -1953,7 +1953,7 @@ class _AboutTabState extends State<_AboutTab> {
               _AboutLink(
                 icon: Icons.privacy_tip_outlined,
                 title: '隐私说明',
-                subtitle: '了解 MuMuDesk 如何处理账号与设备信息',
+                subtitle: '了解$kMuMuAppDisplayName如何处理账号与设备信息',
                 onTap: () => _openUrl(_kPrivacyUrl),
               ),
               _AboutLink(
@@ -1991,7 +1991,7 @@ class _AboutTabState extends State<_AboutTab> {
             child: Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
-                'MuMuDesk $versionLabel · 基于 RustDesk · AGPL-3.0',
+                '$kMuMuAppDisplayName $versionLabel · 基于 RustDesk · AGPL-3.0',
                 style: muMuText(
                   fontSize: 11,
                   color: MuMuPalette.inkFaint,

@@ -830,7 +830,7 @@ class _ConnectCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      '输入对方的 MuMuDesk ID，立即建立安全连接',
+                      '输入对方的$kMuMuAppDisplayName ID，立即建立安全连接',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: muMuText(

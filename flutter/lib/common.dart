@@ -3088,7 +3088,8 @@ int versionCmp(String v1, String v2) {
 }
 
 String getWindowName({WindowType? overrideType}) {
-  final name = bind.mainGetAppNameSync();
+  final name =
+      isCustomClient ? kMuMuAppDisplayName : bind.mainGetAppNameSync();
   switch (overrideType ?? kWindowType) {
     case WindowType.Main:
       return name;
@@ -3869,7 +3870,7 @@ class _LogoState extends State<_Logo> {
           SvgPicture.asset('assets/icon.svg', width: 48, height: 48),
           const SizedBox(width: 10),
           Text(
-            'MuMuDesk',
+            kMuMuAppDisplayName,
             style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),

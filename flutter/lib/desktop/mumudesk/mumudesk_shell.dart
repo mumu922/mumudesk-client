@@ -244,7 +244,7 @@ class _BrandHeader extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'MuMuDesk',
+                    kMuMuAppDisplayName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: muMuText(
@@ -539,7 +539,7 @@ class _MuMuWindowBar extends StatelessWidget {
               }
             }
             return Text(
-              'MuMuDesk  /  $title',
+              '$kMuMuAppDisplayName  /  $title',
               style: muMuText(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
