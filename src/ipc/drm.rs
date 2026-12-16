@@ -1197,20 +1197,39 @@ const _: () = assert!(
 /// also carries the consumer's encode rate is still exactly one credit to an older producer.
 const DRM_ACK_PLAIN: u8 = 0x01;
 const DRM_ACK_FPS_FLAG: u8 = 0x80;
-/// video_qos's ceiling; it fits the seven low bits.
+/// Values through 120 use the seven low bits; 0xff is the backward-compatible 144-FPS sentinel.
 const DRM_MAX_DEMAND_FPS: u8 = 120;
+const DRM_DEMAND_FPS_144: u8 = 0xff;
 
 fn drm_ack_byte(fps: u8) -> u8 {
     if fps == 0 {
         DRM_ACK_PLAIN
+    } else if fps >= 144 {
+        DRM_DEMAND_FPS_144
     } else {
         DRM_ACK_FPS_FLAG | fps.min(DRM_MAX_DEMAND_FPS)
     }
 }
 
 fn drm_ack_demand(b: u8) -> Option<u8> {
+    if b == DRM_DEMAND_FPS_144 {
+        return Some(144);
+    }
     let fps = b & !DRM_ACK_FPS_FLAG;
     (b & DRM_ACK_FPS_FLAG != 0 && (1..=DRM_MAX_DEMAND_FPS).contains(&fps)).then_some(fps)
+}
+
+#[cfg(test)]
+mod drm_fps_tests {
+    use super::*;
+
+    #[test]
+    fn drm_fps_demand_round_trips_144_and_keeps_plain_ack_compatible() {
+        assert_eq!(drm_ack_byte(144), DRM_DEMAND_FPS_144);
+        assert_eq!(drm_ack_demand(DRM_DEMAND_FPS_144), Some(144));
+        assert_eq!(drm_ack_byte(120), DRM_ACK_FPS_FLAG | 120);
+        assert_eq!(drm_ack_demand(DRM_ACK_PLAIN), None);
+    }
 }
 
 /// One period of a panel refreshing at `num/den` Hz, rounded up so pacing never outruns it.

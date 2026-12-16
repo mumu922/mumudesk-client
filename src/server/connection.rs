@@ -56,7 +56,7 @@ use scrap::camera;
 use serde_derive::Serialize;
 use serde_json::{json, value::Value};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     net::{IpAddr, Ipv6Addr},
     num::NonZeroI64,
     path::PathBuf,
@@ -259,7 +259,59 @@ fn should_use_terminal_os_login_scope(is_terminal: bool, os_login_username: &str
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 lazy_static::lazy_static! {
     static ref WALLPAPER_REMOVER: Arc<Mutex<Option<WallPaperRemover>>> = Default::default();
+    static ref WALLPAPER_SESSION_SETTINGS: Mutex<HashMap<i32, bool>> = Default::default();
 }
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn should_remove_wallpaper(default_remove: bool, session_show: &HashMap<i32, bool>) -> bool {
+    if session_show.values().any(|show| !show) {
+        true
+    } else if session_show.values().any(|show| *show) {
+        false
+    } else {
+        default_remove
+    }
+}
+
+fn closest_resolution(target: &Resolution, available: &[Resolution]) -> Option<Resolution> {
+    available
+        .iter()
+        .filter(|mode| mode.width > 0 && mode.height > 0)
+        .min_by_key(|mode| {
+            (i64::from(mode.width) - i64::from(target.width)).abs()
+                + (i64::from(mode.height) - i64::from(target.height)).abs()
+        })
+        .cloned()
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn apply_wallpaper_preferences() {
+    let default_remove = config::option2bool(
+        "allow-remove-wallpaper",
+        &Config::get_option("allow-remove-wallpaper"),
+    );
+    let remove =
+        should_remove_wallpaper(default_remove, &WALLPAPER_SESSION_SETTINGS.lock().unwrap());
+    let mut wallpaper = WALLPAPER_REMOVER.lock().unwrap();
+    if remove && wallpaper.is_none() {
+        match WallPaperRemover::new() {
+            Ok(remover) => *wallpaper = Some(remover),
+            Err(e) => log::info!("create wallpaper remover failed: {:?}", e),
+        }
+    } else if !remove {
+        *wallpaper = None;
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn set_wallpaper_preference(conn_id: i32, show: bool) {
+    WALLPAPER_SESSION_SETTINGS
+        .lock()
+        .unwrap()
+        .insert(conn_id, show);
+    apply_wallpaper_preferences();
+}
+
 pub static CLICK_TIME: AtomicI64 = AtomicI64::new(0);
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub static MOUSE_MOVE_TIME: AtomicI64 = AtomicI64::new(0);
@@ -2217,10 +2269,18 @@ impl Connection<'_> {
         {
             terminal = terminal && portable_pty::win::check_support().is_ok();
         }
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let show_desktop_background = crate::platform::WallPaperRemover::support();
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let show_desktop_background = false;
         pi.username = username;
         pi.sas_enabled = sas_enabled;
         pi.features = Some(Features {
             privacy_mode: privacy_mode::is_privacy_mode_supported(),
+            max_fps: video_qos::MAX_FPS,
+            lock_fps: true,
+            show_desktop_background,
+            custom_resolution: cfg!(target_os = "windows"),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             terminal,
             ..Default::default()
@@ -2471,23 +2531,7 @@ impl Connection<'_> {
     fn on_remote_authorized(&self) {
         self.update_codec_on_login();
         #[cfg(any(target_os = "windows", target_os = "linux"))]
-        if config::option2bool(
-            "allow-remove-wallpaper",
-            &Config::get_option("allow-remove-wallpaper"),
-        ) {
-            // multi connections set once
-            let mut wallpaper = WALLPAPER_REMOVER.lock().unwrap();
-            if wallpaper.is_none() {
-                match crate::platform::WallPaperRemover::new() {
-                    Ok(remover) => {
-                        *wallpaper = Some(remover);
-                    }
-                    Err(e) => {
-                        log::info!("create wallpaper remover failed: {:?}", e);
-                    }
-                }
-            }
-        }
+        apply_wallpaper_preferences();
     }
 
     fn peer_keyboard_enabled(&self) -> bool {
@@ -4227,13 +4271,14 @@ impl Connection<'_> {
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(misc::Union::ChangeResolution(r)) => {
                         if !self.view_camera {
-                            self.change_resolution(None, &r);
+                            self.change_resolution(None, &r).await;
                         }
                     }
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(misc::Union::ChangeDisplayResolution(dr)) => {
                         if !self.view_camera {
-                            self.change_resolution(Some(dr.display as _), &dr.resolution);
+                            self.change_resolution(Some(dr.display as _), &dr.resolution)
+                                .await;
                         }
                     }
                     Some(misc::Union::AutoAdjustFps(fps)) => video_service::VIDEO_QOS
@@ -4845,7 +4890,8 @@ impl Connection<'_> {
                             height: s.height,
                             ..Default::default()
                         },
-                    );
+                    )
+                    .await;
                 }
             }
 
@@ -5052,57 +5098,129 @@ impl Connection<'_> {
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    fn change_resolution(&mut self, d: Option<usize>, r: &Resolution) {
-        if self.keyboard {
-            if let Ok(displays) = display_service::try_get_displays() {
-                let display_idx = d.unwrap_or(self.display_idx);
-                if let Some(display) = displays.get(display_idx) {
-                    let name = display.name();
-                    #[cfg(windows)]
-                    if let Some(_ok) =
-                        virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(
-                            &name,
-                            r.width as _,
-                            r.height as _,
-                        )
-                    {
-                        return;
-                    }
-                    #[allow(unused_mut)]
-                    let mut record_changed = true;
-                    #[cfg(windows)]
-                    if virtual_display_manager::amyuni_idd::is_my_display(&name) {
-                        record_changed = false;
-                    }
-                    #[cfg(not(target_os = "macos"))]
-                    let scale = 1.0;
-                    #[cfg(target_os = "macos")]
-                    let scale = display.scale();
-                    let original = (
-                        ((display.width() as f64) / scale).round() as _,
-                        (display.height() as f64 / scale).round() as _,
+    async fn change_resolution(&mut self, d: Option<usize>, r: &Resolution) {
+        if !self.keyboard {
+            return;
+        }
+        if r.width <= 0 || r.height <= 0 {
+            self.send_resolution_message(format!(
+                "Invalid resolution request: {} × {}.",
+                r.width, r.height
+            ))
+            .await;
+            return;
+        }
+        let Ok(displays) = display_service::try_get_displays() else {
+            return;
+        };
+        let display_idx = d.unwrap_or(self.display_idx);
+        let Some(display) = displays.get(display_idx) else {
+            return;
+        };
+        let name = display.name();
+        #[cfg(not(target_os = "macos"))]
+        let scale = 1.0;
+        #[cfg(target_os = "macos")]
+        let scale = display.scale();
+        let original = (
+            ((display.width() as f64) / scale).round() as i32,
+            ((display.height() as f64) / scale).round() as i32,
+        );
+        let requested = (r.width, r.height);
+        let mut applied = None;
+        let mut last_error = None;
+
+        #[cfg(windows)]
+        if virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(
+            &name,
+            r.width as _,
+            r.height as _,
+        ) == Some(true)
+        {
+            applied = Some(requested);
+        }
+
+        if applied.is_none() {
+            match crate::platform::change_resolution(&name, r.width as _, r.height as _) {
+                Ok(()) => applied = Some(requested),
+                Err(e) => last_error = Some(e.to_string()),
+            }
+        }
+
+        if applied.is_none() {
+            let supported = crate::platform::resolutions(&name);
+            if let Some(fallback) = closest_resolution(r, &supported)
+                .filter(|mode| (mode.width, mode.height) != requested)
+            {
+                #[cfg(windows)]
+                let virtual_result =
+                    virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(
+                        &name,
+                        fallback.width as _,
+                        fallback.height as _,
                     );
-                    if record_changed {
-                        display_service::set_last_changed_resolution(
+                #[cfg(not(windows))]
+                let virtual_result: Option<bool> = None;
+
+                let fallback_applied = virtual_result == Some(true)
+                    || (virtual_result != Some(true)
+                        && crate::platform::change_resolution(
                             &name,
-                            original,
-                            (r.width, r.height),
-                        );
-                    }
-                    if let Err(e) =
-                        crate::platform::change_resolution(&name, r.width as _, r.height as _)
-                    {
-                        log::error!(
-                            "Failed to change resolution '{}' to ({},{}): {:?}",
-                            &name,
-                            r.width,
-                            r.height,
-                            e
-                        );
-                    }
+                            fallback.width as _,
+                            fallback.height as _,
+                        )
+                        .is_ok());
+                if fallback_applied {
+                    applied = Some((fallback.width, fallback.height));
                 }
             }
         }
+
+        #[allow(unused_mut)]
+        let mut record_changed = true;
+        #[cfg(windows)]
+        if virtual_display_manager::amyuni_idd::is_my_display(&name) {
+            record_changed = false;
+        }
+        if let Some((width, height)) = applied {
+            if record_changed {
+                display_service::set_last_changed_resolution(&name, original, (width, height));
+            }
+            if (width, height) != requested {
+                self.send_resolution_message(format!(
+                    "Requested {} × {} is unavailable. Switched to the nearest available resolution, {} × {}.",
+                    requested.0, requested.1, width, height
+                ))
+                .await;
+            }
+        } else {
+            log::error!(
+                "Failed to change resolution '{}' to ({},{}): {}",
+                name,
+                requested.0,
+                requested.1,
+                last_error
+                    .as_deref()
+                    .unwrap_or("no supported fallback mode")
+            );
+            self.send_resolution_message(format!(
+                "Could not set {} × {}. No supported fallback resolution could be applied.",
+                requested.0, requested.1
+            ))
+            .await;
+        }
+    }
+
+    async fn send_resolution_message(&mut self, text: String) {
+        let mut message = Message::new();
+        message.set_message_box(MessageBox {
+            msgtype: "nook-nocancel-hasclose".to_owned(),
+            title: "Resolution".to_owned(),
+            text,
+            link: "".to_owned(),
+            ..Default::default()
+        });
+        self.send(message).await;
     }
 
     pub async fn handle_voice_call(&mut self, accepted: bool) {
@@ -5172,6 +5290,20 @@ impl Connection<'_> {
                 .lock()
                 .unwrap()
                 .user_custom_fps(self.inner.id(), o.custom_fps as _);
+        }
+        if let Ok(q) = o.lock_fps.enum_value() {
+            if q != BoolOption::NotSet {
+                video_service::VIDEO_QOS
+                    .lock()
+                    .unwrap()
+                    .user_lock_fps(self.inner.id(), q == BoolOption::Yes);
+            }
+        }
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        if let Ok(q) = o.show_desktop_background.enum_value() {
+            if q != BoolOption::NotSet {
+                set_wallpaper_preference(self.inner.id(), q == BoolOption::Yes);
+            }
         }
         if let Some(q) = o.supported_decoding.clone().take() {
             scrap::codec::Encoder::update(scrap::codec::EncodingUpdate::Update(self.inner.id(), q));
@@ -5277,7 +5409,9 @@ impl Connection<'_> {
             if q != BoolOption::NotSet {
                 self.disable_keyboard = q == BoolOption::Yes;
                 #[cfg(windows)]
-                if self.disable_keyboard { self.release_input_devices(); }
+                if self.disable_keyboard {
+                    self.release_input_devices();
+                }
                 if let Some(s) = self.server.upgrade() {
                     s.write().unwrap().subscribe(
                         super::clipboard_service::NAME,
@@ -6313,6 +6447,8 @@ impl Connection<'_> {
             && Self::is_bool_option_not_set(option.disable_camera)
             && Self::is_bool_option_not_set(option.terminal_persistent)
             && Self::is_bool_option_not_set(option.show_my_cursor)
+            && Self::is_bool_option_not_set(option.lock_fps)
+            && Self::is_bool_option_not_set(option.show_desktop_background)
     }
 
     fn is_connection_housekeeping_message(msg: &Message) -> bool {
@@ -6454,7 +6590,9 @@ impl Connection<'_> {
             && Self::is_bool_option_not_set(option.follow_remote_window)
             && Self::is_bool_option_not_set(option.disable_camera)
             && Self::is_bool_option_not_set(option.terminal_persistent)
-            && Self::is_bool_option_not_set(option.show_my_cursor))
+            && Self::is_bool_option_not_set(option.show_my_cursor)
+            && Self::is_bool_option_not_set(option.lock_fps)
+            && Self::is_bool_option_not_set(option.show_desktop_background))
     }
 
     fn option_has_non_terminal_login_field(option: &OptionMessage) -> bool {
@@ -6474,6 +6612,8 @@ impl Connection<'_> {
             || !Self::is_bool_option_not_set(option.follow_remote_window)
             || !Self::is_bool_option_not_set(option.disable_camera)
             || !Self::is_bool_option_not_set(option.show_my_cursor)
+            || !Self::is_bool_option_not_set(option.lock_fps)
+            || !Self::is_bool_option_not_set(option.show_desktop_background)
     }
 
     fn option_has_any_field(option: &OptionMessage) -> bool {
@@ -7091,6 +7231,7 @@ extern "C" fn connection_shutdown_hook() {
     // Please make sure there is no print in the call stack
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
+        WALLPAPER_SESSION_SETTINGS.lock().unwrap().clear();
         *WALLPAPER_REMOVER.lock().unwrap() = None;
     }
 }
@@ -7396,6 +7537,14 @@ mod raii {
                 .iter()
                 .filter(|c| c.conn_type == AuthConnType::Remote)
                 .count();
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            {
+                let mut settings = WALLPAPER_SESSION_SETTINGS.lock().unwrap();
+                settings.remove(&self.0);
+                if remote_count == 0 {
+                    settings.clear();
+                }
+            }
             if remote_count == 0 {
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
@@ -7409,6 +7558,9 @@ mod raii {
                 if self.1 == AuthConnType::Remote || self.1 == AuthConnType::ViewCamera {
                     wayland::try_close_portal_session();
                 }
+            } else {
+                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                apply_wallpaper_preferences();
             }
             Self::check_wake_lock();
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -8320,5 +8472,55 @@ mod test {
         // is all three fields, and either of those is someone else's screen to lock.
         assert!(!replaced_by(&conn(3, remote, key(8, "peer")), 2, &mine));
         assert!(!replaced_by(&conn(3, remote, key(7, "other")), 2, &mine));
+    }
+
+    #[test]
+    fn game_options_are_remote_only_and_wallpaper_preference_restores_default() {
+        let option = OptionMessage {
+            lock_fps: BoolOption::Yes.into(),
+            show_desktop_background: BoolOption::No.into(),
+            ..Default::default()
+        };
+        assert!(
+            Connection::scoped_login_option(AuthConnType::Remote, &option)
+                .0
+                .is_some()
+        );
+        assert_eq!(
+            Connection::scoped_login_option(AuthConnType::ViewCamera, &option).1,
+            Some("login.option")
+        );
+        assert!(!should_remove_wallpaper(true, &HashMap::from([(1, true)])));
+        assert!(should_remove_wallpaper(false, &HashMap::from([(1, false)])));
+        assert!(!should_remove_wallpaper(false, &HashMap::new()));
+        assert!(should_remove_wallpaper(true, &HashMap::new()));
+    }
+
+    #[test]
+    fn resolution_fallback_chooses_nearest_valid_mode() {
+        let target = Resolution {
+            width: 3840,
+            height: 2160,
+            ..Default::default()
+        };
+        let available = [
+            Resolution {
+                width: 2560,
+                height: 1440,
+                ..Default::default()
+            },
+            Resolution {
+                width: 3840,
+                height: 1600,
+                ..Default::default()
+            },
+            Resolution {
+                width: 0,
+                height: 0,
+                ..Default::default()
+            },
+        ];
+        let selected = closest_resolution(&target, &available).unwrap();
+        assert_eq!((selected.width, selected.height), (3840, 1600));
     }
 }

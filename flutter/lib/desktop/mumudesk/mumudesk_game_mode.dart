@@ -23,6 +23,8 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
   String _viewStyle = kRemoteViewStyleAdaptive;
   double _bitrate = kDefaultQuality;
   int _fps = kDefaultFps.toInt();
+  bool _lockFps = false;
+  bool _showDesktopBackground = true;
   bool _loading = true;
   Object? _loadError;
 
@@ -48,6 +50,10 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
               'balanced';
       final fps =
           await bind.sessionGetOption(sessionId: sessionId, arg: 'custom-fps');
+      final lockFps =
+          await bind.sessionGetOption(sessionId: sessionId, arg: 'lock-fps');
+      final showBackground = await bind.sessionGetOption(
+          sessionId: sessionId, arg: 'show-desktop-background');
       final presetQuality = switch (profile) {
         1 || 4 => 'low',
         2 => 'balanced',
@@ -56,7 +62,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
       };
       final presetFps = switch (profile) {
         1 || 2 || 3 => 30,
-        4 => 120,
+        4 => 144,
         _ => int.tryParse(fps ?? '') ?? kDefaultFps.toInt(),
       };
       final bitrate =
@@ -69,6 +75,8 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
         _profile = profile;
         _quality = presetQuality;
         _fps = presetFps;
+        _lockFps = lockFps == 'Y';
+        _showDesktopBackground = showBackground != 'N';
         _bitrate = bitrate?.isNotEmpty == true
             ? bitrate!.first
                 .toDouble()
@@ -110,7 +118,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
           };
           _fps = switch (value) {
             1 || 2 || 3 => 30,
-            4 => 120,
+            4 => 144,
             _ => _fps,
           };
         });
@@ -181,13 +189,67 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
     }
   }
 
-  Future<void> _setRenderer(bool useD3d) async {
+  Future<void> _setLockFps(bool value) async {
+    try {
+      final result = bind.sessionGetCommonSync(
+          sessionId: sessionId,
+          key: 'mumudesk-game-lock-fps',
+          param: value ? 'Y' : 'N');
+      if (result == null) {
+        showToast('当前会话不支持锁定帧率');
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          _lockFps = value;
+          _profile = 0;
+        });
+      }
+    } catch (error) {
+      _reportError('设置锁定帧率', error);
+    }
+  }
+
+  Future<void> _setShowDesktopBackground(bool value) async {
+    try {
+      final result = bind.sessionGetCommonSync(
+          sessionId: sessionId,
+          key: 'mumudesk-game-background',
+          param: value ? 'Y' : 'N');
+      if (result == null) {
+        showToast('当前会话不支持切换桌面背景');
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          _showDesktopBackground = value;
+          _profile = 0;
+        });
+      }
+    } catch (error) {
+      _reportError('设置桌面背景', error);
+    }
+  }
+
+  Future<void> _setRenderer(String mode) async {
+    final hardwareAvailable = bind.mainHasHwcodec() || bind.mainHasVram();
+    final textureAvailable = bind.mainHasGpuTextureRender();
+    final useD3d = mode == 'd3d';
+    final useSoftware = mode == 'software';
+    final enableHardware = !useSoftware && hardwareAvailable;
+    final enableTexture = !useSoftware && textureAvailable;
     try {
       await bind.mainSetUserDefaultOption(
           key: kOptionD3DRender, value: useD3d ? 'Y' : 'N');
-      _resetProfile();
+      await bind.mainSetUserDefaultOption(
+          key: kOptionEnableHwcodec, value: enableHardware ? 'Y' : 'N');
+      await bind.mainSetLocalOption(
+          key: kOptionTextureRender, value: enableTexture ? 'Y' : 'N');
+      if (enableHardware) await bind.mainCheckHwcodec();
       if (mounted) setState(() {});
-      showToast('渲染设置已保存，新会话生效');
+      showToast(useSoftware
+          ? '软件解码和像素缓冲视频渲染已保存；后续会话使用软件解码'
+          : '渲染偏好已保存；D3D 解码失败时会重新协商可用解码器');
     } catch (error) {
       _reportError('保存渲染设置', error);
     }
@@ -318,6 +380,13 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
     final hardwareCodecEnabled =
         mainGetBoolOptionSync(kOptionEnableHwcodec);
     final useD3d = mainGetBoolOptionSync(kOptionD3DRender);
+    final useTextureRender = bind.mainGetUseTextureRender();
+    final renderMode = useD3d && hardwareCodecAvailable && hardwareCodecEnabled
+        ? 'd3d'
+        : !hardwareCodecEnabled && !useTextureRender
+            ? 'software'
+            : 'smart';
+    final canRequest144 = pi.features.maxFps >= 144;
     final canChangeResolution =
         ffi.ffiModel.keyboard && !ffi.ffiModel.viewOnly;
     final supportedResolutions = const <(String, int, int)>[
@@ -327,17 +396,19 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
       ('8K', 7680, 4320),
     ];
     final resolutionItems = supportedResolutions.map((entry) {
-      final available = pi.resolutions
+      final advertised = pi.resolutions
           .any((r) => r.width == entry.$2 && r.height == entry.$3);
+      final canRequest = advertised || pi.features.customResolution;
       return ListTile(
         dense: true,
-        enabled: available &&
+        enabled: canRequest &&
             pi.currentDisplay != kAllDisplayValue &&
             canChangeResolution,
         title: Text(entry.$1),
         subtitle: Text('${entry.$2} × ${entry.$3}'
-            '${!available ? ' · 远端未公布此分辨率' : canChangeResolution ? '' : ' · 需要控制权限'}'),
-        onTap: available &&
+            '${!canRequest ? ' · 远端未公布该模式，且服务端不支持自定义分辨率' : ' · 不支持时回退到最接近的可用分辨率'}'
+            '${canChangeResolution ? '' : ' · 需要控制权限'}'),
+        onTap: canRequest &&
                 pi.currentDisplay != kAllDisplayValue &&
                 canChangeResolution
             ? () => _setResolution(entry.$2, entry.$3)
@@ -369,7 +440,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                       (1, '流畅', '低画质 · 30 FPS'),
                       (2, '均衡', '均衡画质 · 30 FPS'),
                       (3, '画质', '高画质 · 30 FPS'),
-                      (4, '高性能', '低画质 · 120 FPS（当前协议上限）'),
+                      (4, '高性能', '低画质 · 144 FPS 上限'),
                       (0, '自定义', '恢复并沿用当前用户保存的画质与帧率'),
                     ])
                       RadioListTile<int>(
@@ -377,10 +448,14 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                         value: value,
                         groupValue: _profile,
                         title: Text(title),
-                        subtitle: Text(summary),
-                        onChanged: (next) {
-                          if (next != null) _setProfile(next);
-                        },
+                        subtitle: Text(value == 4 && !canRequest144
+                            ? '高性能需要支持 144 FPS 的远端；当前上限 ${pi.features.maxFps} FPS'
+                            : summary),
+                        onChanged: value == 4 && !canRequest144
+                            ? null
+                            : (next) {
+                                if (next != null) _setProfile(next);
+                              },
                       ),
                     const Padding(
                       padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -398,23 +473,37 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                       ),
                   ]),
                   _section('帧率', [
-                    for (final value in const [15, 30, 60, 90, 120])
+                    for (final value in const [15, 30, 60, 90, 120, 144])
                       RadioListTile<int>(
                         dense: true,
                         value: value,
                         groupValue: _fps,
                         title: Text('$value FPS'),
-                        onChanged: (next) {
-                          if (next != null) _setFps(next);
-                        },
+                        subtitle: value == 144 && !canRequest144
+                            ? Text('远端上限为 ${pi.features.maxFps} FPS')
+                            : null,
+                        onChanged: value == 144 && !canRequest144
+                            ? null
+                            : (next) {
+                                if (next != null) _setFps(next);
+                              },
                       ),
-                    _unavailable(
-                      '144 FPS',
-                      '当前后端上限为 120 FPS；不会把 144 静默改成其他值。',
+                    SwitchListTile(
+                      dense: true,
+                      value: _lockFps,
+                      title: const Text('锁定帧率'),
+                      subtitle: Text(pi.features.lockFps
+                          ? '网络拥塞时优先降低码率；视频队列保持有界，持续停滞仍会丢弃过期帧'
+                          : '远端版本不支持锁定帧率'),
+                      onChanged: pi.features.lockFps ? _setLockFps : null,
                     ),
-                    _unavailable(
-                      '锁定帧率',
-                      '当前编码端会根据解码速度和队列自适应，协议没有固定帧率开关。',
+                    AnimatedBuilder(
+                      animation: ffi.qualityMonitorModel,
+                      builder: (context, _) => Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Text(
+                            '请求上限 $_fps FPS · 当前实测 ${ffi.qualityMonitorModel.data.fps ?? '-'} FPS；实际值受显示器刷新率、网络和硬件能力影响。'),
+                      ),
                     ),
                   ]),
                   _section('桌面算法', [
@@ -454,27 +543,37 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                     ),
                   ]),
                   _section('渲染与解码', [
-                    RadioListTile<bool>(
+                    RadioListTile<String>(
                       dense: true,
-                      value: false,
-                      groupValue: useD3d,
+                      value: 'smart',
+                      groupValue: renderMode,
                       title: const Text('智能匹配 / 默认'),
                       onChanged: (value) {
                         if (value != null) _setRenderer(value);
                       },
                     ),
-                    RadioListTile<bool>(
+                    RadioListTile<String>(
                       dense: true,
-                      value: true,
-                      groupValue: useD3d,
+                      value: 'd3d',
+                      groupValue: renderMode,
                       title: const Text('D3D'),
+                      subtitle: const Text('优先使用 D3D 硬件解码；解码器失败后重新协商'),
+                      onChanged: hardwareCodecAvailable
+                          ? (value) {
+                              if (value != null) _setRenderer(value);
+                            }
+                          : null,
+                    ),
+                    RadioListTile<String>(
+                      dense: true,
+                      value: 'software',
+                      groupValue: renderMode,
+                      title: const Text('软件加速'),
+                      subtitle: const Text(
+                          '关闭硬件解码与 GPU 纹理，使用软件解码和像素缓冲视频渲染'),
                       onChanged: (value) {
                         if (value != null) _setRenderer(value);
                       },
-                    ),
-                    _unavailable(
-                      '软件加速',
-                      'Windows 当前没有独立的软件渲染会话开关。',
                     ),
                     SwitchListTile(
                       dense: true,
@@ -511,9 +610,16 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                     ),
                   ]),
                   _section('桌面与连接', [
-                    _unavailable(
-                      '显示桌面背景',
-                      '桌面壁纸由被控端本地策略管理，没有主控端会话选项。',
+                    SwitchListTile(
+                      dense: true,
+                      value: _showDesktopBackground,
+                      title: const Text('显示桌面背景'),
+                      subtitle: Text(pi.features.showDesktopBackground
+                          ? '关闭时在本次会话隐藏远端壁纸；退出会话时恢复被控端原壁纸'
+                          : '远端版本或当前桌面环境不支持壁纸控制'),
+                      onChanged: pi.features.showDesktopBackground
+                          ? _setShowDesktopBackground
+                          : null,
                     ),
                     MuMuRelaySwitch(widget.id, session: ffi),
                     const Divider(),

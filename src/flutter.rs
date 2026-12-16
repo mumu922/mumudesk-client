@@ -899,13 +899,17 @@ impl InvokeUiSession for FlutterHandler {
 
     fn set_peer_info(&self, pi: &PeerInfo) {
         let displays = Self::make_displays_msg(&pi.displays);
-        let mut features: HashMap<&str, bool> = Default::default();
+        let mut features: HashMap<&str, serde_json::Value> = Default::default();
         for ref f in pi.features.iter() {
-            features.insert("privacy_mode", f.privacy_mode);
+            features.insert("privacy_mode", f.privacy_mode.into());
+            features.insert("max_fps", f.max_fps.into());
+            features.insert("lock_fps", f.lock_fps.into());
+            features.insert("show_desktop_background", f.show_desktop_background.into());
+            features.insert("custom_resolution", f.custom_resolution.into());
         }
         // compatible with 1.1.9
         if get_version_number(&pi.version) < get_version_number("1.2.0") {
-            features.insert("privacy_mode", false);
+            features.insert("privacy_mode", false.into());
         }
         let features = serde_json::ser::to_string(&features).unwrap_or("".to_owned());
         let resolutions = serialize_resolutions(&pi.resolutions.resolutions);

@@ -592,7 +592,16 @@ pub fn restore_resolutions() {
     for (name, res) in CHANGED_RESOLUTIONS.read().unwrap().iter() {
         let (w, h) = res.original;
         log::info!("Restore resolution of display '{}' to ({}, {})", name, w, h);
-        if let Err(e) = crate::platform::change_resolution(name, w as _, h as _) {
+        #[cfg(windows)]
+        let restore_result = match crate::virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(
+            name, w as _, h as _,
+        ) {
+            Some(true) => Ok(()),
+            Some(false) | None => crate::platform::change_resolution(name, w as _, h as _),
+        };
+        #[cfg(not(windows))]
+        let restore_result = crate::platform::change_resolution(name, w as _, h as _);
+        if let Err(e) = restore_result {
             log::error!(
                 "Failed to restore resolution of display '{}' to ({},{}): {}",
                 name,
