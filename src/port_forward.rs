@@ -134,6 +134,8 @@ pub async fn listen(
                         let interface = interface.clone();
                         tokio::spawn(async move {
                             let _kcp = kcp;
+                            #[cfg(all(windows, feature = "flutter"))]
+                            let _history = crate::mumudesk::history::Session::outgoing(&interface).await;
                             if let Err(err) = run_forward(forward, stream).await {
                                 interface.msgbox("error", "Error", &err.to_string(), "");
                             }
@@ -554,6 +556,8 @@ fn run_legacy(
     let kcp = outcome.kcp;
     tokio::spawn(async move {
         let _kcp = kcp;
+        #[cfg(all(windows, feature = "flutter"))]
+        let _history = crate::mumudesk::history::Session::outgoing(&interface).await;
         stream.set_raw();
         if !prebuf.is_empty() {
             allow_err!(stream.send_bytes(prebuf.into()).await);

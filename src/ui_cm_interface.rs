@@ -163,6 +163,8 @@ struct IpcTaskRunner<T: InvokeUiCM> {
     close: bool,
     running: bool,
     conn_id: i32,
+    #[cfg(all(windows, feature = "flutter"))]
+    history: Option<crate::mumudesk::history::Session>,
     #[cfg(target_os = "windows")]
     file_transfer_enabled: bool,
     #[cfg(target_os = "windows")]
@@ -484,6 +486,19 @@ pub fn switch_back(id: i32) {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl<T: InvokeUiCM> IpcTaskRunner<T> {
+    #[cfg(all(windows, feature = "flutter"))]
+    async fn record_authorization(&mut self) {
+        if self.history.is_some() {
+            return;
+        }
+        let entry = CLIENTS.read().unwrap().get(&self.conn_id)
+            .filter(|c| c.authorized && !c.disconnected)
+            .map(crate::mumudesk::history::Session::incoming);
+        if let Some(entry) = entry {
+            self.history = entry.await;
+        }
+    }
+
     async fn run(&mut self) {
         use hbb_common::config::LocalConfig;
         use hbb_common::tokio::time::{self, Duration, Instant};
@@ -558,6 +573,8 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                                     log::debug!("conn_id: {}", id);
                                     self.cm.add_connection(id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, restart, recording, block_input, privacy_mode, from_switch, self.tx.clone());
                                     self.conn_id = id;
+                                    #[cfg(all(windows, feature = "flutter"))]
+                                    self.record_authorization().await;
                                     #[cfg(target_os = "windows")]
                                     {
                                         self.file_transfer_enabled = _file_transfer_enabled;
@@ -758,6 +775,8 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                             }
                         }
                         Data::Authorize => {
+                            #[cfg(all(windows, feature = "flutter"))]
+                            self.record_authorization().await;
                             self.running = true;
                             break;
                         }
@@ -823,6 +842,8 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
             close: true,
             running: true,
             conn_id: 0,
+            #[cfg(all(windows, feature = "flutter"))]
+            history: None,
             #[cfg(target_os = "windows")]
             file_transfer_enabled: false,
             #[cfg(target_os = "windows")]

@@ -6,6 +6,7 @@ import 'package:flutter_hbb/common.dart' hide Dialog;
 import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_account.dart';
+import 'package:flutter_hbb/desktop/mumudesk/mumudesk_history.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_relay_switch.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_theme.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
@@ -26,6 +27,19 @@ class _Binding extends Fake implements RustdeskImpl {
   String? localAccount;
   final peerOptions = <(String, String), String>{};
   final reconnects = <bool>[];
+  final history = <Map<String, dynamic>>[];
+
+  @override
+  Future<String> mainGetCommon({required String key, dynamic hint}) async =>
+      key == 'mumudesk-history' ? jsonEncode(history) : '';
+
+  @override
+  Future<void> mainSetCommon(
+      {required String key, required String value, dynamic hint}) async {
+    if (key == 'mumudesk-history-clear') {
+      history.removeWhere((r) => value == 'all' || r['key'] == value);
+    }
+  }
 
   @override
   bool isCustomClient({dynamic hint}) => true;
@@ -307,6 +321,54 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets('history filters by route and confirms clearing even when filtered',
+      (tester) async {
+    tester.view.physicalSize = const Size(720, 500);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    binding.history.addAll([
+      for (final incoming in [false, true])
+        {
+          'key': 'entry-$incoming',
+          'peer': incoming ? 'deviceA' : 'deviceB',
+          'kind': incoming ? 'file' : 'desktop',
+          'incoming': incoming,
+          'direct': incoming ? null : false,
+          'started': 1700000000000,
+          'seconds': incoming ? null : 64,
+        }
+    ]);
+    addTearDown(binding.history.clear);
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: const TextScaler.linear(1.3)),
+        child: child!,
+      ),
+      home: const Scaffold(),
+    ));
+    showMuMuHistory(tester.element(find.byType(Scaffold)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('被控授权 · 文件传输'), findsOneWidget);
+    expect(find.textContaining('1 分 4 秒'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '中转');
+    await tester.pumpAndSettle();
+    expect(find.text('deviceB'), findsOneWidget);
+    expect(find.text('deviceA'), findsNothing);
+    await tester.tap(find.byTooltip('清空全部记录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(binding.history, hasLength(2));
+    await tester.tap(find.byTooltip('清空全部记录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认删除'));
+    await tester.pumpAndSettle();
+    expect(binding.history, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('MuMuDesk only switches relay and reconnects after confirmation',
       (tester) async {

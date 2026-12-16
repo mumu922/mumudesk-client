@@ -1,6 +1,9 @@
 use base::config::keys;
 use hbb_common::config;
 
+#[cfg(any(all(windows, feature = "flutter"), test))]
+pub(crate) mod history;
+
 pub const NAME: &str = "MuMuDesk";
 pub const SERVER: &str = "124.220.192.148";
 pub const API: &str = "https://desk.521015.xyz";

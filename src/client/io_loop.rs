@@ -86,6 +86,8 @@ pub struct Remote<T: InvokeUiSession> {
     last_update_jobs_status: (Instant, HashMap<i32, u64>),
     // Set after PeerInfo for this round, not when the transport connects.
     is_connected: bool,
+    #[cfg(all(windows, feature = "flutter"))]
+    history: Option<crate::mumudesk::history::Session>,
     // Whether the scheduled initial snapshot may still be sent.
     // The connection loop clears this when handling its result or a live clipboard update.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -140,6 +142,8 @@ impl<T: InvokeUiSession> Remote<T> {
             timer: crate::rustdesk_interval(time::interval(SEC30)),
             last_update_jobs_status: (Instant::now(), Default::default()),
             is_connected: false,
+            #[cfg(all(windows, feature = "flutter"))]
+            history: None,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             initial_clipboard_pending: false,
             first_frame: false,
@@ -1841,6 +1845,10 @@ impl<T: InvokeUiSession> Remote<T> {
                             self.handler.load_last_jobs();
                         }
 
+                        #[cfg(all(windows, feature = "flutter"))]
+                        if !self.is_connected {
+                            self.history = crate::mumudesk::history::Session::outgoing(&self.handler).await;
+                        }
                         self.is_connected = true;
                     }
                     _ => {}

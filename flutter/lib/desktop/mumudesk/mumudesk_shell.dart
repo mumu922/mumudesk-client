@@ -10,6 +10,7 @@ import 'package:get/get.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'mumudesk_account.dart';
+import 'mumudesk_history.dart';
 import 'mumudesk_nav.dart';
 import 'mumudesk_theme.dart';
 
@@ -167,6 +168,15 @@ class _MuMuSidebar extends StatelessWidget {
                         selected: onAccount,
                         onTap: _showAccount,
                       ),
+                      if (isWindows && appName == 'MuMuDesk') ...[
+                        const SizedBox(height: 6),
+                        _SidebarNavButton(
+                          icon: Icons.history_rounded,
+                          label: '连接记录',
+                          selected: false,
+                          onTap: () => showMuMuHistory(context),
+                        ),
+                      ],
                       const SizedBox(height: 6),
                       _SidebarNavButton(
                         icon: Icons.tune_rounded,

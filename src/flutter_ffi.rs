@@ -2755,6 +2755,10 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
+    #[cfg(windows)]
+    if key == "mumudesk-history" {
+        return crate::mumudesk::history::list();
+    }
     #[cfg(target_os = "windows")]
     if key == "mumudesk-account-sysinfo" {
         return crate::get_sysinfo().to_string();
@@ -2874,6 +2878,11 @@ fn verified_update_artifact_for_release_page_url(
 }
 
 pub fn main_set_common(_key: String, _value: String) {
+    #[cfg(windows)]
+    if _key == "mumudesk-history-clear" {
+        crate::mumudesk::history::clear(&_value);
+        return;
+    }
     #[cfg(target_os = "windows")]
     if _key == "install-printer" && crate::platform::is_win_10_or_greater() {
         std::thread::spawn(move || {

@@ -706,6 +706,8 @@ mod tunnel {
         state: watch::Sender<TunnelState>,
         mut lifetime: watch::Receiver<()>,
     ) {
+        #[cfg(all(windows, feature = "flutter"))]
+        let _history = crate::mumudesk::history::Session::outgoing(&interface).await;
         let err = loop {
             tokio::select! {
                 Some(msg) = control_rx.recv() => {
