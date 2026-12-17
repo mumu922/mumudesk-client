@@ -299,6 +299,10 @@ async fn start_hbbs_sync_async() {
 }
 
 fn heartbeat_url() -> String {
+    // The Windows account reporter owns authenticated sysinfo and heartbeat requests.
+    if crate::mumudesk::is_windows_client() {
+        return String::new();
+    }
     let url = crate::common::get_api_server(
         Config::get_option("api-server"),
         Config::get_option("custom-rendezvous-server"),

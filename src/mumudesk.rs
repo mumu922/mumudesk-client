@@ -70,6 +70,13 @@ pub fn init() {
         keys::OPTION_ENABLE_CHECK_UPDATE.to_owned(),
         "N".to_owned(),
     );
+    if is_windows_client() {
+        // The console serves personal address books, not the upstream enterprise directory.
+        config::OVERWRITE_LOCAL_SETTINGS.write().unwrap().insert(
+            keys::OPTION_DISABLE_GROUP_PANEL.to_owned(),
+            "Y".to_owned(),
+        );
+    }
     config::BUILTIN_SETTINGS.write().unwrap().extend(
         [
             (keys::OPTION_HIDE_SERVER_SETTINGS, "Y"),

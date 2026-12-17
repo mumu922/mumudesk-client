@@ -77,11 +77,6 @@ try {
         Start-Sleep -Seconds 2
     }
     if (!(Test-Path -LiteralPath $installedPath)) { throw 'Installed MuMuDesk.exe missing' }
-    foreach ($required in @('drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf', 'printer_driver_adapter.dll', 'usbmmidd_v2/usbmmidd.inf')) {
-        $path = Join-Path (Split-Path -Parent $installedPath) $required
-        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Installed driver component missing: $required" }
-    }
-    $report.driverFilesPresent = $true
     $report.installed = $true
     $deadline = (Get-Date).AddSeconds(60)
     do {
@@ -90,6 +85,12 @@ try {
     } until (($service -and $service.State -eq 'Running') -or (Get-Date) -gt $deadline)
     if (!$service -or $service.State -ne 'Running') { throw 'MuMuDesk service is not running' }
     $report.serviceRunning = $true
+    # The launcher exits before the installer finishes copying the driver directories.
+    foreach ($required in @('drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf', 'printer_driver_adapter.dll', 'usbmmidd_v2/usbmmidd.inf')) {
+        $path = Join-Path (Split-Path -Parent $installedPath) $required
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Installed driver component missing: $required" }
+    }
+    $report.driverFilesPresent = $true
     $report.serviceAutomatic = $service.StartMode -eq 'Auto'
     if (!$report.serviceAutomatic) { throw 'MuMuDesk service does not start automatically' }
     $version = (& $installedPath --version | Out-String).Trim()
