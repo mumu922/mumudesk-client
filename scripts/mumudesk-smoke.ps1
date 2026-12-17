@@ -64,8 +64,8 @@ try {
         Start-Sleep -Seconds 2
         $appProcess = Get-Process -Name MuMuDesk -ErrorAction SilentlyContinue | Where-Object {
             $actualPath = $_.Path
-            Write-Host "Portable path '$actualPath', expected '$expectedPath'"
-            $actualPath -eq $expectedPath
+            # The portable launcher can report a relative dot component in the full path.
+            $actualPath -and [IO.Path]::GetFullPath($actualPath) -eq $expectedPath
         } | Select-Object -First 1
     } until ($appProcess -or (Get-Date) -gt $deadline)
     if (!$appProcess) { throw 'Portable application did not start at the expected path' }
