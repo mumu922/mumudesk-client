@@ -4538,12 +4538,25 @@ impl Connection<'_> {
                     // TODO: Maybe we can do a voice call from cm directly.
                 }
                 Some(message::Union::ScreenshotRequest(request)) => {
+                    #[cfg(windows)]
+                    if !self.can_screenshot(request.display) {
+                        let mut msg = Message::new();
+                        msg.set_screenshot_response(ScreenshotResponse {
+                            sid: request.sid,
+                            msg: "Display unavailable, please retry.".to_owned(),
+                            ..Default::default()
+                        });
+                        self.send(msg).await;
+                        return true;
+                    }
                     if let Some(tx) = self.inner.tx.clone() {
                         crate::video_service::set_take_screenshot(
                             self.video_source(),
                             request.display as _,
-                            request.sid.clone(),
+                            request.sid,
                             tx,
+                            #[cfg(windows)]
+                            self.inner.id(),
                         );
                         self.refresh_video_display(Some(request.display as usize));
                     }
@@ -5090,6 +5103,32 @@ impl Connection<'_> {
         } else {
             VideoSource::Monitor
         }
+    }
+
+    #[cfg(windows)]
+    fn can_screenshot(&self, display: i32) -> bool {
+        if !self.authorized
+            || !((self.is_remote() && self.is_authed_remote_conn())
+                || (self.view_camera && self.is_authed_view_camera_conn()))
+        {
+            return false;
+        }
+        let Ok(index) = usize::try_from(display) else {
+            return false;
+        };
+        let source = self.video_source();
+        if index >= Self::video_source_count(source) {
+            return false;
+        }
+        let name = video_service::get_service_name(source, index);
+        self.server.upgrade().is_some_and(|server| {
+            server
+                .read()
+                .unwrap()
+                .services
+                .get(&name)
+                .is_some_and(|service| service.is_subed(self.inner.id()))
+        })
     }
 
     fn switch_display_to(&mut self, display_idx: usize, server: Arc<RwLock<Server>>) -> bool {

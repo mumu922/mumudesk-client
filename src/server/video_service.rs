@@ -137,11 +137,56 @@ lazy_static::lazy_static! {
     static ref SCREENSHOTS: Mutex<HashMap<(VideoSource, usize), Screenshot>> = Default::default();
 }
 
-struct Screenshot {
-    recipients: Vec<(String, Sender)>,
-    restore_vram: bool,
+// Account for raw frames until their background PNG encoding has finished.
+#[cfg(windows)]
+static SCREENSHOT_PIXELS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32 * 1024 * 1024);
+
+struct ScreenshotRecipient {
+    sid: String,
+    tx: Sender,
     #[cfg(windows)]
-    requested: std::time::Instant,
+    conn_id: i32,
+    #[cfg(windows)]
+    requested: Instant,
+}
+
+#[cfg(windows)]
+impl ScreenshotRecipient {
+    fn live(&self) -> bool {
+        !self.tx.is_closed() && self.requested.elapsed() < Duration::from_secs(30)
+    }
+
+    fn reject(self) {
+        let mut msg = Message::new();
+        msg.set_screenshot_response(ScreenshotResponse {
+            sid: self.sid,
+            msg: "Screenshot unavailable, please retry.".into(),
+            ..Default::default()
+        });
+        let _ = self.tx.send((hbb_common::tokio::time::Instant::now(), Arc::new(msg)));
+    }
+
+    fn deliver(self, service: &GenericService, response: &ScreenshotResponse) {
+        if !self.live() {
+            return;
+        }
+        if !service.is_subed(self.conn_id) {
+            self.reject();
+            return;
+        }
+        let mut msg = Message::new();
+        let mut response = response.clone();
+        response.sid = self.sid;
+        msg.set_screenshot_response(response);
+        // send_to looks the connection up under the subscription lock again.
+        // Never send pixels through a cached sender after a display switch.
+        service.send_to(msg, self.conn_id);
+    }
+}
+
+struct Screenshot {
+    recipients: Vec<ScreenshotRecipient>,
+    restore_vram: bool,
 }
 
 impl Screenshot {
@@ -149,40 +194,31 @@ impl Screenshot {
         let mut pending = SCREENSHOTS.lock().unwrap();
         #[cfg(windows)]
         {
-            pending.retain(|_, task| task.requested.elapsed().as_secs() < 30);
+            pending.retain(|_, task| {
+                task.recipients.retain(ScreenshotRecipient::live);
+                !task.recipients.is_empty()
+            });
             if let Some(task) = pending.get_mut(&key) {
                 // A second request can arrive while switching away from VRAM.
                 // Both callers should get the same next frame, each with its own ID.
                 task.restore_vram |= self.restore_vram;
-                task.recipients.retain(|(_, tx)| !tx.is_closed());
-                for (sid, tx) in self.recipients {
+                for recipient in self.recipients {
                     if task.recipients.len() < 8 {
-                        task.recipients.push((sid, tx));
+                        task.recipients.push(recipient);
                     } else {
-                        Self::busy(sid, tx);
+                        recipient.reject();
                     }
                 }
                 return;
             }
             if pending.len() >= 32 {
-                for (sid, tx) in self.recipients {
-                    Self::busy(sid, tx);
+                for recipient in self.recipients {
+                    recipient.reject();
                 }
                 return;
             }
         }
         pending.insert(key, self);
-    }
-
-    #[cfg(windows)]
-    fn busy(sid: String, tx: Sender) {
-        let mut msg = Message::new();
-        msg.set_screenshot_response(ScreenshotResponse {
-            sid,
-            msg: "Screenshot busy, please try again.".into(),
-            ..Default::default()
-        });
-        let _ = tx.send((hbb_common::tokio::time::Instant::now(), Arc::new(msg)));
     }
 }
 
@@ -903,7 +939,16 @@ fn run(vs: VideoService) -> ResultType<()> {
                     let screenshot = SCREENSHOTS.lock().unwrap().remove(&screenshot_key);
                     if let Some(mut screenshot) = screenshot {
                         let restore_vram = screenshot.restore_vram;
+                        #[cfg(windows)]
+                        let reservation = match &frame {
+                            scrap::Frame::PixelBuffer(f) => reserve_screenshot(f.width(), f.height()),
+                            scrap::Frame::Texture(_) => None,
+                        };
                         let (msg, w, h, data) = match &frame {
+                            #[cfg(windows)]
+                            scrap::Frame::PixelBuffer(_) if reservation.is_none() => {
+                                ("Screenshot too large or busy".into(), 0, 0, Vec::new())
+                            }
                             scrap::Frame::PixelBuffer(f) => match get_rgba_from_pixelbuf(f) {
                                 Ok(rgba) => ("".to_owned(), f.width(), f.height(), rgba),
                                 Err(e) => {
@@ -935,8 +980,20 @@ fn run(vs: VideoService) -> ResultType<()> {
                                 }
                             }
                         };
+                        #[cfg(windows)]
+                        let service = sp.clone();
                         std::thread::spawn(move || {
-                            handle_screenshot(screenshot, msg, w, h, data);
+                            #[cfg(windows)]
+                            let _pixels = reservation;
+                            handle_screenshot(
+                                screenshot,
+                                msg,
+                                w,
+                                h,
+                                data,
+                                #[cfg(windows)]
+                                service,
+                            );
                         });
                         if restore_vram {
                             bail!("SWITCH");
@@ -1658,17 +1715,38 @@ fn check_qos(
     Ok(())
 }
 
-pub fn set_take_screenshot(source: VideoSource, display_idx: usize, sid: String, tx: Sender) {
+pub fn set_take_screenshot(
+    source: VideoSource,
+    display_idx: usize,
+    sid: String,
+    tx: Sender,
+    #[cfg(windows)] conn_id: i32,
+) {
     Screenshot {
-        recipients: vec![(sid, tx)],
+        recipients: vec![ScreenshotRecipient {
+            sid,
+            tx,
+            #[cfg(windows)]
+            conn_id,
+            #[cfg(windows)]
+            requested: Instant::now(),
+        }],
         restore_vram: false,
-        #[cfg(windows)]
-        requested: std::time::Instant::now(),
     }
     .enqueue((source, display_idx));
 }
 
-// We need to this function, because the `stride` may be larger than `width * 4`.
+#[cfg(windows)]
+fn reserve_screenshot(w: usize, h: usize) -> Option<tokio::sync::SemaphorePermit<'static>> {
+    if w == 0 || h == 0 || w > 32_768 || h > 32_768 {
+        return None;
+    }
+    // Bound the number of workers even for very small camera frames.
+    let pixels = (w * h).max(1024 * 1024);
+    SCREENSHOT_PIXELS.try_acquire_many(pixels as u32).ok()
+}
+
+// A capture row may have extra padding after the visible pixels.
 fn get_rgba_from_pixelbuf<'a>(pixbuf: &scrap::PixelBuffer<'a>) -> ResultType<Vec<u8>> {
     let w = pixbuf.width();
     let h = pixbuf.height();
@@ -1677,6 +1755,16 @@ fn get_rgba_from_pixelbuf<'a>(pixbuf: &scrap::PixelBuffer<'a>) -> ResultType<Vec
         bail!("Invalid pixel buf stride.")
     };
 
+    #[cfg(windows)]
+    if w == 0
+        || h == 0
+        || *s < w * 4
+        || *s > i32::MAX as usize
+        || s.saturating_mul(h - 1).saturating_add(w * 4) > pixbuf.data().len()
+        || !matches!(pixbuf.pixfmt(), scrap::Pixfmt::BGRA | scrap::Pixfmt::RGBA)
+    {
+        bail!("Invalid screenshot buffer");
+    }
     if *s == w * 4 {
         let mut rgba = vec![];
         scrap::convert(pixbuf, scrap::Pixfmt::RGBA, &mut rgba)?;
@@ -1685,6 +1773,11 @@ fn get_rgba_from_pixelbuf<'a>(pixbuf: &scrap::PixelBuffer<'a>) -> ResultType<Vec
         let bgra = pixbuf.data();
         let mut bit_flipped = Vec::with_capacity(w * h * 4);
         for y in 0..h {
+            #[cfg(windows)]
+            if pixbuf.pixfmt() == scrap::Pixfmt::RGBA {
+                bit_flipped.extend_from_slice(&bgra[s * y..s * y + w * 4]);
+                continue;
+            }
             for x in 0..w {
                 let i = s * y + 4 * x;
                 bit_flipped.extend_from_slice(&[bgra[i + 2], bgra[i + 1], bgra[i], bgra[i + 3]]);
@@ -1694,7 +1787,14 @@ fn get_rgba_from_pixelbuf<'a>(pixbuf: &scrap::PixelBuffer<'a>) -> ResultType<Vec
     }
 }
 
-fn handle_screenshot(screenshot: Screenshot, msg: String, w: usize, h: usize, data: Vec<u8>) {
+fn handle_screenshot(
+    screenshot: Screenshot,
+    msg: String,
+    w: usize,
+    h: usize,
+    data: Vec<u8>,
+    #[cfg(windows)] service: GenericService,
+) {
     let mut response = ScreenshotResponse::new();
     if msg.is_empty() {
         if data.is_empty() {
@@ -1720,12 +1820,18 @@ fn handle_screenshot(screenshot: Screenshot, msg: String, w: usize, h: usize, da
     } else {
         response.msg = msg;
     }
-    for (sid, tx) in screenshot.recipients {
-        let mut msg_out = Message::new();
-        response.sid = sid;
-        msg_out.set_screenshot_response(response.clone());
-        if let Err(e) = tx.send((hbb_common::tokio::time::Instant::now(), Arc::new(msg_out))) {
-            log::error!("Failed to send screenshot, {}", e);
+    for recipient in screenshot.recipients {
+        #[cfg(windows)]
+        recipient.deliver(&service, &response);
+        #[cfg(not(windows))]
+        {
+            let mut msg_out = Message::new();
+            response.sid = recipient.sid;
+            msg_out.set_screenshot_response(response.clone());
+            let item = (hbb_common::tokio::time::Instant::now(), Arc::new(msg_out));
+            if let Err(e) = recipient.tx.send(item) {
+                log::error!("Failed to send screenshot, {}", e);
+            }
         }
     }
 }
@@ -1733,6 +1839,44 @@ fn handle_screenshot(screenshot: Screenshot, msg: String, w: usize, h: usize, da
 #[cfg(test)]
 mod tests {
     use super::{neutralize_chroma, refresh_allowed};
+
+    #[cfg(windows)]
+    #[test]
+    fn mumudesk_screenshot_delivers_only_to_live_display_subscribers() {
+        use super::*;
+        let screen = GenericService::new("screen".into(), false);
+        let (tx1, mut first) = unbounded_channel();
+        let (tx2, mut second) = unbounded_channel();
+        screen.on_subscribe(ConnInner::new(1, Some(tx1.clone()), None));
+        screen.on_subscribe(ConnInner::new(2, Some(tx2.clone()), None));
+        let request = |conn_id, tx| ScreenshotRecipient {
+            sid: format!("shot-{conn_id}"),
+            tx,
+            conn_id,
+            requested: Instant::now(),
+        };
+        let current = request(1, tx1.clone());
+        let revoked = request(2, tx2);
+        let mut expired = request(1, tx1);
+        expired.requested -= Duration::from_secs(31);
+        let frame = ScreenshotResponse {
+            data: vec![4, 7].into(),
+            ..Default::default()
+        };
+        screen.on_unsubscribe(2);
+        expired.deliver(&screen, &frame);
+        revoked.deliver(&screen, &frame);
+        current.deliver(&screen, &frame);
+        let accepted = first.try_recv().unwrap().1;
+        let rejected = second.try_recv().unwrap().1;
+        assert_eq!(accepted.screenshot_response().sid, "shot-1");
+        assert_eq!(accepted.screenshot_response().data, frame.data);
+        assert!(first.try_recv().is_err());
+        assert_eq!(rejected.screenshot_response().sid, "shot-2");
+        assert!(rejected.screenshot_response().data.is_empty());
+        assert!(!rejected.screenshot_response().msg.is_empty());
+        assert!(second.try_recv().is_err());
+    }
 
     #[test]
     fn game_grayscale_preserves_luma_and_neutralizes_padded_chroma() {

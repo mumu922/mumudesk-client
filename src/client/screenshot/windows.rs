@@ -212,6 +212,16 @@ impl Screenshots {
             .cloned()
             .ok_or(MISSING)?;
         let image = capture.image()?;
+        // Decoding or encoding can outlive this connection or picker.
+        let ensure_current = || {
+            self.0
+                .lock()
+                .unwrap()
+                .get(&window)
+                .filter(|job| job.parts[0].token == capture.parts[0].token)
+                .map(|_| ())
+                .ok_or(MISSING)
+        };
         match action {
             ScreenshotAction::SaveAs(path) => {
                 let mut encoded = Vec::new();
@@ -223,9 +233,11 @@ impl Screenshots {
                         image::ColorType::Rgba8,
                     )
                     .map_err(|_| INVALID)?;
+                ensure_current()?;
                 std::fs::write(path, encoded).map_err(|_| "保存失败，请检查磁盘空间和写入权限")?;
             }
             ScreenshotAction::CopyToClipboard => {
+                ensure_current()?;
                 #[cfg(windows)]
                 crate::clipboard::copy_screenshot(image)
                     .map_err(|_| "无法写入剪贴板，请关闭占用剪贴板的程序后重试")?;
