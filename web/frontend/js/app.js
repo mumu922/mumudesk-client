@@ -388,8 +388,8 @@ function authBrand() {
       ),
     ),
     h('div', { class: 'brand-features' },
-      feature('monitor', '我的设备', '登录该账号的电脑自动出现在设备卡片里，在线状态一目了然。'),
-      feature('book', '地址簿同步', '与沐木远控客户端共享同一份地址簿，网页和客户端实时同步。'),
+      feature('monitor', '我的设备', '登录该账号的电脑自动出现在设备卡片里，可查看最近上报时间。'),
+      feature('book', '地址簿同步', '网页和沐木远控客户端共用地址簿，刷新后可查看另一端的修改。'),
       feature('shield', '安全远控', '复用 RustDesk 端到端加密与自有中转服务。'),
     ),
     h('div', { class: 'brand-foot' },
@@ -956,7 +956,7 @@ async function renderDevices(root) {
   document.title = '我的设备 · 沐木远控控制台';
   const { content } = buildShell(root);
   const refreshBtn = h('button', { class: 'btn btn-outline btn-sm', type: 'button' }, icon('refresh', 15), '刷新');
-  content.appendChild(pageHead('我的设备', '登录到此账号的沐木远控客户端会自动显示在这里。', [refreshBtn]));
+  content.appendChild(pageHead('我的设备', '按设备 ID 显示最近上报情况。远控能否连接，请在客户端确认。', [refreshBtn]));
 
   const statsRow = h('div', { class: 'chip-row' });
   const body = h('div');
@@ -969,17 +969,18 @@ async function renderDevices(root) {
     cancelled = true;
   });
 
-  const renderList = (devices) => {
+  const renderList = (devices, stale = false) => {
     const online = devices.filter((d) => d.online).length;
     statsRow.replaceChildren(
-      h('span', { class: 'stat-chip' }, icon('monitor', 13), '共 ', h('strong', {}, String(devices.length)), ' 台设备'),
-      h('span', { class: 'stat-chip' }, h('span', { class: `dot ${online ? 'online' : ''}` }), h('strong', {}, String(online)), ' 台在线'),
+      h('span', { class: 'stat-chip' }, icon('monitor', 13), '共 ', h('strong', {}, String(devices.length)), ' 个设备 ID'),
+      stale ? h('span', { class: 'stat-chip', role: 'status' }, '刷新失败，显示上次记录')
+        : h('span', { class: 'stat-chip' }, h('span', { class: `dot ${online ? 'online' : ''}` }), '近期上报 ', h('strong', {}, String(online)), ' 个'),
     );
     if (!devices.length) {
       body.replaceChildren(h('div', { class: 'card empty-state' },
         h('div', { class: 'empty-icon' }, icon('monitor', 30)),
         h('h3', { class: 'empty-title' }, '还没有设备登录这个账号'),
-        h('p', { class: 'empty-text' }, '在沐木远控客户端「账号」页登录同一个账号后，这台电脑会自动出现在这里；在线状态每 15 秒自动刷新。'),
+        h('p', { class: 'empty-text' }, '在沐木远控客户端「账号」页登录同一个账号后，这台电脑会自动出现在这里。列表每 15 秒刷新一次。'),
         h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => load(true) }, icon('refresh', 15), '刷新看看'),
       ));
       return;
@@ -994,17 +995,22 @@ async function renderDevices(root) {
     try {
       const data = await api('GET', '/api/console/devices');
       if (cancelled) return;
-      const devices = (data && data.devices) || [];
+      if (!Array.isArray(data?.devices) || data.devices.some((d) => typeof d?.online !== 'boolean')) {
+        throw new Error('无法确认设备上报状态');
+      }
+      const devices = data.devices;
       lastDevices = devices;
       renderList(devices);
       if (manual) toast('设备列表已刷新');
     } catch (err) {
       if (cancelled) return;
       if (err.status === 401) return;
-      if (lastDevices === null) {
+      if (!lastDevices?.length) {
+        statsRow.replaceChildren();
         body.replaceChildren(errorBlock(errText(err), () => load(true)));
-      } else if (manual) {
-        toast(errText(err), 'error');
+      } else {
+        renderList(lastDevices.map((device) => ({ ...device, online: null })), true);
+        if (manual) toast(errText(err), 'error');
       }
     } finally {
       loading = false;
@@ -1019,6 +1025,11 @@ async function renderDevices(root) {
   }, 15000);
   addCleanup(() => clearInterval(timer));
   await load();
+}
+
+function reportStatus(dev) {
+  if (typeof dev.online !== 'boolean') return '状态未知';
+  return dev.online ? '近期上报' : '上报超时';
 }
 
 function deviceCard(dev) {
@@ -1045,7 +1056,7 @@ function deviceCard(dev) {
       ),
       h('span', { class: `status-pill ${dev.online ? 'online' : ''}` },
         h('span', { class: `dot ${dev.online ? 'online' : ''}` }),
-        dev.online ? '在线' : '离线',
+        reportStatus(dev),
       ),
     ),
     h('div', { class: 'id-row' },
@@ -1064,7 +1075,7 @@ function deviceCard(dev) {
     ),
     h('div', { class: 'device-foot' },
       icon('clock', 13),
-      h('span', {}, `最后在线：${relTime(dev.last_seen)}`),
+      h('span', {}, `最后上报：${relTime(dev.last_seen)}`),
       h('span', { class: 'foot-spacer' }),
       icon('chevronRight', 14),
     ),
@@ -1073,8 +1084,7 @@ function deviceCard(dev) {
 
 function showDeviceDetail(dev) {
   const rows = [
-    { label: '在线状态', value: dev.online ? '在线' : '离线' },
-    { label: '最后在线', value: dev.last_seen ? `${relTime(dev.last_seen)} · ${fullTime(dev.last_seen)}` : '暂无记录' },
+    { label: '最后上报', value: fullTime(dev.last_seen) },
     { label: '操作系统', value: dev.os || '—' },
     { label: '客户端版本', value: dev.version ? `v${dev.version}` : '—' },
   ];
@@ -1772,7 +1782,7 @@ async function renderAdmin(root) {
       h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: openCreateUser }, icon('userPlus', 16), '添加用户'),
     );
     const table = h('table', { class: 'data-table' },
-      h('thead', {}, h('tr', {}, ['用户', '邮箱', '设备数', '状态', '注册时间', '操作'].map((t) => h('th', {}, t)))),
+      h('thead', {}, h('tr', {}, ['用户', '邮箱', '设备 ID 数', '状态', '注册时间', '操作'].map((t) => h('th', {}, t)))),
       tbody,
     );
     pane.replaceChildren(toolbar, h('div', { class: 'table-card' }, h('div', { class: 'table-wrap' }, table)));
@@ -1898,9 +1908,9 @@ async function renderAdmin(root) {
         ),
       )),
       h('td', { 'data-label': '邮箱' }, u.email || '—'),
-      h('td', { 'data-label': '设备数' }, String(u.device_count ?? 0)),
+      h('td', { 'data-label': '设备 ID 数' }, String(u.device_count ?? 0)),
       h('td', { 'data-label': '状态' }, statusBadge,
-        u.online ? h('span', { class: 'badge badge-online', style: { marginLeft: '5px' } }, '在线') : null,
+        u.online ? h('span', { class: 'badge badge-online', style: { marginLeft: '5px' } }, '近期上报') : null,
       ),
       h('td', { 'data-label': '注册时间' }, fullTime(u.created_at)),
       h('td', { 'data-label': '操作' }, actions),
@@ -2004,7 +2014,10 @@ async function renderAdmin(root) {
   async function loadDevicesTab(gen) {
     const data = await api('GET', '/api/admin/devices');
     if (gen !== paneGen) return;
-    const all = (data && data.devices) || [];
+    if (!Array.isArray(data?.devices) || data.devices.some((d) => typeof d?.online !== 'boolean')) {
+      throw new Error('无法确认设备上报状态');
+    }
+    const all = data.devices;
     const tbody = h('tbody');
     const countChip = h('span', { class: 'stat-chip' });
     const searchInput = h('input', {
@@ -2020,11 +2033,12 @@ async function renderAdmin(root) {
     const toolbar = h('div', { class: 'toolbar' },
       h('div', { class: 'search-wrap' }, h('span', { class: 'search-icon' }, icon('search', 16)), searchInput),
       countChip,
+      h('span', { class: 'cell-sub' }, '查询时间 ', fullTime(data.server_time)),
       h('span', { class: 'toolbar-spacer' }),
       h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => loadPane() }, icon('refresh', 14), '刷新'),
     );
     const table = h('table', { class: 'data-table' },
-      h('thead', {}, h('tr', {}, ['设备', '设备 ID', '所属用户', '状态', '最后在线'].map((t) => h('th', {}, t)))),
+      h('thead', {}, h('tr', {}, ['设备', '设备 ID', '所属用户', '状态', '最后上报'].map((t) => h('th', {}, t)))),
       tbody,
     );
     pane.replaceChildren(toolbar, h('div', { class: 'table-card' }, h('div', { class: 'table-wrap' }, table)));
@@ -2036,8 +2050,8 @@ async function renderAdmin(root) {
         : all;
       const onlineCount = list.filter((d) => d.online).length;
       countChip.replaceChildren(
-        h('span', {}, '共 '), h('strong', {}, String(list.length)), h('span', {}, ' 台设备 · 在线 '),
-        h('strong', {}, String(onlineCount)), h('span', {}, ' 台'),
+        h('span', {}, '共 '), h('strong', {}, String(list.length)), h('span', {}, ' 条记录 · 近期上报 '),
+        h('strong', {}, String(onlineCount)), h('span', {}, ' 条'),
       );
       if (!list.length) {
         tbody.replaceChildren(h('tr', {}, h('td', { colspan: '5' }, h('div', { class: 'table-empty' }, '暂无设备'))));
@@ -2055,9 +2069,9 @@ async function renderAdmin(root) {
         )),
         h('td', { 'data-label': '状态' }, h('span', { class: `badge ${d.online ? 'badge-ok' : ''}` },
           h('span', { class: `dot ${d.online ? 'online' : ''}`, style: { marginRight: '5px' } }),
-          d.online ? '在线' : '离线',
+          reportStatus(d),
         )),
-        h('td', { 'data-label': '最后在线' }, relTime(d.last_seen)),
+        h('td', { 'data-label': '最后上报' }, fullTime(d.last_seen)),
       )));
     }
     fill();

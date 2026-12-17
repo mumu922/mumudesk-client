@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 登录 | `/login` | 邮箱（或用户名）+ 密码，支持 `?email=` 预填 |
 | 注册 | `/register` | 邮箱验证码（仅 `gmail.com` / `qq.com`）+ 密码 + 邀请码 + Cloudflare Turnstile |
-| 我的设备（仪表盘） | `/devices`（`/` 同页） | 当前账号的设备卡片网格：设备名、ID、在线状态点、最后在线时间；点击卡片可复制 ID / 查看连接说明；每 15 秒刷新 |
+| 我的设备（仪表盘） | `/devices`（`/` 同页） | 按设备 ID 展示最近上报时间，前台每 15 秒刷新。刷新失败保留上次列表，状态变为未知。点击卡片可复制 ID 或查看连接说明。 |
 | 地址簿 | `/ab` | 与客户端地址簿（`/api/ab/get`、`/api/ab`）同一份数据，支持添加、删除、复制 ID、连接说明 |
 | 账户 | `/account` | 头像 / 昵称 / 邮箱、修改密码、我的邀请码 |
 | 管理员 | `/admin` | 仅管理员可见，可在用户列表添加用户、禁用/启用、设为/取消管理员、重置密码，查看设备总览和管理邀请码（生成、停用、删除） |
@@ -145,7 +145,7 @@ node tests/e2e_console.mjs \
 | `MUMUDESK_EMAIL_CODE_MAX_ATTEMPTS` | `5` | 单个验证码最多校验次数 |
 | `MUMUDESK_PASSWORD_MIN_LENGTH` | `8` | 密码最小长度 |
 | `MUMUDESK_SESSION_DAYS` | `90` | 登录 token 有效天数 |
-| `MUMUDESK_ONLINE_WINDOW` | `60` | 设备最后上报距今 ≤ 该秒数即视为「在线」 |
+| `MUMUDESK_ONLINE_WINDOW` | `60` | 最近一次登录或认证上报距今不超过该秒数时，兼容字段 `online` 为真。客户端可达性需另行核验。 |
 | `MUMUDESK_ADMIN_EMAIL` | 空 | 启动时创建（或提升已有用户为）管理员 |
 | `MUMUDESK_ADMIN_PASSWORD` | 空 | 上项管理员密码（仅在创建时使用） |
 | `MUMUDESK_BOOTSTRAP_INVITE` | 空 | 启动时创建一次性邀请码（已存在则跳过） |
@@ -323,7 +323,7 @@ python backend/migrate.py --old-db /path/old.db --new-db /path/mumudesk.db
 
    - `curl -s https://desk.521015.xyz/api/health` 返回 `{"ok": true, ...}`。
    - 浏览器打开 `https://desk.521015.xyz/login`，用旧账号登录（或管理员登录进 `/admin` 查看用户数、地址簿是否完整）。
-   - 用客户端登录同一账号，确认为该账号上报的设备在「我的设备」中变为在线。
+   - 在隔离环境中用客户端登录同一账号，确认「我的设备」出现相应 ID 和最近上报时间。停止上报后等待上报窗口及下一次刷新，确认状态变为「上报超时」。
    - 走一遍注册页确认 Turnstile 组件正常渲染、邮箱验证码能收到。
    - 备份数据库：`sqlite3 /var/lib/mumudesk/mumudesk.db ".backup '/var/backups/mumudesk-$(date +%F).db'"`。
 

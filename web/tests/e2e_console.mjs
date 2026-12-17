@@ -396,7 +396,20 @@ async function main() {
     await page.navigate(`${BASE}/`);
     await page.waitFor("document.querySelectorAll('.device-card').length === 2", 'two device cards', 15000);
     await page.screenshot('06-dashboard-devices.png');
-    check((await page.evaluate("document.querySelectorAll('.device-card.is-online').length")) === 1, '设备卡片显示 1 台在线、1 台离线');
+    const reports = "[...document.querySelectorAll('.status-pill')].map(p => p.textContent.trim()).join(',')";
+    check(await page.evaluate(reports) === '近期上报,上报超时', '设备卡片按最近上报区分状态');
+    await cdp.send('Network.enable');
+    await cdp.send('Network.setBlockedURLs', { urls: ['*/api/console/devices'] });
+    try {
+      await page.clickByText('刷新', 'button');
+      await page.waitFor("!document.querySelector('.device-card.is-online')", 'stale status cleared');
+      check(await page.evaluate(reports) === '状态未知,状态未知', '刷新失败保留设备并清除上次的绿色标记');
+    } finally {
+      await cdp.send('Network.setBlockedURLs', { urls: [] });
+    }
+    await page.clickByText('刷新', 'button');
+    await page.waitFor("document.querySelector('.device-card.is-online')", 'device reports recovered');
+    check(await page.evaluate(reports) === '近期上报,上报超时', '连接恢复后回读两台设备的上报状态');
 
     // Device detail modal (copy ID + connection guide)
     await page.click('.device-card');
@@ -568,6 +581,8 @@ async function main() {
     await page.waitFor("document.querySelector('.data-table tbody tr')", 'device rows');
     await page.screenshot('16-admin-devices.png');
     const deviceTabText = await page.textOf('.tab-pane');
+    check(deviceTabText.includes('查询时间') && deviceTabText.includes('最后上报') &&
+      deviceTabText.includes('上报超时'), '管理员可区分查询时间和最后上报时间');
     check(deviceTabText.includes('MuMu-Studio-Desktop') && deviceTabText.includes(TEST_EMAIL), '管理员设备总览显示设备与所属用户');
 
     // Invites tab
