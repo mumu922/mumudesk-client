@@ -785,6 +785,12 @@ fn core_main_invoke_new_connection(mut args: std::env::Args) -> Option<Vec<Strin
             }
             "--password" => {
                 if let Some(password) = args.next() {
+                    if crate::mumudesk::is_windows_client() {
+                        param_array.push(url::form_urlencoded::Serializer::new(String::new())
+                            .append_pair("password", &password)
+                            .finish());
+                        continue;
+                    }
                     param_array.push(format!("password={password}"));
                 }
             }
@@ -833,9 +839,15 @@ fn core_main_invoke_new_connection(mut args: std::env::Args) -> Option<Vec<Strin
     #[cfg(windows)]
     {
         use winapi::um::winuser::WM_USER;
+        // Match the runner's display title. Its fallback forwards only argv[1].
+        let title = if crate::mumudesk::is_windows_client() {
+            "沐木远控".to_owned()
+        } else {
+            crate::get_app_name()
+        };
         let res = crate::platform::send_message_to_hnwd(
             &crate::platform::FLUTTER_RUNNER_WIN32_WINDOW_CLASS,
-            &crate::get_app_name(),
+            &title,
             (WM_USER + 2) as _, // referred from unilinks desktop pub
             uni_links.as_str(),
             false,
