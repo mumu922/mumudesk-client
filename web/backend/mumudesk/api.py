@@ -743,33 +743,13 @@ class Api:
             conn.close()
 
     def devices_deploy(self, req: Request) -> Response:
-        body = self._json(req)
-        device_id = str(body.get("id") or "").strip()
-        device_uuid = str(body.get("uuid") or "").strip()
-        if not device_id:
-            return json_response({"result": "ID_INVALID"})
-        header = req.headers.get("authorization", "")
-        if header.lower().startswith("bearer "):
-            conn = self._db()
-            try:
-                try:
-                    user = self._auth(conn, req)
-                except ApiError:
-                    user = None
-                if user is not None:
-                    now = db.now_ts()
-                    exists = conn.execute(
-                        "SELECT 1 FROM devices WHERE user_id = ? AND id = ?", (user["id"], device_id)
-                    ).fetchone()
-                    if exists is None:
-                        conn.execute(
-                            "INSERT INTO devices(user_id, id, uuid, created_at, updated_at) VALUES(?,?,?,?,?)",
-                            (user["id"], device_id, device_uuid[:256], now, now),
-                        )
-                        conn.commit()
-            finally:
-                conn.close()
-        return json_response({"result": "OK"})
+        conn = self._db()
+        try:
+            self._auth(conn, req)
+            # Only hbbs can confirm deployment. An OK also makes the client persist a requested ID.
+            return json_response({"result": "NOT_ENABLED"})
+        finally:
+            conn.close()
 
     # ------------------------------------------------------------------ registration
 

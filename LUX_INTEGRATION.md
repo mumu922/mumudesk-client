@@ -18,7 +18,8 @@
 | Windows 注册 | POST `client/register/send_code`、`client/register` | 前者仅传 `email`，200 返回 `ok=true, expires_in=600`。后者严格传 `email, code, password, invite_code`，201 返回 `ok=true, user`。失败读 `error`。核对 [注册页](flutter/lib/desktop/mumudesk/mumudesk_account.dart)。 |
 | Web 注册 | POST `register/send_code`、`register` | Web 保留可配置 Turnstile 分支。与原生端共用冷却，验证码按用途隔离。验过期、次数上限及并发使用最后一份邀请额度。 |
 | 会话 | POST `login-options`、`login`、`currentUser`、`logout` | 选项为 `[]`。账号登录 `type=account`，成功返回 `type=access_token, access_token, user`。当前用户直接返回用户对象。验退出、失效 401、禁用 403 和普通拒绝，网络错误不等同退登。见 [user_model.dart](flutter/lib/models/user_model.dart)。 |
-| 设备 | POST `sysinfo`、`heartbeat`、`devices/deploy`，GET `console/devices` | [Windows 上报](flutter/lib/utils/mumudesk_account_reporter.dart) 带登录态和 `id, uuid`，系统信息回纯文本 `SYSINFO_UPDATED`，心跳回 JSON 对象。核对改 ID 后重新上报。部署兼容接口的 `result=OK` 不能证明设备已归属，须用账号列表回读。Web 在线状态默认看最近 60 秒上报，远控可达性另测。 |
+| 设备 | POST `sysinfo`、`heartbeat`，GET `console/devices` | [Windows 上报](flutter/lib/utils/mumudesk_account_reporter.dart) 带登录态和 `id, uuid`，系统信息回纯文本 `SYSINFO_UPDATED`，心跳回 JSON 对象。改 ID 后重新上报，并从账号列表回读。Web 在线状态默认看最近 60 秒上报，远控可达性另测。 |
+| 显式部署 | POST `devices/deploy` | 仓库后端没有 hbbs 部署确认能力。未登录返回 401，登录后返回 `result=NOT_ENABLED`，不写设备。若 Lux 的 hbbs 强制显式部署，须先对齐部署授权、设备公钥和 ID 归属回执，不能让控制台代报成功。常规自定义 ID 继续走 RegisterPk。 |
 | 地址簿 | POST `ab/get`、`ab` | 空簿返回 JSON null，也须带 ETag。非空 `data` 为 JSON 字符串，只保存设备 ID、备注。读后用原 ETag 作 If-Match 写入。Web 和 Windows 各读一次，再先后改同条，后写收到 412，应刷新再操作。旧端省略 If-Match 仍可覆盖，需同步更新前端。 |
 | 个人分组 | POST `ab/groups/get`、`ab/groups` | 读取传 `{}`，初始返回 `{"revision":0,"groups":{}}`。写入传当前整数版本及分组名到设备 ID 字符串数组的映射。成功返回 200、版本加一及完整内容。过期或地址簿已移除该设备返回 409，重复归属和非法名称返回 400。设备删除同时清除归属，空组保留。 |
 | 密码库 | POST `ab/vault/get`、`ab/vault` | [同步实现](flutter/lib/models/mumudesk_password_sync.dart) 独立解锁。空库 `revision, vault` 均为 null。写入携带原 revision 及密文库 `version=1, salt, check, entries`。回读新版本，旧版本冲突 409。跨账号不可见，移除地址簿设备同时清密文。不得记录解锁口令和明文密码。 |

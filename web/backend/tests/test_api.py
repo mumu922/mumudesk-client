@@ -614,6 +614,23 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(self.srv.call("POST", path, {"revision": 1, "groups": {}}, token)[0], 409)
         self.assertEqual(self.srv.call("POST", path, {"revision": 2, "groups": groups}, token)[0], 409)
 
+    def test_11_deploy_cannot_claim_hbbs_registration(self):
+        path = "/api/devices/deploy"
+        device = {"id": "Sample01", "uuid": "synthetic", "pk": "synthetic"}
+        self.assertEqual(self.srv.call("POST", path, device)[0], 401)
+        token = self.login_admin()
+
+        def device_ids():
+            status, data, _ = self.srv.call("GET", "/api/console/devices", token=token)
+            self.assertEqual(status, 200)
+            return {row["id"] for row in data["devices"]}
+
+        before = device_ids()
+        self.assertNotIn(device["id"], before)
+        self.assertEqual(self.srv.call("POST", path, device, token)[:2],
+                         (200, {"result": "NOT_ENABLED"}))
+        self.assertEqual(device_ids(), before)
+
 
 class PasswordAndTurnstileTest(unittest.TestCase):
     def test_hash_roundtrip(self):

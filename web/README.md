@@ -179,7 +179,9 @@ node tests/e2e_console.mjs \
 | `POST /api/ab` | Bearer，body `{data:"<地址簿JSON>"}`，写入并返回 `{"ok":true}`。读写时每个设备只保留 `id` 和 `alias`，保留空的 `tags` 和 `tag_colors` 容器。连接密码与哈希不参与同步 |
 | `POST /api/sysinfo` | Bearer；记录/更新设备信息，返回纯文本 `SYSINFO_UPDATED` |
 | `POST /api/heartbeat` | Bearer；更新设备 `last_seen`，返回 `{}` |
-| `POST /api/devices/deploy` | 返回 `{"result":"OK"}`（带 Bearer 时记录设备） |
+| `POST /api/ab/groups/get`、`POST /api/ab/groups` | Bearer。读取传空对象，写入传 `revision` 和 `groups`。旧版本或设备已移除返回 409。 |
+| `POST /api/ab/vault/get`、`POST /api/ab/vault` | Bearer。独立版本的加密密码库，仅同步客户端生成的密文和解密校验所需的元数据。 |
+| `POST /api/devices/deploy` | 需 Bearer。此控制台未接入 hbbs 的显式部署，返回 `{"result":"NOT_ENABLED"}`，不写入设备或变更 ID。设备清单由登录及认证上报维护。 |
 
 新增接口（网页控制台使用，均返回 JSON）：
 
