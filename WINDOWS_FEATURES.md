@@ -41,7 +41,7 @@
 | 触屏游戏键盘 | Windows 端有入口 | `common/widgets/game_controls.dart`、`desktop/pages/remote_page.dart` | 触摸按键、失焦与按键释放。未覆盖移动端 |
 | 数位板 | 已实现 | `models/windows_pen.dart`、`platform/windows_pen.cc` | Windows Ink、压感、侧键、不同 DPI 和失焦 |
 | 地址簿 | 已实现 | `models/ab_model.dart`、`models/mumudesk_password_sync.dart` | ID 与备注同步，密码默认本机保存，可选独立口令加密同步 |
-| 分组 | 本机分组 | `desktop/mumudesk/mumudesk_groups.dart` | 创建、改名、移动、筛选、删除分组及账号隔离。本机自定义分组不跨机同步 |
+| 分组 | 本机及可选云端分组 | `desktop/mumudesk/mumudesk_groups.dart`、`models/mumudesk_group_sync.dart` | 创建、改名、移动、筛选、删除、切回本机、Web 同步、账号隔离及冲突回读 |
 | 账号登录 | 已实现 | `desktop/mumudesk/mumudesk_account.dart`、`models/user_model.dart` | 登录、二次验证、登出和过期 |
 | 注册 | 已实现 | 同一账号页面和仓库内 `web/backend/mumudesk/api.py` | 发码、邀请码、注册和限流，部署及真实邮件待验 |
 | 设备在线状态 | 已实现 | `desktop/mumudesk/mumudesk_account.dart`、`desktop/mumudesk/mumudesk_home_page.dart` | 批量查询、心跳、上线及离线变化 |
