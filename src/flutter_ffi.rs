@@ -3111,6 +3111,10 @@ pub fn session_get_common(
         if key == "mumudesk-open-local-service" {
             return s.open_local_service(&param).map(|port| port.to_string());
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if key == "mumudesk-local-service-listening" {
+            return param.parse::<u16>().ok().map(|port| s.local_service_listening(port).to_string());
+        }
         let v = if key == "is_screenshot_supported" {
             s.is_screenshot_supported().to_string()
         } else if key == "login_method" {

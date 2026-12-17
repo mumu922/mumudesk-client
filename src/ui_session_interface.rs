@@ -72,6 +72,9 @@ pub struct Session<T: InvokeUiSession> {
     pub last_change_display: Arc<Mutex<ChangeDisplayRecord>>,
     pub connection_round_state: Arc<Mutex<ConnectionRoundState>>,
     pub printer_names: Arc<RwLock<HashMap<i32, String>>>,
+    // Weak references never extend a temporary SSH/USB listener's lifetime.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub local_listeners: Arc<Mutex<HashMap<u16, std::sync::Weak<std::net::TcpListener>>>>,
     // Indicate whether the session is reconnected.
     // Used to auto start file transfer after reconnection.
     pub reconnect_count: Arc<AtomicUsize>,
@@ -651,9 +654,19 @@ impl<T: InvokeUiSession> Session<T> {
         socket.set_nonblocking(true).ok()?;
         let port = socket.local_addr().ok()?.port();
         let target = (i32::from(port), "127.0.0.1".to_owned(), i32::from(remote_port));
+        let socket = Arc::new(socket);
+        let mut listeners = self.local_listeners.lock().ok()?;
+        listeners.retain(|_, listener| listener.strong_count() != 0);
         self.sender.read().ok()?.as_ref()?
-            .send(Data::AddPortForward(target, Some(Arc::new(socket)))).ok()?;
+            .send(Data::AddPortForward(target, Some(socket.clone()))).ok()?;
+        listeners.insert(port, Arc::downgrade(&socket));
         Some(port)
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn local_service_listening(&self, port: u16) -> bool {
+        self.local_listeners.lock().unwrap().get(&port)
+            .is_some_and(|socket| socket.strong_count() != 0)
     }
 
     pub fn close_local_service(&self, port: u16) {

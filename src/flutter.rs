@@ -2111,9 +2111,13 @@ mod mumudesk_device_tests {
             let addr = listener.local_addr().unwrap();
             assert!(addr.ip().is_loopback());
             assert_eq!(addr.port(), port);
+            assert!(session.local_service_listening(port));
             assert!(std::net::TcpListener::bind(addr).is_err());
             session.close_local_service(port);
             assert!(matches!(rx.try_recv(), Ok(Data::RemovePortForward(p)) if p == -i32::from(port)));
+            assert!(session.local_service_listening(port));
+            drop(listener);
+            assert!(!session.local_service_listening(port));
         }
         assert!(session.lc.read().unwrap().port_forwards.is_empty());
     }

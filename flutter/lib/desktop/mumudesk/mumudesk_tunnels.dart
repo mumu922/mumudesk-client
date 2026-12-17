@@ -66,12 +66,28 @@ Future<int> _openListener(FFI ffi, String service) async {
   return parsed;
 }
 
+Future<bool> _listening(FFI ffi, int port) async {
+  if (ffi.closed) return false;
+  final state = await bind.sessionGetCommon(
+      sessionId: ffi.sessionId,
+      key: 'mumudesk-local-service-listening',
+      param: '$port');
+  if (state == 'true') return true;
+  if (state == 'false') return false;
+  throw StateError('listener status');
+}
+
 Future<void> _closeListener(FFI ffi, int port) async {
   if (!ffi.closed) {
     await bind.sessionSetCommon(
         sessionId: ffi.sessionId,
         key: 'mumudesk-close-local-service',
         value: '$port');
+    for (var i = 0; i < 30; i++) {
+      if (!await _listening(ffi, port)) return;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    throw TimeoutException('listener');
   }
 }
 
@@ -110,6 +126,9 @@ class _SshPanelState extends State<_SshPanel> {
     try {
       if (target == null) throw const FormatException('请输入有效端口');
       sshArguments(widget.peerId, 1, target, user);
+      if (_listener != null && !await _listening(widget.ffi, _listener!)) {
+        _listener = null;
+      }
       final port = _listener ?? await _openListener(widget.ffi, 'ssh:$target');
       if (_listener == null) reserved = port;
       if (!mounted) return;
@@ -211,6 +230,7 @@ class _UsbPanelState extends State<_UsbPanel> {
   String? _message;
   List<UsbDevice> _devices = [];
   Map<String, int> _attached = {};
+  DateTime? _readAt;
 
   Future<Map<String, int>> _ports(int port) async =>
       UsbDevice.imported(await runUsbTool('port'), port);
@@ -226,7 +246,13 @@ class _UsbPanelState extends State<_UsbPanel> {
     try {
       _listener ??= await _openListener(widget.ffi, 'usbip');
       if (!mounted) return;
+      if (!await _listening(widget.ffi, _listener!)) {
+        _listener = null;
+        throw StateError('listener');
+      }
+      if (!mounted) return;
       await action(_listener!);
+      _readAt = _listener == null ? null : DateTime.now();
       completed = true;
     } on UnsupportedError {
       _message = '请检查本机是否已安装兼容的 usbip-win2 客户端与驱动。';
@@ -245,6 +271,11 @@ class _UsbPanelState extends State<_UsbPanel> {
           _message = '通道未关闭，请关闭当前标签。';
         }
       }
+      if (!completed) {
+        _devices = [];
+        _attached = {};
+        _readAt = null;
+      }
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -258,6 +289,9 @@ class _UsbPanelState extends State<_UsbPanel> {
       });
 
   Future<void> _change(String id, bool attach) async {
+    final selected = _devices.where((d) => d.busId == id).firstOrNull;
+    final expectedPort = _attached[id];
+    if (attach && selected == null || !attach && expectedPort == null) return;
     final approved = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -279,15 +313,46 @@ class _UsbPanelState extends State<_UsbPanel> {
     await _run((port) async {
       final current = await _ports(port);
       if (!mounted) return;
+      int? requestedPort;
       if (attach && !current.containsKey(id)) {
-        await runUsbTool('attach', localPort: port, busId: id);
+        final fresh =
+            UsbDevice.exported(await runUsbTool('list', localPort: port));
+        if (!mounted) return;
+        if (!fresh.any(
+            (d) => d.busId == id && d.description == selected!.description)) {
+          _devices = fresh;
+          _attached = current;
+          _message = '远端设备已发生变化，请重新选择。';
+          return;
+        }
+        if (!await _listening(widget.ffi, port) || !mounted) {
+          throw StateError('listener');
+        }
+        final result = await runUsbTool('attach', localPort: port, busId: id);
+        requestedPort = int.tryParse(result.trim());
       } else if (!attach && current[id] != null) {
-        await runUsbTool('detach', hubPort: current[id]);
+        if (current[id] != expectedPort) {
+          _attached = current;
+          _message = '驱动端口已变化，请重新核对设备后断开。';
+          return;
+        }
+        await runUsbTool('detach', hubPort: expectedPort);
       }
-      _attached = await _ports(port);
-      _message = _attached.containsKey(id) == attach
-          ? (attach ? '设备已接入本机。' : '设备已断开。')
-          : '驱动尚未确认操作，请刷新状态。';
+      for (var i = 0; i < 5; i++) {
+        if (!mounted) return;
+        if (i > 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+        }
+        _attached = await _ports(port);
+        if (attach
+            ? _attached.containsKey(id) &&
+                (requestedPort == null || _attached[id] == requestedPort)
+            : !_attached.containsKey(id)) {
+          _message = attach ? '本机驱动已接入设备。' : '本机驱动已断开设备。';
+          return;
+        }
+      }
+      _message = '驱动尚未确认操作，请刷新状态。';
     });
   }
 
@@ -334,6 +399,8 @@ class _UsbPanelState extends State<_UsbPanel> {
             Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Text(_message!)),
+          if (_readAt != null)
+            Text('上次读取 ${_readAt.toString().substring(11, 19)}，插拔设备后请刷新。'),
           for (final entry in devices.entries)
             ListTile(
               contentPadding: EdgeInsets.zero,

@@ -1,6 +1,6 @@
 # 沐木远控交接记录
 
-更新于 2026-12-17 14:09 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
+更新于 2026-12-17 14:13 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
 
 ## 当前交接与问题卡（优先于下文历史记录）
 
@@ -39,6 +39,13 @@
 - `libs/base/protos/message.proto` 和 `src/{server/connection,server/connection/virtual_display,virtual_display_manager,ui_session_interface,client/io_loop}.rs` 新增自愿回执。手动增减虚拟屏在后台执行。校验权限、服务、隐私模式、索引、数量上限和活动显示枚举，撤权或断开时取消等待。随包使用的 Amyuni 驱动与隐私准备互斥，移除数量不超过被控进程记录的数量，保留最后一个活动显示器。驱动只提供增减，无法确认同类外部工具并发创建的屏幕身份。旧客户端继续使用原生错误提示。
 - `flutter/lib/{common/widgets/toolbar,models/model,models/shortcut_model}.dart` 统一游戏面板、原生工具栏与快捷键入口，显示等待、已确认的活动数量、拒绝或超时。实际屏幕列表仍由被控端显示拓扑上报。新增 Windows 远端移除数量边界用例。
 - Windows x64 GNU Rust 1.75 库检查、Dart 定向分析通过。待真机复核首次安装驱动、Windows 10 2004 版本门槛、隐私切换、四屏上限、无头机、拔出最后一屏、撤权、重连与显示布局恢复。
+
+### USB/IP 与临时通道（接 `473c74ef9`）
+
+- 将现有参数与上游 usbip-win2 `v.0.9.8.1` 的 list、attach、detach、port 和 usbipd-win `v5.3.0` 的 state 结构核对。共享前复查 Windows 设备实例、策略和占用状态，撤销或开启后重新查询。客户端复核总线、设备描述和当前临时通道对应的端口，驱动未确认时不报成功。相同类型的设备在同一总线口热替换仍需人工核对。
+- `flutter/lib/native/win32.dart` 使用 Windows 已知目录中的固定工具。仅本机用户确认共享或取消共享时请求系统 UAC，参数限既定操作与数字总线 ID。不安装驱动、不更改防火墙，不自动停止已有系统级共享。共享端服务可能被其他能访问 TCP 3240 的主机使用，已加提示。两端仍需预装各自工具和驱动。
+- `flutter/lib/{desktop/mumudesk/mumudesk_{tunnels,usb_host},utils/mumudesk_services}.dart`、`src/{flutter,flutter_ffi,ui_session_interface,port_forward}.rs` 回读本会话回环监听套接字是否已释放，不探测端口，也不将停止接受新连接等同于所有活动连接已结束。USB/IP 先安全弹出存储设备并断开，再停止监听。新增 `flutter/test/mumudesk_windows_test.dart` 和 Rust 回归用例。
+- Windows x64 GNU 库检查和 Dart 定向分析通过，未实际连接 USB 设备。真机需核对 UAC 取消、无驱动、设备替换、占用、两会话、断链、重连以及停止监听后回环端口释放。
 
 ### 2026-12-17 12:16 历史存档
 

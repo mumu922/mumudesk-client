@@ -86,7 +86,7 @@ pub async fn listen(
     remote_port: i32,
     bound: Option<Arc<std::net::TcpListener>>,
 ) -> ResultType<()> {
-    let listener = if let Some(socket) = bound {
+    let listener = if let Some(socket) = bound.as_ref() {
         tokio::net::TcpListener::from_std(socket.try_clone()?)?
     } else {
         tcp::new_listener(format!("127.0.0.1:{}", port), true).await?
@@ -153,7 +153,7 @@ pub async fn listen(
             }
             d = ui_receiver.recv() => {
                 match d {
-                    Some(Data::Close) => {
+                    Some(Data::Close) | None => {
                         break;
                     }
                     Some(Data::NewRDP) => {
@@ -165,6 +165,9 @@ pub async fn listen(
             }
         }
     }
+    // Close the listener before releasing the reservation tracked by the UI.
+    drop(listener);
+    drop(bound);
     Ok(())
 }
 
@@ -256,7 +259,7 @@ async fn connect_and_login(
                     },
                     // The Close is the listener's, which never sees it once the login has
                     // taken it: end the login and have the listener stop.
-                    Some(Data::Close) => {
+                    Some(Data::Close) | None => {
                         *close_port_forward = true;
                         return Ok(None);
                     }
@@ -512,7 +515,7 @@ async fn connect_and_login_mux(
                     },
                     // The Close is the listener's, which never sees it once the login has
                     // taken it: end the login and have the listener stop.
-                    Some(Data::Close) => {
+                    Some(Data::Close) | None => {
                         *close_port_forward = true;
                         return Ok(None);
                     }

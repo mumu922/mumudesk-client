@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' hide Size;
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
@@ -145,22 +146,88 @@ bool launchSystemSsh(
   });
 }
 
-/// Use installed tools only. No shell, elevation, driver installation or
-/// firewall changes. Only fixed commands and numeric identifiers are accepted.
+String _usbProgramFiles() => using((arena) {
+      final folder = arena<win32.GUID>();
+      folder.ref.setGUID(win32.FOLDERID_ProgramFilesX64);
+      final output = arena<Pointer<Utf16>>();
+      final hr = win32.SHGetKnownFolderPath(folder, 0, 0, output);
+      try {
+        if (hr < 0 || output.value == nullptr) {
+          throw UnsupportedError('Windows Program Files');
+        }
+        return output.value.toDartString();
+      } finally {
+        if (output.value != nullptr) win32.CoTaskMemFree(output.value);
+      }
+    });
+
+/// A user-confirmed host sharing change requires Windows administration.
+/// Elevate only the installed program, with a fixed verb and a numeric bus ID.
+/// Neither a remote path nor the executable search path is used.
+void _changeUsbSharing(String action, String busId) {
+  if (!const {'bind', 'unbind'}.contains(action) || !UsbDevice.valid(busId)) {
+    throw const FormatException();
+  }
+  final hr =
+      win32.CoInitializeEx(nullptr, win32.COINIT.COINIT_APARTMENTTHREADED);
+  if (hr < 0) throw StateError('Windows COM');
+  try {
+    using((arena) {
+      final path = _usbProgramFiles() + r'\usbipd-win\usbipd.exe';
+      if (!File(path).existsSync()) throw UnsupportedError('usbipd-win');
+      final info = arena<win32.SHELLEXECUTEINFO>();
+      const keepProcess = 0x40; // SEE_MASK_NOCLOSEPROCESS
+      const synchronousStart = 0x100; // SEE_MASK_NOASYNC
+      info.ref
+        ..cbSize = sizeOf<win32.SHELLEXECUTEINFO>()
+        ..fMask = keepProcess | synchronousStart
+        ..lpVerb = 'runas'.toNativeUtf16(allocator: arena)
+        ..lpFile = path.toNativeUtf16(allocator: arena)
+        ..lpDirectory = File(path).parent.path.toNativeUtf16(allocator: arena)
+        ..lpParameters =
+            '$action --busid=$busId'.toNativeUtf16(allocator: arena)
+        ..nShow = win32.SHOW_WINDOW_CMD.SW_SHOWNORMAL;
+      if (win32.ShellExecuteEx(info) == 0 || info.ref.hProcess == 0) {
+        throw ProcessException(path, const [], 'USB/IP', win32.GetLastError());
+      }
+      final handle = info.ref.hProcess;
+      try {
+        final result = win32.WaitForSingleObject(handle, 90000);
+        if (result == 258) throw TimeoutException('USB/IP');
+        final code = arena<Uint32>();
+        if (result != 0 ||
+            win32.GetExitCodeProcess(handle, code) == 0 ||
+            code.value != 0) {
+          throw ProcessException(path, const [], 'USB/IP', code.value);
+        }
+      } finally {
+        win32.CloseHandle(handle);
+      }
+    });
+  } finally {
+    win32.CoUninitialize();
+  }
+}
+
+/// Listing, client attach and detach run without elevation. No driver
+/// installation, firewall changes, shell or persistent client attachment.
 Future<String> runUsbTool(String action,
     {int? localPort, String? busId, int? hubPort}) async {
   if (!Platform.isWindows) throw UnsupportedError('Windows');
-  final host = const {'state', 'bind', 'unbind'}.contains(action);
-  final root = Platform.environment['ProgramW6432'] ??
-      Platform.environment['ProgramFiles'];
+  if (action == 'bind' || action == 'unbind') {
+    if (busId == null) throw const FormatException();
+    await Isolate.run(() => _changeUsbSharing(action, busId));
+    return '';
+  }
+  final host = action == 'state';
+  final root = _usbProgramFiles();
   final path = host ? r'\usbipd-win\usbipd.exe' : r'\USBip\usbip.exe';
-  if (root == null || !File(root + path).existsSync()) {
+  if (!File(root + path).existsSync()) {
     throw UnsupportedError(host ? 'usbipd-win' : 'usbip-win2');
   }
   if (busId != null && !UsbDevice.valid(busId)) throw const FormatException();
   final args = switch (action) {
     'state' || 'port' => [action],
-    'bind' || 'unbind' when busId != null => [action, '--busid=$busId'],
     'list' ||
     'attach'
         when parseServicePort('$localPort') != null &&

@@ -100,6 +100,31 @@ Port 03: <Port in Use>
     expect(UsbDevice.valid('1-2 3'), isFalse);
   });
 
+  test('USB/IP device replacement and ambiguous port reports fail closed', () {
+    UsbDevice read(String identity) => UsbDevice.local(jsonEncode({
+          'Devices': [
+            {'BusId': '2-3', 'Description': 'Pad', 'InstanceId': identity}
+          ]
+        })).single;
+    expect(read('A').sameLocalDevice(read('B')), isFalse);
+    expect(read('A').sameLocalDevice(read('A')), isTrue);
+    expect(read('').sameLocalDevice(read('')), isFalse);
+    expect(() => UsbDevice.imported('Port 02: device in use', 43210),
+        throwsFormatException);
+    expect(() => UsbDevice.imported('unrecognized', 43210),
+        throwsFormatException);
+    expect(UsbDevice.imported('', 43210), isEmpty);
+    expect(() => UsbDevice.exported('2-3: Pad\n2-3: Disk'), throwsFormatException);
+    expect(UsbDevice.imported('''
+Imported USB devices
+====================
+Port 02: device in use at High Speed
+         Game Controller
+           -> usbip://127.0.0.1:43210/2-3
+           -> remote bus/dev: 002/003
+''', 43210), {'2-3': 2});
+  });
+
   test('A held key is released only after both input sources let go', () {
     final events = <(String, bool)>[];
     final keys = GameKeys((key, down) => events.add((key, down)));
