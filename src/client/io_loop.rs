@@ -1236,10 +1236,14 @@ impl<T: InvokeUiSession> Remote<T> {
             Data::SetConfirmOverrideFile((id, file_num, need_override, remember, is_upload)) => {
                 if is_upload {
                     if let Some(job) = fs::get_job(id, &mut self.read_jobs) {
+                        #[cfg(windows)]
+                        if job.file_num() != file_num || !job.file_is_waiting() || job.file_confirmed() {
+                            return true;
+                        }
                         if remember {
                             job.set_overwrite_strategy(Some(need_override));
                         }
-                        job.confirm(&FileTransferSendConfirmRequest {
+                        let req = FileTransferSendConfirmRequest {
                             id,
                             file_num,
                             union: if need_override {
@@ -1248,8 +1252,12 @@ impl<T: InvokeUiSession> Remote<T> {
                                 Some(file_transfer_send_confirm_request::Union::Skip(true))
                             },
                             ..Default::default()
-                        })
-                        .await;
+                        };
+                        job.confirm(&req).await;
+                        // Manual upload decisions must reach the receiver just
+                        // like the automatic conflict policy in the digest path.
+                        #[cfg(windows)]
+                        allow_err!(peer.send(&new_send_confirm(req)).await);
                     }
                 } else {
                     if let Some(job) = fs::get_job(id, &mut self.write_jobs) {
@@ -2321,7 +2329,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                 #[cfg(target_os = "android")]
                                 let mut job = job;
                                 err = job
-                                    .finish_download()
+                                    .finish_received_files()
                                     .err()
                                     .map(|err| err.to_string())
                                     .or_else(|| job.job_error());

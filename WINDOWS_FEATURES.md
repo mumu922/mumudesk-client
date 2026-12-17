@@ -7,7 +7,7 @@
 | Windows 功能 | 代码状态 | 入口或实现依据 | Windows 验收要点 |
 | --- | --- | --- | --- |
 | 远程桌面 | 已实现 | `desktop/mumudesk/mumudesk_connect.dart`、`desktop/pages/remote_page.dart` | 两机授权、画面、键鼠、断线恢复 |
-| 文件传输 | 已实现 | `desktop/pages/file_manager_page.dart`、`client/io_loop.rs` | 双向传输、目录、暂停与文件哈希 |
+| 双向文件传输 | 接收端校验已接入，界面终态保护待补 | `client/io_loop.rs`、`ui_cm_interface.rs`、仓库根目录 `libs/base/src/fs/download.rs`、`models/file_model.dart`、`desktop/pages/file_manager_page.dart` | 上传与下载逐文件 SHA-256，空文件、同名冲突、跳过、取消、续传、落盘失败及迟到消息 |
 | 剪贴板同步 | 已实现 | `common/widgets/toolbar.dart`、`clipboard.rs` | 双向文字、图片和文件，关闭及撤权 |
 | 远程 CMD | 已实现 | `models/terminal_model.dart`、`server/terminal_helper.rs` | 授权后打开 CMD，旧端兼容和退出 |
 | SSH | 已实现 | `desktop/mumudesk/mumudesk_tunnels.dart` | 调用 Windows OpenSSH，需对端服务和登录授权 |
@@ -29,7 +29,7 @@
 | 无人值守 | 已实现 | `desktop/mumudesk/mumudesk_settings.dart` 安全页及原生身份验证 | 有效验证方式、主窗口限制、二次验证、服务、网络和实际授权连接分别核对 |
 | 锁屏控制 | 已实现 | `desktop/widgets/remote_toolbar.dart`、`common/widgets/toolbar.dart` | 立即锁定及结束时锁定 |
 | 隐私屏和黑屏 | 已实现 | `common/widgets/toolbar.dart`、`privacy_mode/` | 原生隐私模式的许可、兼容性和退出恢复 |
-| 录像 | 已实现 | `desktop/widgets/remote_toolbar.dart` 的录制菜单 | 允许录制、停止、播放和撤权 |
+| 录像 | 入口保留，已知假状态，按用户要求跳过 | `client/io_loop.rs` 的 `update_record_state`、`client.rs`、仓库根目录 `libs/scrap/src/common/record.rs` | 开始提示早于首帧写入，失败可能未反馈。未修、未验，不据此判断文件可播放 |
 | 截图 | Windows 单屏及合并多屏已接入，待实测 | `common/widgets/toolbar.dart`、`models/model.dart`、`client/screenshot/windows.rs` | 各窗口独立接收 PNG，按屏幕原点拼接。非同步采样，缺屏拒绝保存。确认保存、剪贴板占用、重试和断线清理 |
 | 白板标注 | 已实现 | `desktop/mumudesk/mumudesk_whiteboard.dart`、`whiteboard/{client/annotations,windows}.rs` | 标注坐标、图层提交回执、撤销、清屏、撤权和断开清理 |
 | 文字聊天 | 已实现 | `desktop/widgets/remote_toolbar.dart`、`models/chat_model.dart` | 双向文字、中文和新消息提示 |
@@ -38,12 +38,14 @@
 | 虚拟显示器 | 已实现 | `common/widgets/toolbar.dart`、`libs/virtual_display`（仓库根目录） | Windows 显示驱动、增删、调整分辨率及断开 |
 | USB/IP | 已实现 | `desktop/mumudesk/mumudesk_usb_host.dart`、`desktop/mumudesk/mumudesk_tunnels.dart` | 需 usbipd-win 和兼容接入驱动，验共享、接入和卸载 |
 | 手柄映射 | 已实现 | `common/widgets/game_controls.dart`、`utils/game_keys.dart` | XInput、按键映射、释放和虚拟手柄驱动 |
+| 触屏游戏键盘 | Windows 端有入口 | `common/widgets/game_controls.dart`、`desktop/pages/remote_page.dart` | 触摸按键、失焦与按键释放。未覆盖移动端 |
 | 数位板 | 已实现 | `models/windows_pen.dart`、`platform/windows_pen.cc` | Windows Ink、压感、侧键、不同 DPI 和失焦 |
 | 地址簿 | 已实现 | `models/ab_model.dart`、`models/mumudesk_password_sync.dart` | ID 与备注同步，密码默认本机保存，可选独立口令加密同步 |
 | 分组 | 本机分组 | `desktop/mumudesk/mumudesk_groups.dart` | 创建、改名、移动、筛选、删除分组及账号隔离。本机自定义分组不跨机同步 |
 | 账号登录 | 已实现 | `desktop/mumudesk/mumudesk_account.dart`、`models/user_model.dart` | 登录、二次验证、登出和过期 |
 | 注册 | 已实现 | 同一账号页面和仓库内 `web/backend/mumudesk/api.py` | 发码、邀请码、注册和限流，部署及真实邮件待验 |
 | 设备在线状态 | 已实现 | `desktop/mumudesk/mumudesk_account.dart`、`desktop/mumudesk/mumudesk_home_page.dart` | 批量查询、心跳、上线及离线变化 |
+| 修改本机 ID | 已实现 | `mumudesk/device_id.rs`、`common/widgets/dialog.dart` | 服务端拒绝、断网、超时、IPC 回读、重复提交和首页一致性 |
 | 连接记录 | 已实现 | `desktop/mumudesk/mumudesk_history.dart`、`mumudesk/history/store.rs` | 本机成功会话方向、类型、时间、时长、断开、清除 |
 | 权限管理 | 已实现 | `desktop/mumudesk/mumudesk_settings.dart`、`server/connection.rs` | 模式和单项开关、会话内撤销、只读限制 |
 | 强制中转开关 | 已实现 | `desktop/mumudesk/mumudesk_relay_switch.dart`、`ui_session_interface.rs` | 地址簿与会话同一设备偏好，取消和确认重连 |

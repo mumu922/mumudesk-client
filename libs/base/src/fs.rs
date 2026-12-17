@@ -622,7 +622,10 @@ impl TransferJob {
         enable_overwrite_detection: bool,
     ) -> Self {
         log::info!("new write {}", data_source);
-        let is_download = is_remote && r#type == JobType::Generic;
+        // Both Windows receivers need the same staging, overwrite and resume
+        // checks. Keep print jobs, memory streams and document transfers separate.
+        let is_download = r#type == JobType::Generic
+            && (is_remote || (cfg!(windows) && matches!(&data_source, DataSource::FilePath(_))));
         #[cfg(any(target_os = "android", all(test, unix)))]
         let is_download = is_download
             && !matches!(&data_source, DataSource::FilePath(path) if android::is_path(path));
@@ -637,7 +640,7 @@ impl TransferJob {
             files: Vec::new(),
             total_size: 0,
             enable_overwrite_detection,
-            download: is_download.then(Default::default),
+            download: is_download.then(|| download::DownloadState::new(file_num)),
             ..Default::default()
         }
     }
@@ -699,6 +702,11 @@ impl TransferJob {
 
     #[inline]
     pub fn set_files(&mut self, files: Vec<FileEntry>) -> ResultType<()> {
+        #[cfg(windows)]
+        if self.download.as_ref().is_some_and(|state| state.listed) {
+            bail!("cannot replace an accepted download file list");
+        }
+        #[cfg(not(windows))]
         if self.is_download() && !self.files.is_empty() {
             bail!("cannot replace an accepted download file list");
         }
@@ -716,7 +724,18 @@ impl TransferJob {
                 validate_no_symlink_components(base, &file.name)?;
             }
         }
-        self.total_size = files.iter().map(|x| x.size).sum();
+        #[cfg(windows)]
+        let total_size = files.iter().try_fold(0u64, |sum, file| {
+            sum.checked_add(file.size)
+                .ok_or_else(|| anyhow!("File list size overflow"))
+        })?;
+        #[cfg(not(windows))]
+        let total_size = files.iter().map(|x| x.size).sum();
+        self.total_size = total_size;
+        #[cfg(windows)]
+        if let Some(state) = &mut self.download {
+            state.listed = true;
+        }
         self.files = files;
         Ok(())
     }
@@ -1203,6 +1222,10 @@ impl TransferJob {
         #[cfg(any(target_os = "android", all(test, unix)))]
         if let Some(error) = &self.document_transfer.error {
             return Some(error.clone());
+        }
+        #[cfg(windows)]
+        if self.download.as_ref().is_some_and(|state| state.skipped) {
+            return Some("skipped".to_string());
         }
         if self.job_skipped() {
             return Some("skipped".to_string());

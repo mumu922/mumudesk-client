@@ -8,9 +8,11 @@ use crate::{clipboard::ClipboardSide, ipc::ClipboardNonFile};
 use base::config::keys::*;
 #[cfg(not(any(target_os = "ios")))]
 use base::fs::serialize_transfer_job;
+#[cfg(not(windows))]
+use base::fs::{get_string, is_write_need_confirmation};
 use base::{
     config::keys::{OPTION_ENABLE_PERM_CHANGE_IN_ACCEPT_WINDOW, OPTION_FILE_TRANSFER_MAX_FILES},
-    fs::{self, get_string, is_write_need_confirmation, new_send_confirm, DigestCheckResult},
+    fs::{self, new_send_confirm, DigestCheckResult},
     message_proto::*,
 };
 #[cfg(target_os = "windows")]
@@ -1183,6 +1185,18 @@ async fn handle_fs(
                     send_raw(fs::new_error(id, error, file_num), tx);
                     return;
                 }
+                #[cfg(windows)]
+                if let Some(error) = job
+                    .finish_received_files()
+                    .err()
+                    .map(|error| error.to_string())
+                    .or_else(|| job.job_error())
+                {
+                    send_raw(fs::new_error(id, &error, file_num), tx);
+                    tx_log.map(|tx| tx.send(serialize_transfer_job(&job, false, false, &error)));
+                    return;
+                }
+                #[cfg(not(windows))]
                 job.modify_time();
                 send_raw(fs::new_done(id, file_num), tx);
                 tx_log.map(|tx| tx.send(serialize_transfer_job(&job, true, false, "")));
@@ -1225,6 +1239,9 @@ async fn handle_fs(
                     })
                     .await
                 {
+                    // A later Done must not publish a failed partial write.
+                    #[cfg(windows)]
+                    fs::remove_job(id, write_jobs);
                     send_raw(fs::new_error(id, err, file_num), &tx);
                 }
             }
@@ -1251,50 +1268,61 @@ async fn handle_fs(
                     file_size,
                     ..Default::default()
                 };
-                if let Some(file) = job.files().get(file_num as usize) {
-                    if let fs::DataSource::FilePath(p) = &job.data_source {
-                        let path = get_string(&fs::TransferJob::join(p, &file.name));
-                        #[cfg(target_os = "android")]
-                        let digest_result = if fs::android::is_path(path.as_ref()) {
-                            spawn_blocking(move || {
-                                is_write_need_confirmation(is_resume, &path, &digest)
-                            })
-                            .await
-                            .map_err(hbb_common::anyhow::Error::from)
-                            .and_then(|result| result)
-                        } else {
-                            is_write_need_confirmation(is_resume, &path, &digest)
-                        };
-                        #[cfg(not(target_os = "android"))]
-                        let digest_result = is_write_need_confirmation(is_resume, &path, &digest);
+                #[cfg(not(windows))]
+                let path = match (&job.data_source, job.files().get(file_num as usize)) {
+                    (fs::DataSource::FilePath(base), Some(file)) => {
+                        get_string(&fs::TransferJob::join(base, &file.name))
+                    }
+                    _ => return,
+                };
+                #[cfg(windows)]
+                let digest_result = {
+                    job.is_resume = is_resume;
+                    job.download_digest(is_resume, &digest)
+                };
+                #[cfg(target_os = "android")]
+                let digest_result = if fs::android::is_path(path.as_ref()) {
+                    spawn_blocking(move || {
+                        is_write_need_confirmation(is_resume, &path, &digest)
+                    })
+                    .await
+                    .map_err(hbb_common::anyhow::Error::from)
+                    .and_then(|result| result)
+                } else {
+                    is_write_need_confirmation(is_resume, &path, &digest)
+                };
+                #[cfg(not(any(windows, target_os = "android")))]
+                let digest_result = is_write_need_confirmation(is_resume, &path, &digest);
+                match digest_result {
+                    Ok(digest_result) => {
+                        job.set_digest(file_size, last_modified);
                         match digest_result {
-                            Ok(digest_result) => {
-                                job.set_digest(file_size, last_modified);
-                                match digest_result {
-                                    DigestCheckResult::IsSame => {
-                                        req.set_skip(true);
-                                        let msg_out = new_send_confirm(req);
-                                        send_raw(msg_out, &tx);
-                                    }
-                                    DigestCheckResult::NeedConfirm(mut digest) => {
-                                        // upload to server, but server has the same file, request
-                                        digest.is_upload = is_upload;
-                                        let mut msg_out = Message::new();
-                                        let mut fr = FileResponse::new();
-                                        fr.set_digest(digest);
-                                        msg_out.set_file_response(fr);
-                                        send_raw(msg_out, &tx);
-                                    }
-                                    DigestCheckResult::NoSuchFile => {
-                                        let msg_out = new_send_confirm(req);
-                                        send_raw(msg_out, &tx);
-                                    }
-                                }
+                            DigestCheckResult::IsSame => {
+                                req.set_skip(true);
+                                #[cfg(windows)]
+                                job.confirm(&req).await;
+                                let msg_out = new_send_confirm(req);
+                                send_raw(msg_out, &tx);
                             }
-                            Err(err) => {
-                                send_raw(fs::new_error(id, err, file_num), &tx);
+                            DigestCheckResult::NeedConfirm(mut digest) => {
+                                // upload to server, but server has the same file, request
+                                digest.is_upload = is_upload;
+                                let mut msg_out = Message::new();
+                                let mut fr = FileResponse::new();
+                                fr.set_digest(digest);
+                                msg_out.set_file_response(fr);
+                                send_raw(msg_out, &tx);
+                            }
+                            DigestCheckResult::NoSuchFile => {
+                                let msg_out = new_send_confirm(req);
+                                send_raw(msg_out, &tx);
                             }
                         }
+                    }
+                    Err(err) => {
+                        #[cfg(windows)]
+                        fs::remove_job(id, write_jobs);
+                        send_raw(fs::new_error(id, err, file_num), &tx);
                     }
                 }
             }

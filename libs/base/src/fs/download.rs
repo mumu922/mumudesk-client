@@ -22,6 +22,32 @@ const SINGLE_LINK_COUNT: u64 = 1;
 #[derive(Default, Debug)]
 pub(super) struct DownloadState {
     pub(super) confirmation: Option<(i32, u32)>,
+    // A file is accounted for only by its own first block (including an empty
+    // block for an empty file), or an explicit skip for that index.
+    #[cfg(windows)]
+    next: usize,
+    #[cfg(windows)]
+    from_start: bool,
+    #[cfg(windows)]
+    expected: Option<(i32, u64)>,
+    #[cfg(windows)]
+    received: u64,
+    #[cfg(windows)]
+    pub(super) listed: bool,
+    #[cfg(windows)]
+    pub(super) skipped: bool,
+}
+
+impl DownloadState {
+    pub(super) fn new(_file_num: i32) -> Self {
+        Self {
+            #[cfg(windows)]
+            next: _file_num.max(0) as usize,
+            #[cfg(windows)]
+            from_start: _file_num <= 0,
+            ..Default::default()
+        }
+    }
 }
 
 pub fn validate_listing(entries: &[FileEntry], peer_windows: bool) -> ResultType<()> {
@@ -174,6 +200,18 @@ impl TransferJob {
             result?;
         }
         let target = self.download_target(digest.file_num)?;
+        #[cfg(windows)]
+        {
+            let state = self.download.as_mut().ok_or_else(|| anyhow!("Missing download state"))?;
+            if digest.id != self.id || digest.file_num as usize != state.next {
+                bail!("Unexpected file digest");
+            }
+            let listed = self.files[state.next].size;
+            if listed != 0 && listed != digest.file_size {
+                bail!("File size changed during transfer");
+            }
+            state.expected = Some((digest.file_num, digest.file_size));
+        }
         let resume = can_resume && self.is_resume && !target.try_exists()?;
         let result = is_write_need_confirmation(resume, &get_string(&target), digest)?;
         if matches!(result, DigestCheckResult::NoSuchFile)
@@ -196,6 +234,15 @@ impl TransferJob {
         let Some(download) = self.download.as_mut() else {
             return;
         };
+        #[cfg(windows)]
+        if matches!(request.union, Some(file_transfer_send_confirm_request::Union::Skip(true)))
+            && request.file_num as usize == download.next
+            && download.next < self.files.len()
+            && self.data_stream.is_none()
+        {
+            download.skipped = true;
+            download.next += 1;
+        }
         download.confirmation = self.files.get(request.file_num as usize).and_then(|_| {
             let offset = match request.union {
                 Some(file_transfer_send_confirm_request::Union::OffsetBlk(offset)) => offset,
@@ -279,6 +326,19 @@ impl TransferJob {
         Ok(())
     }
 
+    #[cfg(windows)]
+    fn expected_download_size(&self) -> Option<u64> {
+        // Older upload IPC lists do not contain per-file lengths. A zero
+        // in such a list is unknown, but an explicit zero digest is exact.
+        let entry = self.files.get(self.file_num as usize)?;
+        self.download.as_ref()?
+            .expected
+            .filter(|(index, _)| *index == self.file_num)
+            .map(|(_, size)| size)
+            .or_else(|| (entry.size > 0).then_some(entry.size))
+            .or_else(|| (self.files.len() == 1 && self.total_size > 0).then_some(self.total_size))
+    }
+
     pub(super) async fn write_download(&mut self, block: FileTransferBlock) -> ResultType<()> {
         if block.id != self.id {
             bail!("Wrong id");
@@ -287,13 +347,39 @@ impl TransferJob {
             bail!("Wrong file number");
         }
         if block.file_num != self.file_num || self.data_stream.is_none() {
+            #[cfg(windows)]
+            if self.download.as_ref().map(|state| state.next) != Some(block.file_num as usize) {
+                bail!("Unexpected file block");
+            }
             self.start_download_file(block.file_num).await?;
+            #[cfg(windows)]
+            if let Some(state) = self.download.as_mut() {
+                state.received = state.confirmation
+                    .filter(|(index, _)| *index == block.file_num)
+                    .map_or(0, |(_, offset)| u64::from(offset));
+                state.next += 1;
+            }
         }
         let data = if block.compressed {
             Cow::Owned(decompress(&block.data))
         } else {
             Cow::Borrowed(block.data.as_ref())
         };
+        #[cfg(windows)]
+        {
+            if block.compressed && data.is_empty() {
+                bail!("Invalid compressed file block");
+            }
+            let expected = self.expected_download_size();
+            if let Some(state) = &mut self.download {
+                let end = state.received.checked_add(data.len() as u64)
+                    .ok_or_else(|| anyhow!("Received file size overflow"))?;
+                if expected.is_some_and(|size| end > size) {
+                    bail!("Received file size mismatch");
+                }
+                state.received = end;
+            }
+        }
         let Some(DataStream::FileStream(stream)) = self.data_stream.as_mut() else {
             bail!("download file stream is missing");
         };
@@ -302,6 +388,25 @@ impl TransferJob {
         self.finished_size += data.len() as u64;
         self.transferred += block.data.len() as u64;
         Ok(())
+    }
+
+    // The peer's Done message covers the whole batch. Intermediate file
+    // boundaries call finish_download instead, before the next digest is read.
+    pub fn finish_received_files(&self) -> ResultType<()> {
+        #[cfg(windows)]
+        if let Some(state) = &self.download {
+            if !state.listed || state.next != self.files.len() {
+                bail!("Incomplete file transfer");
+            }
+            if state.from_start
+                && !state.skipped
+                && self.total_size > 0
+                && self.finished_size != self.total_size
+            {
+                bail!("Transferred size differs from the file list");
+            }
+        }
+        self.finish_download()
     }
 
     pub fn finish_download(&self) -> ResultType<()> {
@@ -316,16 +421,28 @@ impl TransferJob {
         if target.try_exists()? && self.download_confirmation_offset(self.file_num) != Some(0) {
             bail!("download overwrite requires confirmation");
         }
-        std::fs::rename(format!("{}.download", target.display()), &target)?;
-        remove_if_exists(&PathBuf::from(format!("{}.digest", target.display())))?;
         let entry = self
             .files
             .get(self.file_num as usize)
             .ok_or_else(|| anyhow!("Wrong file number"))?;
-        filetime::set_file_mtime(
-            &target,
-            filetime::FileTime::from_unix_time(entry.modified_time as _, 0),
-        )?;
+        let staging = PathBuf::from(format!("{}.download", target.display()));
+        let modified = filetime::FileTime::from_unix_time(entry.modified_time as _, 0);
+        #[cfg(windows)]
+        {
+            let expected = self.expected_download_size();
+            let metadata = std::fs::metadata(&staging)?;
+            if !metadata.is_file()
+                || self.download.as_ref().is_some_and(|state| state.received != metadata.len())
+                || expected.is_some_and(|size| size != metadata.len())
+            {
+                bail!("Received file size mismatch");
+            }
+            filetime::set_file_mtime(&staging, modified)?;
+        }
+        std::fs::rename(&staging, &target)?;
+        remove_if_exists(&PathBuf::from(format!("{}.digest", target.display())))?;
+        #[cfg(not(windows))]
+        filetime::set_file_mtime(&target, modified)?;
         Ok(())
     }
 }
