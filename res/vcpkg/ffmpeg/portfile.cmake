@@ -537,7 +537,13 @@ if(VCPKG_TARGET_IS_WINDOWS)
                 OUTPUT_VARIABLE CYG_INSTALLED_DIR
                 OUTPUT_STRIP_TRAILING_WHITESPACE
             )
-            vcpkg_replace_string("${PKGCONFIG_FILE}" "-libpath:${CYG_INSTALLED_DIR}${_debug}lib/pkgconfig/../../lib " "")
+            set(redundant_path "-libpath:${CYG_INSTALLED_DIR}${_debug}lib/pkgconfig/../../lib")
+            file(STRINGS "${PKGCONFIG_FILE}" libs REGEX "^Libs")
+            message(STATUS "${PKGCONFIG_FILE} before Windows fixup: ${libs}")
+            string(FIND "${libs}" "${redundant_path} " redundant_index)
+            if(NOT redundant_index EQUAL -1)
+                vcpkg_replace_string("${PKGCONFIG_FILE}" "${redundant_path} " "")
+            endif()
 
             # transform libdir, includedir, and prefix paths from cygwin style to windows style
             file(READ "${PKGCONFIG_FILE}" PKGCONFIG_CONTENT)

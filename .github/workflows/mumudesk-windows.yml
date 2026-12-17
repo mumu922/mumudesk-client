@@ -50,15 +50,24 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive
 
       - name: Install LLVM
-        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
-        with:
-          version: ${{ env.LLVM_VERSION }}
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "LLVM-$env:LLVM_VERSION-win64.exe"
+          $llvm = Join-Path $env:ProgramFiles 'LLVM'
+          Invoke-WebRequest "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/LLVM-$env:LLVM_VERSION-win64.exe" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '22E2F2C38BE4C44DB7A1E9DA5E67DE2A453C5B4BE9CF91E139592A63877AC0A2') { throw 'LLVM SHA-256 mismatch' }
+          7z x $archive "-o$llvm" -y -bso0
+          if ($LASTEXITCODE -ne 0) { throw 'LLVM extraction failed' }
+          & "$llvm/bin/clang-cl.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'clang-cl unavailable' }
+          "$llvm/bin" >> $env:GITHUB_PATH
+          "LLVM_PATH=$llvm" >> $env:GITHUB_ENV
 
       - name: Install Flutter archive prerequisite
         shell: pwsh
@@ -242,6 +251,31 @@ jobs:
           $checksums = Get-ChildItem ./release/*.exe | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
           $checksums | Set-Content ./release/SHA256SUMS.txt -Encoding ascii
 
+      - name: Archive release files
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: mumudesk-windows-x86_64
+          path: ./release/*
+          if-no-files-found: error
+
+  # Native tests can initialize a local identity. Install on a clean VM.
+  smoke:
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: mumudesk-windows-x86_64
+          path: release
+      - name: Check both packaged executables
+        working-directory: release
+        shell: bash
+        run: sha256sum --check --strict SHA256SUMS.txt
+
       - name: Verify fresh Windows installation and startup offline
         shell: pwsh
         run: ./scripts/mumudesk-smoke.ps1 -Installer "./release/MuMuDesk-$env:VERSION-windows-x86_64-install.exe" -Portable "./release/MuMuDesk-$env:VERSION-windows-x86_64-portable.exe"
@@ -254,16 +288,9 @@ jobs:
           path: ./test-evidence
           if-no-files-found: warn
 
-      - name: Archive release files
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: mumudesk-windows-x86_64
-          path: ./release/*
-          if-no-files-found: error
-
   publish:
     if: github.event_name == 'push' || inputs.publish
-    needs: [bridge, windows]
+    needs: [bridge, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
