@@ -800,6 +800,13 @@ async fn test_nat_type_() -> ResultType<bool> {
 }
 
 pub async fn get_rendezvous_server(ms_timeout: u64) -> (String, Vec<String>, bool) {
+    if crate::mumudesk::is_windows_client() {
+        return (
+            check_port(crate::mumudesk::SERVER, config::RENDEZVOUS_PORT),
+            Vec::new(),
+            true,
+        );
+    }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let (mut a, mut b) = get_rendezvous_server_(ms_timeout);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

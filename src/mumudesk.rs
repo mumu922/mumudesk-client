@@ -1,5 +1,5 @@
 use base::config::keys;
-use hbb_common::config;
+use hbb_common::{anyhow::bail, config, ResultType};
 
 #[cfg(any(all(windows, feature = "flutter"), test))]
 pub(crate) mod account;
@@ -18,6 +18,26 @@ pub const PUBLIC_KEY: &str = "EmriYtsTPIL2TTKHtjG+AuClg+U9QaNZ2+whDezyfFA=";
 pub(crate) fn is_windows_client() -> bool {
     cfg!(all(windows, feature = "flutter"))
         && config::APP_NAME.read().unwrap().as_str() == NAME
+}
+
+pub(crate) fn check_peer_id(id: &str) -> ResultType<()> {
+    if is_windows_client()
+        && (id.contains(['@', '?'])
+            || id.contains("%40")
+            || id.contains("%3F")
+            || id.contains("%3f"))
+    {
+        bail!("Invalid ID");
+    }
+    Ok(())
+}
+
+pub(crate) fn relay_server(offered: String) -> String {
+    if is_windows_client() {
+        SERVER.to_owned()
+    } else {
+        offered
+    }
 }
 
 pub fn init() {

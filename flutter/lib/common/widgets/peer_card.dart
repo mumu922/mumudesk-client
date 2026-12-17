@@ -620,6 +620,7 @@ abstract class BasePeerCard extends StatelessWidget {
       childBuilder: (TextStyle? style) => Text(title, style: style),
       proc: () {
         if (isTerminalRunAsAdmin) {
+          if (rejectMuMuServerOverride(peer.id)) return;
           setEnvTerminalAdmin();
         }
         connectInPeerTab(

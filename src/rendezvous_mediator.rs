@@ -1373,6 +1373,9 @@ impl RendezvousMediator {
     }
 
     fn get_relay_server(&self, provided_by_rendezvous_server: String) -> String {
+        if crate::mumudesk::is_windows_client() {
+            return crate::mumudesk::SERVER.to_owned();
+        }
         let mut relay_server = Config::get_option("relay-server");
         if relay_server.is_empty() {
             relay_server = provided_by_rendezvous_server;
@@ -1385,7 +1388,7 @@ impl RendezvousMediator {
 
     fn check_relay_request(&self, rr: &RequestRelay, now: Instant) -> ResultType<()> {
         crate::common::check_relay_uuid(&rr.uuid)?;
-        if !is_reported_relay(&rr.relay_server, now)
+        if (crate::mumudesk::is_windows_client() || !is_reported_relay(&rr.relay_server, now))
             && check_port(&rr.relay_server, config::RELAY_PORT)
                 != check_port(self.get_relay_server(String::new()), config::RELAY_PORT)
         {
@@ -1898,6 +1901,50 @@ mod tests {
         assert!(AnswererSlot::take().is_none());
         drop(held);
         assert!(AnswererSlot::take().is_some());
+    }
+
+    #[cfg(all(windows, feature = "flutter"))]
+    #[tokio::test]
+    async fn mumudesk_rejects_cross_server_targets_and_previously_reported_relays() {
+        use crate::mumudesk::{check_peer_id, relay_server, NAME, SERVER};
+        use hbb_common::config::APP_NAME;
+
+        let host: std::net::SocketAddr = "127.0.0.1:21116".parse().unwrap();
+        let mediator = RendezvousMediator {
+            addr: host.into_target_addr().unwrap(),
+            host: host.to_string(),
+            host_prefix: String::new(),
+            keep_alive: 0,
+        };
+        let now = Instant::now();
+        let foreign = "foreign.example:21117";
+        super::remember_reported_relay(foreign, now);
+        let allowed = |target: &str| {
+            let request = super::RequestRelay {
+                relay_server: target.to_owned(),
+                uuid: "test-uuid".to_owned(),
+                ..Default::default()
+            };
+            mediator.check_relay_request(&request, now).is_ok()
+        };
+        let old = std::mem::replace(&mut *APP_NAME.write().unwrap(), NAME.to_owned());
+        let rendezvous = crate::get_rendezvous_server(0).await;
+        let offer = mediator.get_relay_server(foreign.to_owned());
+        let fallback = relay_server(foreign.to_owned());
+        let requests = [
+            allowed(SERVER),
+            allowed(&format!("{SERVER}:21117")),
+            allowed(foreign),
+            allowed(&format!("{SERVER}:21118")),
+        ];
+        let ids = ["123/r", "[::1]:21118", "123@public", "123?key=x", "123%40host"]
+            .map(|id| check_peer_id(id).is_ok());
+        *APP_NAME.write().unwrap() = old;
+        assert_eq!(rendezvous, (format!("{SERVER}:21116"), vec![], true));
+        assert_eq!(offer, SERVER);
+        assert_eq!(fallback, SERVER);
+        assert_eq!(requests, [true, true, false, false]);
+        assert_eq!(ids, [true, true, false, false, false]);
     }
 
     #[test]

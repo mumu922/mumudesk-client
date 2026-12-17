@@ -454,6 +454,7 @@ impl Client {
         (i32, String),
         bool,
     )> {
+        crate::mumudesk::check_peer_id(peer)?;
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");
         }
@@ -1050,7 +1051,9 @@ impl Client {
                             peer_nat_type = ph.nat_type();
                             is_local = ph.is_local();
                             signed_id_pk = ph.pk.into();
-                            relay_server = ph.relay_server;
+                            if !ph.relay_server.is_empty() {
+                                relay_server = crate::mumudesk::relay_server(ph.relay_server);
+                            }
                             peer_addr = AddrMangle::decode(&ph.socket_addr);
                             feedback = ph.feedback;
                             webrtc_sdp_answer = ph.webrtc_sdp_answer;
@@ -1075,7 +1078,8 @@ impl Client {
                             break 'punch_attempts;
                         }
                     }
-                    Some(rendezvous_message::Union::RelayResponse(rr)) => {
+                    Some(rendezvous_message::Union::RelayResponse(mut rr)) => {
+                        rr.relay_server = crate::mumudesk::relay_server(rr.relay_server);
                         log::info!(
                             "relay requested from peer, time used: {:?}, relay_server: {}",
                             start.elapsed(),

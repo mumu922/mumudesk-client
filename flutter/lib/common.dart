@@ -2278,6 +2278,17 @@ setEnvTerminalAdmin() {
   bind.mainSetEnv(key: 'IS_TERMINAL_ADMIN', value: 'Y');
 }
 
+bool mumuHasServerOverride(String id) =>
+    id.contains(RegExp(r'[@?]|%40|%3[fF]'));
+
+bool rejectMuMuServerOverride(String id) {
+  if (!isWindows || !mumuHasServerOverride(id) || appName != 'MuMuDesk') {
+    return false;
+  }
+  showToast(translate('Invalid ID'));
+  return true;
+}
+
 // uri link handler
 bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
   List<String>? args;
@@ -2347,6 +2358,7 @@ bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
         i++;
         break;
       case '--terminal-admin':
+        if (rejectMuMuServerOverride(args[i + 1])) return false;
         setEnvTerminalAdmin();
         type = UriLinkType.terminal;
         id = args[i + 1];
@@ -2374,6 +2386,7 @@ bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
     password = null;
   }
   if (type != null && id != null) {
+    if (rejectMuMuServerOverride(id)) return false;
     switch (type) {
       case UriLinkType.remoteDesktop:
         Future.delayed(Duration.zero, () {
@@ -2584,6 +2597,7 @@ connectMainDesktop(String id,
     String? connToken,
     bool? isSharedPassword,
     String loginMethod = ''}) async {
+  if (rejectMuMuServerOverride(id)) return;
   if (isFileTransfer) {
     await rustDeskWinManager.newFileTransfer(id,
         loginMethod: loginMethod,
