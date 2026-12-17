@@ -1,6 +1,12 @@
 # 沐木远控 Windows 交接
 
-**当前候选**　[Windows #25](https://github.com/mumu922/mumudesk-client/actions/runs/50151286914) 使用 `ce13dd38c`，关闭发布。#24 的源码缺少命令行修复，已由 #25 取代。旧版 #23 的哈希不可用于核对新版。
+**当前交付**　[Windows #25](https://github.com/mumu922/mumudesk-client/actions/runs/50151286914) 使用 `ce13dd38c`，构建和独立安装验收成功，发布跳过。运行 47 分 24 秒，恢复 16 个原生依赖包。Windows 2022 上 base 文件测试 22 项通过、3 项忽略、1 项过滤，应用定向 39 项和 Flutter 定向 85 项通过。#24 由 #25 取代。录像跳过，HDR 限于只读预览。
+
+[安装版和便携版 #25](https://github.com/mumu922/mumudesk-client/actions/runs/50151286914/artifacts/17165526516) 为同一未签名启动程序，保留各自文件名。两个 EXE 分别核验 SHA-256 均为 `97519fa83da7c8ef5a28f5a7b1f17748e7495755c7539515defb850b48e0000c`。[离线安装报告](https://github.com/mumu922/mumudesk-client/actions/runs/50151286914/artifacts/17165551615) 12 项通过，在线注册未测试。
+
+**新版命令行复测**　[独立回环任务](https://github.com/mumu922/mumudesk-client/actions/runs/50160636249) 用脚本提交 `f19a068cb` 复测 #25 原包。在一次性 Windows 机器上阻止外联，确认中文主窗口已打开，用含特殊字符的一次性测试密码分别执行桌面、文件传输连接。主窗口句柄不变，桌面及文件会话均有主被控两侧活动记录，主控为直连。实际匹配视频首帧日志 1 行，退出后直连监听已关闭。[回环报告](https://github.com/mumu922/mumudesk-client/actions/runs/50160636249/artifacts/17164659255) 7 项通过，#25 和复测均为 0 条 GitHub 警告及失败注解。临时工作流已移除。该结果不覆盖视频画面质量、双向文件落盘、跨机打洞、中转或外设。
+
+**Lux 交付包**　服务端与控制台基线为 `543efbf31`。修正 `POST /api/devices/deploy` 假成功，未登录返回 401，已登录但没有 hbbs 显式部署能力时返回 `NOT_ENABLED`。两种请求均不会添加虚假设备。正常登录和认证上报继续维护设备清单。解压后独立执行后端 15 项测试通过，核对联调单 27 处本地链接。未确认 Lux 接收渠道，未交付部署或访问生产。后续需要两台获授权的 Windows 测试机、隔离账号与 hbbs/hbbr 和外设。详见 [Lux 接口缺口](LUX_INTEGRATION.md) 和 [双机验收单](WINDOWS_ACCEPTANCE.md)。
 
 **个人分组**　`ca780693d` 新增可选的 Windows 与 Web 个人分组同步。首次开启需确认，原本机分组保留。独立版本校验和地址簿删除联动详见 [Lux 联调单](LUX_INTEGRATION.md)。本机 Windows Flutter 定向回归共 85 项通过，后端隔离测试 14 项通过，Chrome 控制台 29 项通过。临时绑定调用真实 Dart 同步实现并连接本地 HTTP 服务，已验证中文分组、旧版本冲突、删除后重加同一 ID 不恢复旧归属。独立进程升级旧库并重启两次通过。
 
@@ -10,9 +16,9 @@
 
 更新于 2026-12-18 北京时间，产品 1.0.0，核心 1.5.5，目标 Windows x64。以 `git log -1 --oneline` 和 `origin/main` 核对当前版本。旧时间线及停工记录已归档，可用 `git show a038d57c3:HANDOVER.md` 查阅。
 
-**本轮交付**　[Windows #23](https://github.com/mumu922/mumudesk-client/actions/runs/50129233260) 构建提交 `26016d4d1`，未发布。Windows 原生文件测试 22 通过、3 忽略，应用 39 通过，Flutter 82 通过。GitHub 警告注解 0 条。原工作流在独立冒烟检查时遇到路径比较失败，整次状态仍为失败。[原包诊断](https://github.com/mumu922/mumudesk-client/actions/runs/50143700238) 记录到同一路径带有或不带有单点目录分量。脚本 `b9d8f5e49` 对实际路径和预期路径均规范化后再比较。[最终原包复测](https://github.com/mumu922/mumudesk-client/actions/runs/50143930439) 通过且无警告。临时复测工作流已移除，正式工作流保留全新虚拟机检查和发布前置条件。
+**历史构建**　[Windows #23](https://github.com/mumu922/mumudesk-client/actions/runs/50129233260) 构建提交 `26016d4d1`，未发布。Windows 原生文件测试 22 通过、3 忽略，应用 39 通过，Flutter 82 通过。GitHub 警告注解 0 条。原工作流在独立冒烟检查时遇到路径比较失败，整次状态仍为失败。[原包诊断](https://github.com/mumu922/mumudesk-client/actions/runs/50143700238) 记录到同一路径带有或不带有单点目录分量。脚本 `b9d8f5e49` 对实际路径和预期路径均规范化后再比较。[最终原包复测](https://github.com/mumu922/mumudesk-client/actions/runs/50143930439) 通过且无警告。临时复测工作流已移除，正式工作流保留全新虚拟机检查和发布前置条件。
 
-[安装版和便携版](https://github.com/mumu922/mumudesk-client/actions/runs/50129233260/artifacts/17156253295) 均未签名，按文件名切换行为，SHA-256 均为 `7b80546536892b280c1673d13fe7d250ea6ac6b2de56ab7a7ebf947a6fb2efc1`。本地与两次独立复测均核对原包摘要。[最终报告](https://github.com/mumu922/mumudesk-client/actions/runs/50143930439/artifacts/17157167334) 的 commit 表示脚本版本。Windows Server 2022 AMD64 镜像 20261213.394.1 上 12 个布尔检查均通过，包含阻断外联、便携版启动、静默安装、服务运行和自动启动类型、两个快捷方式、ID 初始化、拒绝无效 ID、部署配置、驱动文件及剪贴板设置回读。未验证真实重启、驱动功能或在线连接。双机和外设仍按 [验收单](WINDOWS_ACCEPTANCE.md) 执行。
+[旧版 #23 安装版和便携版](https://github.com/mumu922/mumudesk-client/actions/runs/50129233260/artifacts/17156253295) 均未签名，按文件名切换行为，SHA-256 均为 `7b80546536892b280c1673d13fe7d250ea6ac6b2de56ab7a7ebf947a6fb2efc1`。本地与两次独立复测均核对原包摘要。[最终报告](https://github.com/mumu922/mumudesk-client/actions/runs/50143930439/artifacts/17157167334) 的 commit 表示脚本版本。Windows Server 2022 AMD64 镜像 20261213.394.1 上 12 个布尔检查均通过，包含阻断外联、便携版启动、静默安装、服务运行和自动启动类型、两个快捷方式、ID 初始化、拒绝无效 ID、部署配置、驱动文件及剪贴板设置回读。未验证真实重启、驱动功能或在线连接。双机和外设仍按 [验收单](WINDOWS_ACCEPTANCE.md) 执行。
 
 **本轮接续**　从 `d47bd4458` 补完 W-01，代码 `d99866d09`。Windows 桌面 `common.dart`、`peer_card.dart` 在连接及设置管理员终端标志前拒绝跨服 ID。`src/flutter.rs`、`src/client.rs` 在保存 ID 和建连前复查。`src/mumudesk.rs`、`src/common.rs`、`src/rendezvous_mediator.rs` 和主控打洞、回退中转路径限定预设部署，已上报的其他中转地址也不接受。继续使用既有 Windows 固定公钥。直接 IP、中转后缀、代理和 WebSocket 传输逻辑保留。
 
@@ -77,7 +83,7 @@
 | 打印与虚拟显示器 | 虚拟队列、XPS 任务回执、虚拟屏增减和显示枚举 | 需对应驱动。打印任务完成不能证明出纸，Amyuni 仅按数量增减 | 签名、安装、指定打印机失效、出纸、隐私互斥和最后一屏保护 |
 | USB/IP | 共享、临时通道、接入、端口核对和分离 | 需 usbipd-win、usbip-win2 和驱动。关闭隧道后仍需手动停止系统共享 | 热插拔、占用、设备实例和实际释放 |
 | 游戏输入与数位板 | XInput 按键映射、虚拟手柄、Windows 触屏游戏键盘、Windows Ink | 透传需 ViGEmBus。移动端游戏键盘不在本轮 Windows 交付范围 | 真手柄摇杆与扳机、笔压、跨屏、断线释放 |
-| 构建与交付 | Windows #23 已核验安装包、便携版与哈希，原包独立离线安装通过 | 包未签名，未发布 | 驱动实际运行、安装版和便携版双机验收 |
+| 构建与交付 | Windows #25 安装版、便携版及哈希已核验，独立离线安装与命令行回环通过 | 包未签名，未发布 | 驱动实际运行、安装版和便携版双机验收 |
 
 ## 双向文件传输
 
