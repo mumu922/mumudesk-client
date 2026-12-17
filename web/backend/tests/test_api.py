@@ -21,6 +21,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
@@ -239,7 +240,7 @@ class ApiFlowTest(unittest.TestCase):
         fetched = json.loads(data["data"])
         expected = {"peers": [{"id": "123456789", "alias": "公司电脑"}], "tags": [], "tag_colors": "{}"}
         self.assertEqual(fetched, expected)
-        with sqlite3.connect(self.srv.cfg.db_path) as conn:
+        with closing(sqlite3.connect(self.srv.cfg.db_path)) as conn:
             stored = conn.execute("SELECT data FROM address_books WHERE user_id = ?", (alice_id,)).fetchone()
         self.assertEqual(json.loads(stored[0]), expected)
         self.assertEqual(data["licensed_devices"], 0)
