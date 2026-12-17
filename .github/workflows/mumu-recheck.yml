@@ -16,14 +16,16 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: mumudesk-windows-x86_64
-          run-id: 50129233260
+          run-id: 50151286914
           github-token: ${{ github.token }}
           path: release
       - shell: pwsh
         run: |
           foreach ($type in 'install', 'portable') {
             $file = "./release/MuMuDesk-1.0.0-windows-x86_64-$type.exe"
-            if ((Get-FileHash $file).Hash -ne '7B80546536892B280C1673D13FE7D250EA6AC6B2DE56AB7A7EBF947A6FB2EFC1') { throw 'Wrong binary' }
+            $hash = (Get-FileHash $file).Hash.ToLowerInvariant()
+            if ((Get-Content ./release/SHA256SUMS.txt) -notcontains "$hash  $(Split-Path $file -Leaf)") { throw 'Wrong binary' }
+            Write-Host "$type SHA256 $hash"
           }
           ./scripts/mumudesk-smoke.ps1 -Installer ./release/MuMuDesk-1.0.0-windows-x86_64-install.exe -Portable ./release/MuMuDesk-1.0.0-windows-x86_64-portable.exe
       - name: Exercise installed client on localhost only
@@ -41,13 +43,23 @@ jobs:
             $actual = (& $app --option $key | Out-String).Trim()
             if ($actual -cne $val) { throw "Configuration rejected for $key" }
           }
-          $secret = 'Test9Z' + [guid]::NewGuid().ToString('N').Substring(0,12)
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class MainWindow {
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+            public static extern IntPtr FindWindow(string cls, string title);
+          }
+          '@
+          $main = [MainWindow]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', '沐木远控')
+          if ($main -eq [IntPtr]::Zero) { throw 'Expected running Chinese main window' }
+          $secret = 'Test9+Z&#' + [guid]::NewGuid().ToString('N').Substring(0,10)
           Write-Host "::add-mask::$secret"
           if ((& $app --password $secret | Out-String).Trim() -ne 'Done!') { throw 'Test password not set' }
           Set-TestOption 'whitelist' '127.0.0.1'
           Set-TestOption 'verification-method' 'use-permanent-password'
           Set-TestOption 'approve-mode' 'password'
-          $report = [ordered]@{desktop=$false;file=$false;firstFrame=$false;listenerClosed=$false}
+          $report = [ordered]@{desktop=$false;file=$false;desktopIn=$false;fileIn=$false;firstFrame=$false;listenerClosed=$false;windowUnchanged=$false}
           try {
             Set-TestOption 'direct-server' 'Y'
             $deadline = (Get-Date).AddSeconds(30)
@@ -57,8 +69,7 @@ jobs:
             }
             foreach ($kind in 'desktop','file') {
               $mode = if ($kind -eq 'desktop') { '--connect' } else { '--file-transfer' }
-              $verb = $mode.Substring(2)
-              Start-Process -FilePath $app -WindowStyle Hidden -ArgumentList "mumudesk://$verb/127.0.0.1:21118?password=$secret"
+              Start-Process -FilePath $app -WindowStyle Hidden -ArgumentList $mode,'127.0.0.1:21118','--password',$secret
               $deadline = (Get-Date).AddSeconds(22)
               do {
                 Start-Sleep -Seconds 2
@@ -66,11 +77,13 @@ jobs:
                   $row = Get-Content -LiteralPath $item.FullName -Raw | ConvertFrom-Json
                   Write-Host "History dir=$($item.Directory.Parent.Name) type=$($row.kind) incoming=$($row.incoming) direct=$($row.direct) open=$($item.Extension -eq '.open')"
                   if (!$row.incoming -and $row.kind -eq $kind -and $row.direct -eq $true -and $item.Extension -eq '.open') { $report[$kind] = $true }
+                  if ($row.incoming -and $row.kind -eq $kind -and $item.Extension -eq '.open') { $report[$kind+'In'] = $true }
                 }
                 $lines = @(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch 'Received first video frame')
                 if ($lines.Count -gt 0) { $report.firstFrame = $true }
-              } until (($report[$kind] -and ($kind -eq 'file' -or $report.firstFrame)) -or (Get-Date) -gt $deadline)
+              } until (($report[$kind] -and $report[$kind+'In'] -and ($kind -eq 'file' -or $report.firstFrame)) -or (Get-Date) -gt $deadline)
             }
+            $report.windowUnchanged = $main -eq [MainWindow]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', '沐木远控')
           } finally {
             foreach ($pattern in 'Cannot save local session history','direct access from','peer info supported_encoding','Received first video frame','decode first frame failed','Wrong Password','no such window','Failed to connect','Connection Error','blocked by the peer') {
               $n = @(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch $pattern).Count
