@@ -5,10 +5,15 @@ permissions:
   actions: read
 jobs:
   smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        view: [original, adaptive]
     runs-on: windows-2022
     timeout-minutes: 12
     env:
       VERSION: '1.0.0'
+      VIEW_MODE: ${{ matrix.view }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -96,6 +101,9 @@ jobs:
             }
           }
           Show-ConnectionCounts 'before restart'
+          $defaults = Join-Path $root 'config/MuMuDesk_default.toml'
+          if (Test-Path -LiteralPath $defaults) {throw 'Unexpected existing user defaults'}
+          @('[options]', "view_style = '$env:VIEW_MODE'") | Set-Content -LiteralPath $defaults -Encoding utf8NoBOM
           $report = [ordered]@{restarted=$false;rendered=$false;desktop=$false;desktopIn=$false;firstFrame=$false;listenerClosed=$false;windowUnchanged=$false}
           try {
             Set-TestOption 'direct-server' 'Y'
@@ -143,6 +151,9 @@ jobs:
               } until (($report[$kind] -and $report[$kind+'In'] -and ($kind -eq 'file' -or $report.firstFrame)) -or (Get-Date) -gt $deadline)
             }
             $report.windowUnchanged = $main -eq [MainWindow]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', '沐木远控')
+            $views = @(Get-ChildItem -LiteralPath (Join-Path $root 'config/peers') -Filter '*.toml' | Select-String -Pattern '^view_style\s*=' | ForEach-Object { if ($_.Line -match '\b(adaptive|original)\b') { $Matches[1] } })
+            Write-Host "Geometry saved mode=$($views -join ',') expected=$env:VIEW_MODE"
+            if ($views -notcontains $env:VIEW_MODE) {throw 'Cannot confirm view mode'}
             Add-Type -AssemblyName System.Windows.Forms
             $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
             $h = [MainWindow]::Viewer([int[]](Get-Process -Name MuMuDesk).Id)
@@ -251,5 +262,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: mumudesk-windows-evidence
+          name: mumudesk-windows-evidence-${{ matrix.view }}
           path: test-evidence
