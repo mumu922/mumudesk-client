@@ -81,7 +81,15 @@ jobs:
           Set-TestOption 'whitelist' '127.0.0.1'
           Set-TestOption 'verification-method' 'use-permanent-password'
           Set-TestOption 'approve-mode' 'password'
-          $report = [ordered]@{rendered=$false;desktop=$false;desktopIn=$false;firstFrame=$false;listenerClosed=$false;windowUnchanged=$false}
+          function Show-ConnectionCounts($stage) {
+            $files = Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log'
+            foreach ($term in 'failed to connect','failed to connect to ipc_service','Failed to connect to rendezvous server','Failed to connect to server','Failed to connect to connection manager','Failed to connect to relay server') {
+              $count = @($files | Select-String -SimpleMatch $term).Count
+              Write-Host "Sample $stage $term = $count"
+            }
+          }
+          Show-ConnectionCounts 'before restart'
+          $report = [ordered]@{restarted=$false;rendered=$false;desktop=$false;desktopIn=$false;firstFrame=$false;listenerClosed=$false;windowUnchanged=$false}
           try {
             Set-TestOption 'direct-server' 'Y'
             $deadline = (Get-Date).AddSeconds(30)
@@ -89,6 +97,28 @@ jobs:
               if ((Get-Date) -gt $deadline) { throw 'Listener did not start' }
               Start-Sleep -Seconds 1
             }
+            $oldPid = (Get-CimInstance Win32_Service -Filter "Name='MuMuDesk'").ProcessId
+            Stop-Service -Name MuMuDesk
+            (Get-Service -Name MuMuDesk).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(25))
+            $deadline = (Get-Date).AddSeconds(30)
+            while (Get-NetTCPConnection -LocalPort 21118 -State Listen -ErrorAction SilentlyContinue) {
+              if ((Get-Date) -gt $deadline) { throw 'Stopped service left listener open' }
+              Start-Sleep -Seconds 1
+            }
+            Start-Service -Name MuMuDesk
+            $deadline = (Get-Date).AddSeconds(40)
+            while (!(Get-NetTCPConnection -LocalPort 21118 -State Listen -ErrorAction SilentlyContinue)) {
+              if ((Get-Date) -gt $deadline) { throw 'Listener did not resume' }
+              Start-Sleep -Seconds 1
+            }
+            $service = Get-CimInstance Win32_Service -Filter "Name='MuMuDesk'"
+            if ($service.State -ne 'Running' -or $service.ProcessId -eq $oldPid) { throw 'Service not restarted' }
+            foreach ($key in 'whitelist','verification-method','approve-mode','direct-server') {
+              $expected = @{'whitelist'='127.0.0.1';'verification-method'='use-permanent-password';'approve-mode'='password';'direct-server'='Y'}
+              if ((& $app --option $key | Out-String).Trim() -cne $expected[$key]) {throw "Setting lost after restart: $key"}
+            }
+            $report.restarted = $true
+            Show-ConnectionCounts 'before connection'
             foreach ($kind in 'desktop') {
               $mode = if ($kind -eq 'desktop') { '--connect' } else { '--file-transfer' }
               Start-Process -FilePath $app -WindowStyle Hidden -ArgumentList $mode,'127.0.0.1:21118','--password',$secret
@@ -177,6 +207,7 @@ jobs:
               $report.rendered = $transitions -eq 3
             } finally { if ($graphics) { $graphics.Dispose() }; if ($bitmap) { $bitmap.Dispose() }; $form.Dispose() }
           } finally {
+            Show-ConnectionCounts 'after connection'
             foreach ($pattern in 'Cannot save local session history','direct access from','peer info supported_encoding','Received first video frame','decode first frame failed','Wrong Password','no such window','Failed to connect','Connection Error','blocked by the peer') {
               $n = @(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch $pattern).Count
               Write-Host "Sample $pattern = $n"
