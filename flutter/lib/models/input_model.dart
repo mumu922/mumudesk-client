@@ -347,9 +347,14 @@ class InputModel {
   late final game = GameInput(
     allowed: () => _deviceInputAllowed,
     emit: (key, down) => inputKey(key, down: down, press: false),
-    sendReport: (event) => bind.sessionSendPointer(
-        sessionId: sessionId, msg: jsonEncode({'k': 'gamepad', 'v': event})),
+    supportsReceipts: () => _deviceReceipts,
+    notice: (message) => showToast(message),
+    sendReport: (event, activation) => bind.sessionSendPointer(
+        sessionId: sessionId, msg: jsonEncode({'k': 'gamepad', 'v': event, 'activation': activation})),
   );
+
+  bool get _deviceReceipts =>
+      parent.target?.ffiModel.pi.platformAdditions['mumudesk_input_receipt'] == true;
 
   bool get supportsPen => isWindows && appName == 'MuMuDesk' &&
       parent.target?.ffiModel.isPeerWindows == true &&
@@ -367,8 +372,10 @@ class InputModel {
       return rect != null && rect.contains(Offset(remote.x.toDouble(),
           remote.y.toDouble())) ? remote : null;
     },
-    send: (event) => bind.sessionSendPointer(
-        sessionId: sessionId, msg: jsonEncode(modify({'k': 'pen', 'v': event}))),
+    supportsReceipts: () => _deviceReceipts,
+    notice: (message) => showToast(message),
+    send: (event, activation) => bind.sessionSendPointer(
+        sessionId: sessionId, msg: jsonEncode(modify({'k': 'pen', 'v': event, 'activation': activation}))),
   );
 
   void stopDeviceInput() {

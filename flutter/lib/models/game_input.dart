@@ -9,7 +9,16 @@ import 'platform_model.dart';
 
 class GameInput {
   final bool Function() allowed;
-  final Future<void> Function(List<Object>) sendReport;
+  final Future<void> Function(List<Object>, int) sendReport;
+  final bool Function() supportsReceipts;
+  final void Function(String) notice;
+  final PadSample? Function(int) readController;
+  Timer? _deadline;
+  final Stopwatch _lastWrite = Stopwatch();
+  int _generation = 0;
+  bool _ready = false;
+  bool _present = false;
+  bool _announced = false;
   final GameKeys _keys;
   final visible = ValueNotifier(false);
   final _pad = Object();
@@ -27,6 +36,9 @@ class GameInput {
   GameInput(
       {required this.allowed,
       required this.sendReport,
+      required this.supportsReceipts,
+      required this.notice,
+      this.readController = readGamepad,
       required void Function(String, bool) emit})
       : _keys = GameKeys(emit);
 
@@ -43,20 +55,73 @@ class GameInput {
   }
 
   void _report(PadSample? sample) {
-    if (sample == _last) return;
+    if (sample == _last &&
+        (sample == null ||
+            !supportsReceipts() ||
+            _lastWrite.elapsed < const Duration(milliseconds: 800))) return;
+    final generation = _generation;
     _last = sample;
+    _lastWrite
+      ..reset()
+      ..start();
     _writes = _writes.then((_) async {
+      if (sample != null && generation != _generation) return;
       try {
-        await sendReport(padReport(sample));
+        await sendReport(padReport(sample), generation);
       } catch (_) {
-        if (native) setController(null);
+        if (native && generation == _generation) {
+          setController(null);
+          notice('手柄数据发送失败，已停止手柄输入');
+        }
       }
     });
   }
 
+  void _releasePad() {
+    _deadline?.cancel();
+    _deadline = null;
+    _ready = false;
+    if (_last != null) {
+      _report(null);
+      _generation++;
+    }
+  }
+
+  void _beginPad() {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    _generation = now > _generation ? now : _generation + 1;
+    _report(neutralPad);
+    _deadline = Timer(const Duration(seconds: 8), () {
+      if (!native || _ready) return;
+      setController(null);
+      notice('被控端未确认虚拟手柄，已停止发送。请检查 ViGEmBus 驱动');
+    });
+  }
+
+  void acceptResult(int activation, bool ready) {
+    if (!native || _last == null) return;
+    if (activation != _generation && (activation != 0 || supportsReceipts())) {
+      return;
+    }
+    _deadline?.cancel();
+    _deadline = null;
+    if (!ready) {
+      setController(null);
+      notice('虚拟手柄不可用，已停止输入。请检查 ViGEmBus 驱动或改用按键映射');
+      return;
+    }
+    if (!_ready) {
+      _ready = true;
+      _neutral = false;
+      if (!_announced) notice('被控端已接收虚拟 Xbox 手柄输入，请先松开按键和摇杆');
+      _announced = true;
+    }
+  }
+
   void setController(int? index, {bool passthrough = false}) {
     pause();
-    _report(null);
+    _present = false;
+    _announced = false;
     _poll?.cancel();
     _poll = null;
     controller = index;
@@ -69,34 +134,47 @@ class GameInput {
         return;
       }
       if (desktopFocused?.call() != true) {
-        if (_neutral) {
-          _neutral = false;
-          _keys.update(layout, _pad, {});
-          if (_last != null) _report(neutralPad);
-        }
+        if (_neutral || _last != null) pause();
         return;
       }
       if (_retry > 0) {
         --_retry;
         return;
       }
-      final sample = readGamepad(index);
+      final sample = readController(index);
       if (sample == null) {
         _neutral = false;
         _keys.update(layout, _pad, {});
-        _report(null);
+        _releasePad();
+        if (_present) notice('本机手柄已断开，已释放输入');
+        _present = false;
+        _announced = false;
         _retry = 60;
         return;
       }
+      _present = true;
       final active = activePadButtons(sample, layout.deadZone);
       // Require a neutral report before accepting input after a focus change.
       if (!_neutral) {
         _neutral = active.isEmpty;
-        if (!_neutral) return;
+        if (!_neutral) {
+          if (_ready) _report(neutralPad);
+          return;
+        }
       }
       if (native) {
-        _report(sample);
+        if (_last == null) {
+          _beginPad();
+        } else if (_ready) {
+          _report(sample);
+        } else {
+          _report(neutralPad);
+        }
       } else {
+        if (!_announced) {
+          notice('已检测到本机 XInput 手柄，按键映射已启用');
+          _announced = true;
+        }
         _keys.update(layout, _pad, active);
       }
     });
@@ -117,7 +195,7 @@ class GameInput {
 
   void pause() {
     _neutral = false;
-    if (_last != null) _report(neutralPad);
+    _releasePad();
     _keys.release();
   }
 

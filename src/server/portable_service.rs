@@ -806,7 +806,12 @@ pub mod server {
                                     }
                                     Pointer((v, conn)) => {
                                         if let Ok(evt) = PointerDeviceEvent::parse_from_bytes(&v) {
-                                            crate::input_service::handle_pointer_(&evt, conn);
+                                            if let Some((activation, ok)) = crate::input_service::handle_pointer_(&evt, conn) {
+                                                let result = PenResult((conn, activation, ok));
+                                                if stream.send(&Data::DataPortableService(result)).await.is_err() {
+                                                    break;
+                                                }
+                                            }
                                         }
                                     }
                                     Key(v) => {
@@ -1390,6 +1395,9 @@ pub mod client {
                                                                 *RUNNING.lock().unwrap() = true;
                                                                 *STARTING.lock().unwrap() = false;
                                                             },
+                                                            PenResult((conn, activation, ok)) => {
+                                                                report_pen(conn, activation, ok);
+                                                            }
                                                             ConnCount(None) => {
                                                                 if !quick_support {
                                                                     let remote_count = crate::server::AUTHED_CONNS
@@ -1543,12 +1551,23 @@ pub mod client {
         }
     }
 
+    fn report_pen(conn: i32, activation: u64, ok: bool) {
+        let conns = crate::server::AUTHED_CONNS.lock().unwrap();
+        if let Some(session) = conns.iter().find(|c| c.conn_id == conn
+            && c.conn_type == crate::server::AuthConnType::Remote) {
+            let result = DataPortableService::PenResult((conn, activation, ok));
+            let _ = session.sender.send(Data::DataPortableService(result));
+        }
+    }
+
     pub fn handle_pointer(evt: &PointerDeviceEvent, conn: i32) {
         if RUNNING.lock().unwrap().clone() {
             crate::input_service::update_latest_input_cursor_time(conn);
-            handle_pointer_(evt, conn).ok();
-        } else {
-            crate::input_service::handle_pointer_(evt, conn);
+            if handle_pointer_(evt, conn).is_err() && evt.has_pen_event() {
+                report_pen(conn, evt.pen_event().activation, false);
+            }
+        } else if let Some((activation, ok)) = crate::input_service::handle_pointer_(evt, conn) {
+            report_pen(conn, activation, ok);
         }
     }
 

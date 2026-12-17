@@ -393,15 +393,15 @@ class FfiModel with ChangeNotifier {
       } else if (name == 'mumudesk_ink') {
         final revision = int.tryParse(evt['state'] ?? '');
         if (revision != null && revision > 0) inkPresented.value = revision;
-      } else if (name == 'mumudesk_gamepad') {
-        final pad = parent.target?.inputModel.game;
-        if (pad != null && pad.native) {
-          if (evt['state'] == 'ready') {
-            showToast('被控端已接入虚拟 Xbox 手柄');
-          } else {
-            pad.setController(null);
-            showToast('无法接入虚拟手柄，请检查被控端 ViGEmBus 驱动或改用按键映射');
-          }
+      } else if (name == 'mumudesk_gamepad' || name == 'mumudesk_pen') {
+        final fields = (evt['state'] as String? ?? '').split(':');
+        final activation = fields.length == 2 ? int.tryParse(fields.first) : null;
+        if (activation == null || !const {'true', 'false'}.contains(fields.last)) return;
+        final input = parent.target?.inputModel;
+        if (name == 'mumudesk_gamepad') {
+          input?.game.acceptResult(activation, fields.last == 'true');
+        } else {
+          input?.pen.acceptResult(activation, fields.last == 'true');
         }
       } else if (name == 'set_multiple_windows_session') {
         handleMultipleWindowsSession(evt, sessionId, peerId);

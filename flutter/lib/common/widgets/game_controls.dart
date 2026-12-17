@@ -161,7 +161,7 @@ Future<void> showGameControls(FFI ffi, {required bool onScreen}) async {
     game.setOverlay(true);
   } else {
     game.setController(controller, passthrough: passthrough);
-    showToast(connected ? '请点选远控画面并松开手柄按键与摇杆' : '手柄已开启，等待手柄连接');
+    showToast(connected ? '请点选远控画面并松开手柄按键与摇杆' : '尚未检测到本机手柄，正在等待连接');
   }
 }
 

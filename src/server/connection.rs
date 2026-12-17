@@ -1365,6 +1365,19 @@ impl Connection<'_> {
                                 )).await;
                             }
                         }
+                        #[cfg(windows)]
+                        ipc::Data::DataPortableService(ipc::DataPortableService::PenResult((id, activation, ok))) => {
+                            if conn.authorized && conn.is_remote() && conn.inner.id() == id && activation != 0 {
+                                let mut ack = BackNotification::new();
+                                ack.set_pen_ready(ok);
+                                ack.device_activation = activation;
+                                let mut misc = Misc::new();
+                                misc.set_back_notification(ack);
+                                let mut msg = Message::new();
+                                msg.set_misc(misc);
+                                conn.send(msg).await;
+                            }
+                        }
                         #[cfg(all(target_os = "windows", feature = "flutter"))]
                         ipc::Data::PrinterData(data) => {
                             if conn.authorized && conn.is_remote() &&
@@ -2234,6 +2247,7 @@ impl Connection<'_> {
             platform_additions.insert("mumudesk_cmd".into(), json!(true));
             if self.is_remote() {
                 platform_additions.insert("mumudesk_gamepad".into(), json!(true));
+                platform_additions.insert("mumudesk_input_receipt".into(), json!(true));
                 if crate::platform::windows::is_win_10_or_greater() && !crate::platform::is_prelogin() {
                     platform_additions.insert("mumudesk_ink".into(), json!(true));
                     platform_additions.insert("mumudesk_ink_receipt".into(), json!(true));

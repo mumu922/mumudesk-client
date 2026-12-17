@@ -2801,9 +2801,13 @@ impl<T: InvokeUiSession> Remote<T> {
             }
             #[cfg(all(windows, feature = "flutter"))]
             Some(back_notification::Union::GamepadReady(ready)) => {
-                self.handler.device_status(
-                    "mumudesk_gamepad", if ready { "ready" } else { "failed" },
-                );
+                self.handler.device_status("mumudesk_gamepad",
+                    &format!("{}:{}", notification.device_activation, ready));
+            }
+            #[cfg(all(windows, feature = "flutter"))]
+            Some(back_notification::Union::PenReady(ready)) => {
+                self.handler.device_status("mumudesk_pen",
+                    &format!("{}:{}", notification.device_activation, ready));
             }
             Some(back_notification::Union::BlockInputState(state)) => {
                 self.handle_back_msg_block_input(

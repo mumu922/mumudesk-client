@@ -332,6 +332,7 @@ pub enum DataPortableService {
     ConnCount(Option<usize>),
     Mouse((Vec<u8>, i32, String, u32, bool, bool)),
     Pointer((Vec<u8>, i32)),
+    PenResult((i32, u64, bool)),
     Key(Vec<u8>),
     RequestStart,
     WillClose,

@@ -1,6 +1,6 @@
 # 沐木远控交接记录
 
-更新于 2026-12-17 14:13 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
+更新于 2026-12-17 14:20 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
 
 ## 当前交接与问题卡（优先于下文历史记录）
 
@@ -46,6 +46,13 @@
 - `flutter/lib/native/win32.dart` 使用 Windows 已知目录中的固定工具。仅本机用户确认共享或取消共享时请求系统 UAC，参数限既定操作与数字总线 ID。不安装驱动、不更改防火墙，不自动停止已有系统级共享。共享端服务可能被其他能访问 TCP 3240 的主机使用，已加提示。两端仍需预装各自工具和驱动。
 - `flutter/lib/{desktop/mumudesk/mumudesk_{tunnels,usb_host},utils/mumudesk_services}.dart`、`src/{flutter,flutter_ffi,ui_session_interface,port_forward}.rs` 回读本会话回环监听套接字是否已释放，不探测端口，也不将停止接受新连接等同于所有活动连接已结束。USB/IP 先安全弹出存储设备并断开，再停止监听。新增 `flutter/test/mumudesk_windows_test.dart` 和 Rust 回归用例。
 - Windows x64 GNU 库检查和 Dart 定向分析通过，未实际连接 USB 设备。真机需核对 UAC 取消、无驱动、设备替换、占用、两会话、断链、重连以及停止监听后回环端口释放。
+
+### 手柄和数位板（接 `222c4fe10`）
+
+- `libs/base/protos/message.proto`、`src/{flutter,client/io_loop,server/connection}.rs` 与 `flutter/lib/models/{input_model,model}.dart` 增加单次开启编号，旧回执不能确认新设备。保留键盘权限、前台焦点、只读与断开检查。
+- **手柄。** `src/server/gamepad.rs` 和 `flutter/lib/{models/game_input,common/widgets/game_controls}.dart`。ViGEmBus 的就绪等待移到独立线程，队列有上限。先发送中立报告，实际 update 成功才启用透传。新端对持续按键续发，输入中断约四秒后被控端释放，失焦、拔出或撤权立即请求解除。仍支持独立 XInput 键位映射，不捆绑 ViGEmBus。
+- **Windows Ink。** `src/platform/windows_pen.cc`、`src/{ipc,server/input_service,server/portable_service}.rs` 及 `flutter/lib/models/windows_pen.dart`。被控端 Windows 合成笔 API 实际接受首次接触后回执，支持便携辅助进程按连接转发。确认失败或六秒超时后关闭接管。旧端只说明本机开启。能否产生正确压感仍需在支持 Ink 的绘图软件中确认。
+- **检查。** Windows x64 GNU Rust 1.75 库和测试目标编译、MinGW 数位板语法检查、Dart 定向分析通过。新增 `flutter/test/mumudesk_device_test.dart`，同步 `flutter/test/mumudesk_windows_test.dart`，尚未执行测试。真机还需复核低权限桌面、服务切换、手柄和笔拔插、多个控制会话、不同 DPI、多屏负坐标与按键释放。
 
 ### 2026-12-17 12:16 历史存档
 

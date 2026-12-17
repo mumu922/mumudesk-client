@@ -2035,11 +2035,14 @@ pub fn session_send_pointer(session_id: SessionID, msg: String) {
                         return;
                     }
                     let mut event = PointerDeviceEvent::new();
+                    let activation = m.get("activation").and_then(|v| v.as_u64()).unwrap_or(0);
                     if kind == "pen" {
-                        let Some(pen) = parse_pen_event(v) else { return };
+                        let Some(mut pen) = parse_pen_event(v) else { return };
+                        pen.activation = activation;
                         event.set_pen_event(pen);
                     } else {
-                        let Some(pad) = parse_gamepad_event(v) else { return };
+                        let Some(mut pad) = parse_gamepad_event(v) else { return };
+                        pad.activation = activation;
                         event.set_gamepad_event(pad);
                     }
                     send_pointer_device_event(event, alt, ctrl, shift, command, &*session);

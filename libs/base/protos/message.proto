@@ -208,6 +208,7 @@ message PenEvent {
   sint32 tilt_y = 6;
   bool eraser = 7;
   bool barrel = 8;
+  uint64 activation = 9;
 }
 
 // A full XInput report. An inactive report releases this session's target.
@@ -220,6 +221,7 @@ message GamepadEvent {
   sint32 thumb_ly = 6;
   sint32 thumb_rx = 7;
   sint32 thumb_ry = 8;
+  uint64 activation = 9;
 }
 
 message PointerDeviceEvent {
@@ -914,11 +916,13 @@ message BackNotification {
     bool gamepad_ready = 5;
     uint64 ink_presented = 6;
     VirtualDisplayResult virtual_display = 7;
+    bool pen_ready = 8;
   }
   // Supplementary message, for "PrvOnFailed" and "PrvOffFailed"
   string details = 3;
   // The key of the implementation
   string impl_key = 4;
+  uint64 device_activation = 9;
 }
 
 message ElevationRequestWithLogon {

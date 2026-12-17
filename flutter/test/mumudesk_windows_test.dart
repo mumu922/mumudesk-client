@@ -166,7 +166,7 @@ Port 02: device in use at High Speed
     final pen = WindowsPen(
       allowed: () => allowed,
       remotePoint: (p) => Point(p.dx.toInt() - 1920, p.dy.toInt()),
-      send: (event) async {
+      send: (event, activation) async {
         reports.add(event);
         await pending.future;
       },

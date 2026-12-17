@@ -33,13 +33,14 @@ const PenApi api;
 struct Pen {
     HSYNTHETICPOINTERDEVICE device = nullptr;
     bool touching = false;
+    uint64_t activation = 0;
     POINTER_TYPE_INFO last = {};
 };
 std::mutex pen_mutex;
 std::map<int32_t, Pen> pens;
 
-void release(Pen& pen, bool cancel) {
-    if (!pen.touching) return;
+bool release(Pen& pen, bool cancel) {
+    if (!pen.touching) return true;
     auto& info = pen.last.penInfo;
     info.pointerInfo.pointerFlags = POINTER_FLAG_UP |
         (cancel ? POINTER_FLAG_CANCELED : POINTER_FLAG_NONE);
@@ -49,6 +50,7 @@ void release(Pen& pen, bool cancel) {
         pen.device = nullptr;
     }
     pen.touching = false;
+    return pen.device != nullptr;
 }
 } // namespace
 
@@ -57,38 +59,46 @@ extern "C" bool mumudesk_pen_available() {
 }
 
 // Phase numbers are the PenEvent.Phase values in message.proto.
-extern "C" void mumudesk_pen_input(int32_t connection, int32_t phase,
+// Return 1 for the first injected contact, -1 on failure, 0 for no reply.
+extern "C" int32_t mumudesk_pen_input(int32_t connection, int32_t phase,
                                   int32_t x, int32_t y, uint32_t pressure,
                                   int32_t tilt_x, int32_t tilt_y,
-                                  bool eraser, bool barrel) {
-    if (!mumudesk_pen_available()) return;
+                                  bool eraser, bool barrel, uint64_t activation) {
+    if (!mumudesk_pen_available()) return phase == 1 ? -1 : 0;
     std::lock_guard<std::mutex> guard(pen_mutex);
     if (phase == 3 || phase == 4) {
         auto it = pens.find(connection);
-        if (it == pens.end()) return;
-        release(it->second, phase == 4);
+        if (it == pens.end()) return 0;
+        if (activation && activation != it->second.activation) return 0;
+        const bool released = release(it->second, phase == 4);
         if (phase == 4) {
             if (it->second.device) api.destroy(it->second.device);
             pens.erase(it);
         }
-        return;
+        return released || phase == 4 ? 0 : -1;
     }
-    if (phase != 1 && phase != 2) return;
-    if (phase == 2 && !pens.count(connection)) return;
+    if (phase != 1 && phase != 2) return 0;
+    if (phase == 2 && !pens.count(connection)) return 0;
     auto& pen = pens[connection];
     if (phase == 1 && pen.touching) release(pen, true);
-    if (phase == 2 && !pen.touching) return;
+    if (phase == 2 && (!pen.touching || activation != pen.activation)) return 0;
+    const bool first = !pen.device || activation != pen.activation;
     const int left = GetSystemMetrics(SM_XVIRTUALSCREEN);
     const int top = GetSystemMetrics(SM_YVIRTUALSCREEN);
     if (x < left || y < top ||
         x >= left + GetSystemMetrics(SM_CXVIRTUALSCREEN) ||
         y >= top + GetSystemMetrics(SM_CYVIRTUALSCREEN)) {
         release(pen, true);
-        return;
+        if (pen.device) api.destroy(pen.device);
+        pens.erase(connection);
+        return -1;
     }
     if (!pen.device) {
         pen.device = api.create(PT_PEN, 1, POINTER_FEEDBACK_NONE);
-        if (!pen.device) return;
+        if (!pen.device) {
+            pens.erase(connection);
+            return -1;
+        }
     }
     POINTER_TYPE_INFO data = {};
     data.type = PT_PEN;
@@ -106,9 +116,12 @@ extern "C" void mumudesk_pen_input(int32_t connection, int32_t phase,
     info.tiltY = tilt_y;
     if (api.send(pen.device, &data, 1)) {
         pen.touching = true;
+        pen.activation = activation;
         pen.last = data;
+        return first ? 1 : 0;
     } else {
         api.destroy(pen.device);
-        pen = {};
+        pens.erase(connection);
+        return -1;
     }
 }

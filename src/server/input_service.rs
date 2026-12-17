@@ -922,13 +922,13 @@ pub fn handle_pointer(evt: &PointerDeviceEvent, conn: i32) {
     {
         // having GUI, run main GUI thread, otherwise crash
         let evt = evt.clone();
-        QUEUE.exec_async(move || handle_pointer_(&evt, conn));
+        QUEUE.exec_async(move || { let _ = handle_pointer_(&evt, conn); });
         return;
     }
     #[cfg(windows)]
     crate::portable_service::client::handle_pointer(evt, conn);
     #[cfg(not(windows))]
-    handle_pointer_(evt, conn);
+    let _ = handle_pointer_(evt, conn);
 }
 
 pub fn fix_key_down_timeout_loop() {
@@ -1237,8 +1237,8 @@ extern "C" {
     fn mumudesk_pen_available() -> bool;
     fn mumudesk_pen_input(
         connection: i32, phase: i32, x: i32, y: i32, pressure: u32,
-        tilt_x: i32, tilt_y: i32, eraser: bool, barrel: bool,
-    );
+        tilt_x: i32, tilt_y: i32, eraser: bool, barrel: bool, activation: u64,
+    ) -> i32;
 }
 
 #[cfg(windows)]
@@ -1246,23 +1246,22 @@ pub fn supports_pen() -> bool {
     unsafe { mumudesk_pen_available() }
 }
 
-pub fn handle_pointer_(evt: &PointerDeviceEvent, conn: i32) {
-    if !active_mouse_(conn) {
-        return;
-    }
-
-    if EXITING.load(Ordering::SeqCst) {
-        return;
+pub fn handle_pointer_(evt: &PointerDeviceEvent, conn: i32) -> Option<(u64, bool)> {
+    if !active_mouse_(conn) || EXITING.load(Ordering::SeqCst) {
+        return None;
     }
 
     match &evt.union {
         #[cfg(windows)]
         Some(pointer_device_event::Union::PenEvent(pen)) => unsafe {
-            mumudesk_pen_input(
+            let result = mumudesk_pen_input(
                 conn, pen.phase.value(), pen.x, pen.y,
                 pen.pressure.min(1024), pen.tilt_x.clamp(-90, 90), pen.tilt_y.clamp(-90, 90),
-                pen.eraser, pen.barrel,
+                pen.eraser, pen.barrel, pen.activation,
             );
+            if result != 0 && pen.activation != 0 {
+                return Some((pen.activation, result == 1));
+            }
         },
         Some(TouchEvent(evt)) => match &evt.union {
             Some(ScaleUpdate(_scale_evt)) => {
@@ -1273,6 +1272,7 @@ pub fn handle_pointer_(evt: &PointerDeviceEvent, conn: i32) {
         },
         _ => {}
     }
+    None
 }
 
 pub fn handle_mouse_(
