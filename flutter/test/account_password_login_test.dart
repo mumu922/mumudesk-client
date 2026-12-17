@@ -13,6 +13,7 @@ import 'package:flutter_hbb/desktop/mumudesk/mumudesk_theme.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_vault_dialog.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
+import 'package:flutter_hbb/models/model.dart' as model show Display;
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/user_model.dart';
@@ -291,6 +292,34 @@ void main() {
     expect(device.read() == replacement, isTrue);
     expect(device.delete(), isTrue);
     expect(device.read() == null, isTrue);
+  }, skip: !isWindows);
+
+  testWidgets('A missing display stays distinct from a static desktop',
+      (tester) async {
+    final peer = gFFI.ffiModel;
+    final pi = peer.pi;
+    final monitor = gFFI.qualityMonitorModel;
+    final displays = pi.displays.toList();
+    final selected = pi.currentDisplay;
+    final waiting = peer.waitForFirstImage.value;
+    addTearDown(() {
+      monitor.clearFrameSample();
+      pi.displays.value = displays;
+      pi.currentDisplay = selected;
+      peer.waitForFirstImage.value = waiting;
+    });
+    peer.waitForFirstImage.value = false;
+    pi.displays.value = [model.Display(), model.Display()];
+    pi.currentDisplay = kAllDisplayValue;
+    monitor.updateQualityStatus({'speed': '0kB/s', 'fps': '{"0":0}'});
+    expect(monitor.currentDecodedFps, '0 —');
+    expect(monitor.decodedFpsFor(1), isNull);
+    monitor.updateQualityStatus({'speed': '12kB/s', 'fps': '{"0":0,"1":12}'});
+    expect(monitor.currentDecodedFps, '0 12');
+    pi.displays[1].x += 40;
+    expect(monitor.currentDecodedFps, '0 —');
+    await tester.pump(const Duration(seconds: 4));
+    expect(monitor.currentDecodedFps, isNull);
   }, skip: !isWindows);
 
   test('A skipped address book pull does not confirm a password refresh',

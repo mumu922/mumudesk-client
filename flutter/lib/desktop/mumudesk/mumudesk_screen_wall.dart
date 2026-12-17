@@ -4,10 +4,12 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_hbb/common.dart' show appName, isWindows;
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/model.dart';
+import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:get/get.dart';
 
 import 'mumudesk_theme.dart';
@@ -48,6 +50,8 @@ class MuMuScreenWall extends StatefulWidget {
 class _MuMuScreenWallState extends State<MuMuScreenWall> {
   int _columns = 0;
   late final Timer _attachments;
+  final _refreshClock = Stopwatch();
+  final _refreshing = <(FFI, int)>{};
 
   List<FFI?> _sessions() => widget.controller.state.value.tabs
       .map((tab) => tab.page)
@@ -60,15 +64,56 @@ class _MuMuScreenWallState extends State<MuMuScreenWall> {
     super.initState();
     // A tab can outlive its page's session or mount after the wall opens.
     var sessions = _sessions();
+    _refreshClock.start();
     _attachments = Timer.periodic(const Duration(seconds: 1), (_) {
       final current = _sessions();
       if (!listEquals(current, sessions)) setState(() => sessions = current);
+      if (_refreshClock.elapsed >= const Duration(seconds: 5)) {
+        _refreshClock.reset();
+        _refreshMissingDisplays();
+      }
     });
+  }
+
+  void _refreshMissingDisplays() {
+    if (!isWindows ||
+        appName != 'MuMuDesk' ||
+        !mounted ||
+        !widget.controller.showingScreenWall ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    for (final tab in widget.controller.state.value.tabs) {
+      final page = tab.page;
+      if (page is! RemotePage || page.previewBlocked) continue;
+      final ffi = page.attachedSession;
+      if (ffi == null || ffi.closed || ffi.ffiModel.direct == null) continue;
+      final pi = ffi.ffiModel.pi;
+      if (!pi.isSet.value) continue;
+      for (final display in _visibleDisplays(pi)) {
+        if (!_displayAvailable(ffi, display)) {
+          unawaited(_requestFrame(ffi, display));
+        }
+      }
+    }
+  }
+
+  Future<void> _requestFrame(FFI ffi, int display) async {
+    final key = (ffi, display);
+    if (!_refreshing.add(key)) return;
+    try {
+      await bind.sessionRefresh(sessionId: ffi.sessionId, display: display);
+    } catch (_) {
+      // A tab may have closed. Only a delivered frame can clear the placeholder.
+    } finally {
+      _refreshing.remove(key);
+    }
   }
 
   @override
   void dispose() {
     _attachments.cancel();
+    _refreshClock.stop();
     super.dispose();
   }
 
@@ -226,6 +271,7 @@ class _WallTile extends StatelessWidget {
                           builder: (_, __) => Obx(() {
                             final peer = ffi.ffiModel;
                             if (!peer.pi.isSet.value ||
+                                (isWindows && peer.direct == null) ||
                                 page.attachedSession != ffi ||
                                 peer.waitForFirstImage.value ||
                                 page.previewBlocked ||
@@ -271,13 +317,20 @@ class _WallTile extends StatelessWidget {
                         style: muMuText(fontSize: 13, color: Colors.white))),
                 if (ffi != null)
                   AnimatedBuilder(
-                    animation: ffi.qualityMonitorModel,
-                    builder: (_, __) {
+                    animation: Listenable.merge(
+                        [ffi.ffiModel, ffi.qualityMonitorModel]),
+                    builder: (_, __) => Obx(() {
+                      if (!ffi.ffiModel.pi.isSet.value ||
+                          page.attachedSession != ffi ||
+                          page.previewBlocked ||
+                          (isWindows && ffi.ffiModel.direct == null)) {
+                        return const SizedBox.shrink();
+                      }
                       final fps = ffi.qualityMonitorModel.currentDecodedFps;
                       final label = fps == null
                           ? ''
                           : fps == '0'
-                              ? '本秒无新帧'
+                              ? '采样 0 FPS'
                               : '$fps FPS';
                       return ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 86),
@@ -290,7 +343,7 @@ class _WallTile extends StatelessWidget {
                                   fontSize: 11, color: Colors.white70)),
                         ),
                       );
-                    },
+                    }),
                   ),
                 const Icon(Icons.open_in_full_rounded,
                     size: 14, color: Colors.white70),
@@ -309,25 +362,65 @@ class _WallTile extends StatelessWidget {
       );
 }
 
+Iterable<int> _visibleDisplays(PeerInfo pi) sync* {
+  for (var index = 0; index < pi.displays.length; index++) {
+    if (pi.currentDisplay == kAllDisplayValue || pi.currentDisplay == index) {
+      yield index;
+    }
+  }
+}
+
+bool _displayAvailable(FFI ffi, int display) {
+  if (ffi.closed || ffi.ffiModel.waitForFirstImage.value) return false;
+  if (isWindows && appName == 'MuMuDesk' &&
+      ffi.qualityMonitorModel.decodedFpsFor(display) == null) {
+    return false;
+  }
+  return ffi.imageModel.useTextureRender || ffi.ffiModel.pi.forceTextureRender
+      ? ffi.textureModel.getTextureId(display).value >= 0
+      : ffi.imageModel.image != null;
+}
+
+bool muMuPreviewComplete(FFI ffi) {
+  if (!isWindows || appName != 'MuMuDesk') {
+    return !ffi.closed && !ffi.ffiModel.waitForFirstImage.value;
+  }
+  if (ffi.ffiModel.direct == null) return false;
+  final displays = _visibleDisplays(ffi.ffiModel.pi);
+  return displays.isNotEmpty && displays.every((i) => _displayAvailable(ffi, i));
+}
+
 Widget muMuDisplayTextures(FFI ffi, Widget Function() waiting) {
   final peer = ffi.ffiModel;
   final rect = peer.rect;
   if (rect == null || rect.isEmpty) return waiting();
-  final displays = peer.pi.getCurDisplays();
   final layers = <Widget>[];
-  for (final (index, display) in displays.indexed) {
-    final current = peer.pi.currentDisplay;
-    final id = ffi.textureModel
-        .getTextureId(current == kAllDisplayValue ? index : current)
-        .value;
-    if (id < 0) continue;
+  for (final index in _visibleDisplays(peer.pi)) {
+    final display = peer.pi.displays[index];
+    if (display.width <= 0 || display.height <= 0) return waiting();
+    final ready = _displayAvailable(ffi, index);
+    if (!ready && !isWindows) continue;
     final scale = peer.isPeerLinux && display.scale > 0 ? display.scale : 1.0;
     layers.add(Positioned(
       left: display.x - rect.left,
       top: display.y - rect.top,
       width: display.width / scale,
       height: display.height / scale,
-      child: Texture(textureId: id, filterQuality: FilterQuality.low),
+      child: ready
+          ? Texture(
+              textureId: ffi.textureModel.getTextureId(index).value,
+              filterQuality: FilterQuality.low)
+          : ColoredBox(
+              color: MuMuPalette.forestDeep,
+              child: FractionallySizedBox(
+                widthFactor: .65,
+                heightFactor: .3,
+                child: FittedBox(
+                  child: Text('屏幕 ${index + 1} · 等待画面',
+                      style: const TextStyle(color: Colors.white70)),
+                ),
+              ),
+            ),
     ));
   }
   if (layers.isEmpty) return waiting();

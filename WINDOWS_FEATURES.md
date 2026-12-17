@@ -13,7 +13,7 @@
 | SSH | 已实现 | `desktop/mumudesk/mumudesk_tunnels.dart` | 调用 Windows OpenSSH，需对端服务和登录授权 |
 | RDP | 已实现 | `desktop/pages/port_forward_page.dart`、`port_forward.rs` | 系统远程桌面客户端及对端 RDP 权限 |
 | 端口映射 | 已实现 | `desktop/pages/port_forward_page.dart`、`port_forward.rs` | TCP 映射、端口占用、撤销和关闭清理 |
-| 屏幕墙 | 已实现 | `desktop/mumudesk/mumudesk_screen_wall.dart`、`client/io_loop.rs` | 同窗口已连接标签只读预览，逐屏解码统计、采样过期、切换和重连 |
+| 屏幕墙 | 已实现 | `desktop/mumudesk/mumudesk_screen_wall.dart`、`client/io_loop.rs` | 同窗口已授权标签只读预览，按窗口、屏幕核对采样。缺图时每屏最多每 5 秒刷新一次，退出停止。需实测切屏和重连 |
 | 多屏 | 已实现 | `desktop/widgets/remote_toolbar.dart` 的监视器菜单 | 单屏、全屏幕、分窗口及混合 DPI |
 | 画质模式 | 已实现 | `desktop/mumudesk/mumudesk_settings.dart`、`common/widgets/toolbar.dart` | 最佳、均衡、低延迟、自定义及回读 |
 | 真彩 | 已实现 | `common/widgets/toolbar.dart`、`server/video_service.rs` | 编解码双方支持时验证 4:4:4 及不兼容回退 |

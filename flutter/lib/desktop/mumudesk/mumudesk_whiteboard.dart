@@ -25,7 +25,7 @@ Future<void> showMuMuWhiteboard(
       page.previewBlocked ||
       frame == null ||
       frame.isEmpty ||
-      ffi.ffiModel.waitForFirstImage.value) {
+      !muMuPreviewComplete(ffi)) {
     showToast('请等待远程桌面画面就绪');
     return;
   }
@@ -86,7 +86,7 @@ class _WhiteboardState extends State<_Whiteboard> {
 
   bool get _ready =>
       peer.pi.isSet.value &&
-      !peer.waitForFirstImage.value &&
+      muMuPreviewComplete(ffi) &&
       !ffi.closed &&
       widget.page.attachedSession == ffi &&
       !widget.page.previewBlocked &&
@@ -328,7 +328,8 @@ class _WhiteboardState extends State<_Whiteboard> {
         child: Scaffold(
           backgroundColor: Colors.black,
           body: AnimatedBuilder(
-            animation: Listenable.merge([peer, ffi.imageModel]),
+            animation: Listenable.merge(
+                [peer, ffi.imageModel, ffi.qualityMonitorModel]),
             builder: (_, __) => Obx(() {
               final ready = _ready;
               final canShare = _canShare;

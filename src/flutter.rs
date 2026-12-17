@@ -516,6 +516,8 @@ impl VideoRenderer {
                     rgba.align() as _,
                 )
             };
+        } else if crate::mumudesk::is_windows_client() {
+            return false;
         }
         if info.notify_render_type != Some(RenderType::PixelBuffer) {
             info.notify_render_type = Some(RenderType::PixelBuffer);
@@ -541,6 +543,8 @@ impl VideoRenderer {
         }
         if let Some(func) = &self.on_texture_func {
             unsafe { func(info.gpu_output_ptr as _, texture) };
+        } else if crate::mumudesk::is_windows_client() {
+            return false;
         }
         if info.notify_render_type != Some(RenderType::Texture) {
             info.notify_render_type = Some(RenderType::Texture);
@@ -560,6 +564,35 @@ impl VideoRenderer {
 }
 
 impl SessionHandler {
+    #[cfg(windows)]
+    fn rendered_fps(
+        &self,
+        rates: &HashMap<usize, i32>,
+        texture: bool,
+    ) -> HashMap<usize, i32> {
+        if !texture && self.displays.len() <= 1 {
+            // The software path delivers RGBA directly to the widget.
+            return rates.clone();
+        }
+        let textures = self.renderer.map_display_sessions.read().unwrap();
+        let mut visible = HashMap::new();
+        for (&index, &rate) in rates {
+            let info = if self.renderer.is_support_multi_ui_session {
+                if !self.displays.is_empty() && !self.displays.contains(&index) {
+                    continue;
+                }
+                textures.get(&index)
+            } else {
+                // Older peers always use stream 0 even after a display switch.
+                textures.values().next()
+            };
+            if info.is_some_and(|info| info.notify_render_type.is_some()) {
+                visible.insert(index, rate);
+            }
+        }
+        visible
+    }
+
     pub fn on_waiting_for_image_dialog_show(&self) {
         self.renderer.reset_all_display_render_type();
         // rgba array render will notify every frame
@@ -728,28 +761,44 @@ impl InvokeUiSession for FlutterHandler {
     fn close_success(&self) {}
 
     fn update_quality_status(&self, status: QualityStatus) {
-        const NULL: String = String::new();
-        self.push_event(
-            "update_quality_status",
-            &[
-                ("speed", &status.speed.map_or(NULL, |it| it)),
-                (
-                    "fps",
-                    &serde_json::ser::to_string(&status.fps).unwrap_or(NULL.to_owned()),
-                ),
-                ("delay", &status.delay.map_or(NULL, |it| it.to_string())),
-                (
-                    "target_bitrate",
-                    &status.target_bitrate.map_or(NULL, |it| it.to_string()),
-                ),
-                (
-                    "codec_format",
-                    &status.codec_format.map_or(NULL, |it| it.to_string()),
-                ),
-                ("chroma", &status.chroma.map_or(NULL, |it| it.to_string())),
-            ],
-            &[],
-        );
+        let speed = status.speed.unwrap_or_default();
+        let delay = status.delay.map(|v| v.to_string()).unwrap_or_default();
+        let bitrate = status.target_bitrate.map(|v| v.to_string()).unwrap_or_default();
+        let codec = status.codec_format.map(|v| v.to_string()).unwrap_or_default();
+        let chroma = status.chroma.unwrap_or_default();
+        let send = |fps: &HashMap<usize, i32>, windows: &[&SessionID]| {
+            let rates = serde_json::to_string(fps).unwrap_or_default();
+            self.push_event_to(
+                "update_quality_status",
+                &[
+                    ("speed", &speed),
+                    ("fps", &rates),
+                    ("delay", &delay),
+                    ("target_bitrate", &bitrate),
+                    ("codec_format", &codec),
+                    ("chroma", &chroma),
+                ],
+                windows,
+            );
+        };
+        #[cfg(windows)]
+        if crate::mumudesk::is_windows_client() && !speed.is_empty() {
+            // Decode counters are shared; first texture delivery is window-local.
+            // Drop the handler lock before push_event_to takes its own read lock.
+            let texture = self.use_texture_render.load(Ordering::Relaxed);
+            let samples: Vec<_> = self
+                .session_handlers
+                .read()
+                .unwrap()
+                .iter()
+                .map(|(id, window)| (*id, window.rendered_fps(&status.fps, texture)))
+                .collect();
+            for (id, rates) in samples {
+                send(&rates, &[&id]);
+            }
+            return;
+        }
+        send(&status.fps, &[]);
     }
 
     fn set_connection_type(&self, is_secured: bool, direct: bool, stream_type: &str) {
@@ -2071,6 +2120,24 @@ pub fn session_send_pointer(session_id: SessionID, msg: String) {
 mod mumudesk_device_tests {
     use super::*;
     use hbb_common::tokio::sync::mpsc;
+
+    #[cfg(windows)]
+    #[test]
+    fn mumudesk_preview_keeps_static_frames_but_not_unrendered_or_reset_textures() {
+        let mut window = SessionHandler::default();
+        window.renderer.is_support_multi_ui_session = true;
+        window.displays = vec![0, 1];
+        let rates = HashMap::from([(0, 0), (1, 25)]);
+        for i in [0, 1] {
+            window.renderer.set_size(i, 800, 600);
+        }
+        assert!(window.rendered_fps(&rates, true).is_empty());
+        window.renderer.map_display_sessions.write().unwrap()
+            .get_mut(&0).unwrap().notify_render_type = Some(RenderType::PixelBuffer);
+        assert_eq!(window.rendered_fps(&rates, true), HashMap::from([(0, 0)]));
+        window.on_waiting_for_image_dialog_show();
+        assert!(window.rendered_fps(&rates, true).is_empty());
+    }
 
     #[test]
     fn stylus_preserves_negative_monitor_coordinates_and_limits_pressure() {

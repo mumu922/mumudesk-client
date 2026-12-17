@@ -1318,6 +1318,7 @@ class FfiModel with ChangeNotifier {
     if (isWindows && appName == 'MuMuDesk') {
       timerScreenshot?.cancel();
       timerScreenshot = null;
+      parent.target?.qualityMonitorModel.clearFrameSample();
       _direct = null;
       _secure = null;
       notifyListeners();
@@ -2004,6 +2005,9 @@ class FfiModel with ChangeNotifier {
   switchToNewDisplay(int display, SessionID sessionId, String peerId,
       {bool updateCursorPos = false}) {
     // no need to wait for the response
+    if (isWindows && appName == 'MuMuDesk' && pi.currentDisplay != display) {
+      parent.target?.qualityMonitorModel.clearFrameSample();
+    }
     pi.currentDisplay = display;
     updateCurDisplay(sessionId, updateCursorPos: updateCursorPos);
     try {
@@ -4132,19 +4136,69 @@ class QualityMonitorModel with ChangeNotifier {
   final _data = QualityMonitorData();
   Timer? _frameExpiry;
   int? _sampledDisplay;
+  final _samples = <int, (int, (double, double, int, int, double))>{};
+
+  static (double, double, int, int, double) _geometry(Display d) =>
+      (d.x, d.y, d.width, d.height, d.scale);
+
+  // A zero rate is a valid sample for an unchanged desktop. A missing entry
+  // means this window has not rendered that display, or its layout changed.
+  int? decodedFpsFor(int display) {
+    final ffi = parent.target;
+    if (ffi == null || ffi.closed || ffi.ffiModel.waitForFirstImage.value) {
+      return null;
+    }
+    final pi = ffi.ffiModel.pi;
+    final sample = _samples[display];
+    if (pi.currentDisplay != _sampledDisplay ||
+        sample == null ||
+        display < 0 ||
+        display >= pi.displays.length ||
+        sample.$2 != _geometry(pi.displays[display])) {
+      return null;
+    }
+    return sample.$1;
+  }
 
   String? get currentDecodedFps {
-    final ffi = parent.target;
-    if (!isWindows) return _data.fps;
-    if (ffi == null || ffi.closed || ffi.ffiModel.waitForFirstImage.value ||
-        ffi.ffiModel.pi.currentDisplay != _sampledDisplay) return null;
-    return _data.fps;
+    if (!isWindows || appName != 'MuMuDesk') return _data.fps;
+    final pi = parent.target?.ffiModel.pi;
+    if (pi == null) return null;
+    if (pi.currentDisplay != kAllDisplayValue) {
+      return decodedFpsFor(pi.currentDisplay)?.toString();
+    }
+    final rates = List.generate(pi.displays.length, decodedFpsFor);
+    if (!rates.any((rate) => rate != null)) return null;
+    return rates.map((rate) => rate?.toString() ?? '—').join(' ');
   }
 
   void clearFrameSample() {
     _frameExpiry?.cancel();
     _sampledDisplay = null;
+    _samples.clear();
     _data.fps = null;
+  }
+
+  void _sampleWindowsDisplays(PeerInfo pi, Map<String, dynamic> fps) {
+    clearFrameSample();
+    _sampledDisplay = pi.currentDisplay;
+    for (var index = 0; index < pi.displays.length; index++) {
+      if (pi.currentDisplay != kAllDisplayValue && pi.currentDisplay != index) {
+        continue;
+      }
+      final singleStream =
+          pi.currentDisplay != kAllDisplayValue && !pi.isSupportMultiDisplay;
+      final rate = fps[index.toString()] ?? (singleStream ? fps['0'] : null);
+      if (rate is int && rate >= 0) {
+        _samples[index] = (rate, _geometry(pi.displays[index]));
+      }
+    }
+    _data.fps = currentDecodedFps;
+    if (_samples.isEmpty) return;
+    _frameExpiry = Timer(const Duration(seconds: 4), () {
+      clearFrameSample();
+      if (parent.target?.closed == false) notifyListeners();
+    });
   }
 
   bool get show => _show;
@@ -4180,15 +4234,12 @@ class QualityMonitorModel with ChangeNotifier {
       if (evt.containsKey('fps') && (evt['fps'] as String).isNotEmpty) {
         final fps = jsonDecode(evt['fps']) as Map<String, dynamic>;
         final pi = parent.target?.ffiModel.pi;
-        if (isWindows && appName == 'MuMuDesk' && evt['speed'] != '') {
-          clearFrameSample();
-          _sampledDisplay = pi?.currentDisplay;
-          _frameExpiry = Timer(const Duration(seconds: 4), () {
-            clearFrameSample();
-            if (parent.target?.closed == false) notifyListeners();
-          });
-        }
-        if (pi != null) {
+        if (isWindows && appName == 'MuMuDesk') {
+          // Delay and codec-only events carry an empty speed and no FPS sample.
+          if (pi != null && evt['speed'] is String && evt['speed'].isNotEmpty) {
+            _sampleWindowsDisplays(pi, fps);
+          }
+        } else if (pi != null) {
           final currentDisplay = pi.currentDisplay;
           if (currentDisplay != kAllDisplayValue) {
             final fps2 = fps[currentDisplay.toString()];

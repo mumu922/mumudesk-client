@@ -412,13 +412,24 @@ impl<T: InvokeUiSession> Remote<T> {
                             speed = speed * 1000 / elapsed as usize;
                             let speed = format!("{:.2}kB/s", speed as f32 / 1024 as f32);
 
+                            #[cfg(windows)]
+                            let mut display_rates = crate::mumudesk::is_windows_client().then(HashMap::new);
                             let fps = self.video_threads.iter().map(|(k, v)| {
                                 // Take and reset together so a decoded frame cannot land
                                 // between the read and the subsequent counter reset.
                                 let count = std::mem::take(&mut *v.frame_count.write().unwrap());
+                                #[cfg(windows)]
+                                if let Some(rates) = &mut display_rates {
+                                    // A single decoded frame over 1001 ms must not be
+                                    // truncated to zero. Keep rate control unchanged.
+                                    let rate = (count as u128 * 1000 + elapsed / 2) / elapsed;
+                                    rates.insert(*k, rate.min(i32::MAX as u128) as i32);
+                                }
                                 (*k, (count as i32) * 1000 / elapsed as i32)
                             }).collect::<HashMap<usize, i32>>();
                             self.fps_control(direct, fps.clone(), &mut peer).await;
+                            #[cfg(windows)]
+                            let fps = display_rates.unwrap_or(fps);
                             let chroma = self.chroma.read().unwrap().clone();
                             let chroma = match chroma {
                                 Some(Chroma::I444) => "4:4:4",

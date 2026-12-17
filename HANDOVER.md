@@ -1,8 +1,14 @@
 # 沐木远控交接记录
 
-更新于 2026-12-17 15:05 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
+更新于 2026-12-17 15:16 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
 
 ## 当前交接与问题卡（优先于下文历史记录）
+
+### 2026-12-17 15:16 UTC　Windows 屏幕墙与白板
+
+- **最新范围。** 继续 Windows 其他核心功能。用户明确跳过录像，本轮未改录像。后续重点审查文件传输与断线时的实际结果，动下一项 Rust 核心前另行确认。只推 `main`，提交带 `[skip ci]`，功能补齐后统一测试、手动非发布打包。禁连业务服务、不发真实邮件、不改公钥、不发布，真机验收单不提前勾选。
+- **继 `4a4992f7d` 后的代码。** `src/flutter.rs` 按窗口筛选已经交给纹理渲染器的屏幕，未改协议或接口字段。`src/client/io_loop.rs` 只调整显示帧率的取整，原来的帧率控制不变。`flutter/lib/models/model.dart` 核对显示器索引、坐标、尺寸和缩放，采样 4 秒后失效。`flutter/lib/desktop/mumudesk/mumudesk_{screen_wall,whiteboard}.dart` 将缺图和静止画面分开，屏幕墙仅向本窗口已授权且未遮挡的缺图远控标签每屏最多每 5 秒请求一次刷新。退出停止，白板等画面齐全才允许标注。未加入网页、自动连接或后台截屏。
+- **编译与静态检查。** 新增 `src/flutter.rs` 和 `flutter/test/account_password_login_test.dart` 回归用例，未执行。Linux 默认路径和隔离 Windows GNU 的库及测试代码均通过编译检查，后者工具链已对齐 Rust 1.75.0。隔离 Dart 检查 0 错误、0 警告、56 条提示。仍使用临时桥接声明，仅证明这些目标的类型检查。按项目 SHA-512 核对 FFmpeg 7.1.1 并准备了头文件，但 `hwcodec` 在 Linux 构建脚本选用 Linux 源文件，交叉编译缺 `dlfcn.h`、`win.h` 和 `DirectXMath.h`。附加 `flutter,hwcodec,vram` 组合检查失败，需要 Windows MSVC 正式构建。尚无新包、校验值或双机实测。
 
 ### 2026-12-17 15:05 UTC　Windows 截图授权与同步结果
 
