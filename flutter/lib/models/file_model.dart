@@ -1366,6 +1366,23 @@ class JobController {
         currJobId = jobDetail['id'];
       }
     }
+    // Reconnect marks all saved jobs for auto-start, even those left paused.
+    // Only the transfer still running in this window may restart on its own.
+    JobProgress? restoring;
+    if (currJobId >= 0 && isWindows && appName == 'MuMuDesk') {
+      final index = getJob(currJobId);
+      if (index < 0) {
+        currJobId = -1;
+      } else {
+        restoring = jobTable[index];
+        if (restoring.type != JobType.transfer ||
+            restoring.isTerminalTransfer ||
+            restoring.isRemoteToLocal != isRemote ||
+            restoring.jobName != (isRemote ? remote : to)) {
+          return;
+        }
+      }
+    }
     if (currJobId < 0) {
       // If id is missing or invalid, disable auto-start and assign a new job id
       isAutoStart = false;
@@ -1394,7 +1411,11 @@ class JobController {
         ..state = JobState.paused;
       jobTable.add(jobProgress);
     }
-    registerTransferConflictBatch([currJobId]);
+    if (restoring == null || !hasTransferConflictJob(currJobId)) {
+      registerTransferConflictBatch([currJobId]);
+    }
+    final resume = isAutoStart &&
+        (restoring == null || restoring.state == JobState.inProgress);
     await bind.sessionAddJob(
       sessionId: sessionId,
       isRemote: isRemote,
@@ -1405,7 +1426,12 @@ class JobController {
       fileNum: fileNum,
     );
 
-    if (isAutoStart) {
+    // Cancellation, completion or closing the tab may race sessionAddJob.
+    if (resume &&
+        (restoring == null ||
+            (restoring.state == JobState.inProgress &&
+                jobTable.contains(restoring) &&
+                hasTransferConflictJob(currJobId)))) {
       await bind.sessionResumeJob(
           sessionId: sessionId, actId: currJobId, isRemote: isRemote);
     }

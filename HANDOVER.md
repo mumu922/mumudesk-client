@@ -45,6 +45,7 @@
 - **续传和收尾。** 两个方向的 `OffsetBlk` 是 32 位字节偏移。保留 0 至 4 GiB 减 1 字节，超过源文件或达到 4 GiB 时提示从头传，不截断偏移。普通大文件可从头传。发送端复用已打开的源文件，跳过一项仍让接收端校验并发布末项。A 上传等 B 回执，断线未确认不能当成成功。
 - **被控端记录。** `src/server/connection.rs` 处理便携进程直接读取，`src/ui_cm_interface.rs` 处理安装服务委托的读取及接收写入。都通过已有传输日志回报，清单失败、读写失败及断开保留原因。B 发送时协议没有 A 的落盘回执，日志只能确认本机发送步骤。未新增历史库、协议、IPC 字段或 FFI。`libs/base/src/fs/download_tests.rs` 和连接管理器模块已加用例，Windows 工作流已单列 `base` 文件测试。
 - **主控界面。** `flutter/lib/models/file_model.dart` 保留最后一次实报字节数，完成、失败、取消或跳过后不再接受迟到的进度、目录、成功或错误事件。空文件要等结束回执，只有明确跳过才显示跳过。`flutter/lib/desktop/pages/file_manager_page.dart` 在收齐字节时等待结果，失败展示原因，取消保留记录，可再移除。
+- **断线重连，待统一测试。** `flutter/lib/models/file_model.dart` 只自动恢复当前窗口仍在传输且编号、方向和源路径匹配的任务。已暂停的继续暂停，缺少对应记录时按新会话恢复为暂停，已经完成、取消或失败的记录不再启动。异步注册期间再次检查取消和关闭，回归用例在 `flutter/test/file_model_test.dart`。
 - **被控界面。** `flutter/lib/models/cm_file_model.dart` 和 `flutter/lib/desktop/pages/server_page.dart` 按连接、方向及任务号匹配会话内记录。收到明确结果才结束。只读完源文件时不声称对端已保存。`flutter/test/file_model_test.dart` 覆盖终态后迟到的消息、空文件和会话隔离。
 - **验证边界。** 两页均使用真实 Flutter 组件注入离线事件渲染。截图确认只覆盖显示效果。隔离回环、Windows 单机冒烟和双机验收分别记录。未改录像、HDR、服务端或协议。
 

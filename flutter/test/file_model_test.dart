@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter_hbb/common.dart' show gFFI, initGlobalFFI, isTest;
+import 'package:flutter_hbb/common.dart'
+    show gFFI, initGlobalFFI, isTest, isWindows;
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/file_model.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_test/flutter_test.dart' hide isWindows;
 import 'package:uuid/uuid.dart';
 
 final _sessionId = UuidValue('00000000-0000-0000-0000-000000000000');
@@ -66,6 +67,31 @@ class _FileBinding extends Fake implements RustdeskImpl {
   @override
   Future<void> sessionCancelJob(
       {required UuidValue sessionId, required int actId, dynamic hint}) async {}
+
+  @override
+  String mainGetAppNameSync({dynamic hint}) => 'MuMuDesk';
+
+  final resumed = <int>[];
+  @override
+  Future<void> sessionAddJob({
+    required UuidValue sessionId,
+    required int actId,
+    required String path,
+    required String to,
+    required int fileNum,
+    required bool includeHidden,
+    required bool isRemote,
+    dynamic hint,
+  }) async {}
+
+  @override
+  Future<void> sessionResumeJob({
+    required UuidValue sessionId,
+    required int actId,
+    required bool isRemote,
+    dynamic hint,
+  }) async =>
+      resumed.add(actId);
 
   int _jobId = 0;
   final emptyDirsDispatch = Completer<void>();
@@ -170,6 +196,35 @@ void main() {
       }
     }
   });
+
+  test('reconnect resumes only a matching active transfer', () async {
+    final binding = _FileBinding();
+    platformFFI.setBindingForTesting(binding);
+    final model = JobController(() => _sessionId, () => null);
+    for (final download in [false, true]) {
+      final job = JobProgress()
+        ..type = JobType.transfer
+        ..id = download ? 11 : 12
+        ..jobName = download ? 'remote' : 'local'
+        ..isRemoteToLocal = download
+        ..state = JobState.paused;
+      model.jobTable.add(job);
+      final event = {
+        'value': '{"id":${job.id},"remote":"remote","to":"local","file_num":0,'
+            '"show_hidden":false,"is_remote":$download,"auto_start":true}'
+      };
+      await model.loadLastJob(event);
+      expect(job.state, JobState.paused);
+      job.state = JobState.inProgress;
+      await model.loadLastJob(event);
+      final pending = model.loadLastJob(event);
+      await model.cancelJob(job.id);
+      await pending;
+      await model.loadLastJob(event);
+      expect(job.err, 'cancel');
+    }
+    expect(binding.resumed, [12, 11]);
+  }, skip: !isWindows);
 
   test('an empty file needs a result and is distinct from an explicit skip',
       () async {
