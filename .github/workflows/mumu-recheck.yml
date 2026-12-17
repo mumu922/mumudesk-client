@@ -32,7 +32,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable VM required' }
           $app = Join-Path $env:ProgramFiles 'MuMuDesk/MuMuDesk.exe'
-          $history = Join-Path $env:APPDATA 'MuMuDesk/config/connection-history'
+          $root = Join-Path $env:APPDATA 'MuMuDesk'
           $logs = Join-Path $env:APPDATA 'MuMuDesk/log'
           $block = New-NetFirewallRule -DisplayName 'Loopback test ingress isolation' -Direction Inbound -Action Block -Protocol TCP -LocalPort 21118 -Profile Any
           if ($block.Enabled -ne 'True') { throw 'Missing inbound block' }
@@ -58,18 +58,23 @@ jobs:
             foreach ($kind in 'desktop','file') {
               $mode = if ($kind -eq 'desktop') { '--connect' } else { '--file-transfer' }
               Start-Process -FilePath $app -WindowStyle Hidden -ArgumentList $mode,'127.0.0.1:21118','--password',$secret
-              $deadline = (Get-Date).AddSeconds(40)
+              $deadline = (Get-Date).AddSeconds(22)
               do {
                 Start-Sleep -Seconds 2
-                foreach ($item in (Get-ChildItem -LiteralPath $history -Filter '*.open' -File -ErrorAction SilentlyContinue)) {
+                foreach ($item in (Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Directory.Name -eq 'connection-history' })) {
                   $row = Get-Content -LiteralPath $item.FullName -Raw | ConvertFrom-Json
-                  if (!$row.incoming -and $row.kind -eq $kind -and $row.direct -eq $true) { $report[$kind] = $true }
+                  Write-Host "History dir=$($item.Directory.Parent.Name) type=$($row.kind) incoming=$($row.incoming) direct=$($row.direct) open=$($item.Extension -eq '.open')"
+                  if (!$row.incoming -and $row.kind -eq $kind -and $row.direct -eq $true -and $item.Extension -eq '.open') { $report[$kind] = $true }
                 }
                 $lines = Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch 'Received first video frame' -Quiet
                 if ($lines) { $report.firstFrame = $true }
               } until (($report[$kind] -and ($kind -eq 'file' -or $report.firstFrame)) -or (Get-Date) -gt $deadline)
             }
           } finally {
+            foreach ($pattern in 'Cannot save local session history','direct access from','peer info supported_encoding','Received first video frame','decode first frame failed','Wrong Password') {
+              $n = @(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch $pattern).Count
+              Write-Host "Sample $pattern = $n"
+            }
             Set-TestOption 'direct-server' 'N'
             Start-Sleep -Seconds 3
             $report.listenerClosed = !(Get-NetTCPConnection -LocalPort 21118 -State Listen -ErrorAction SilentlyContinue)
