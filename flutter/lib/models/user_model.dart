@@ -31,6 +31,7 @@ class UserModel {
   // connectivity failure; netWorkErrorWidget hides the network tip then.
   final RxBool networkErrorFromServer = false.obs;
   bool get isLogin => userName.isNotEmpty;
+  bool get _windowsAccount => isWindows && appName == 'MuMuDesk';
   String get displayNameOrUserName =>
       displayName.value.trim().isEmpty ? userName.value : displayName.value;
   String get accountLabelWithHandle {
@@ -64,6 +65,10 @@ class UserModel {
     final token = bind.mainGetLocalOption(key: 'access_token');
     if (token == '') {
       _accountReporter.stop();
+      if (_windowsAccount && isLogin) {
+        await reset(resetOther: true);
+        return;
+      }
       await updateOtherModels();
       return;
     }
@@ -85,6 +90,7 @@ class UserModel {
             },
             body: json.encode(body));
       } catch (e) {
+        if (_windowsAccount && bind.mainGetLocalOption(key: 'access_token') != token) return;
         networkError.value = e.toString();
         rethrow;
       }
@@ -92,7 +98,7 @@ class UserModel {
       if (bind.mainGetLocalOption(key: 'access_token') != token) return;
       final status = response.statusCode;
       if (status == 401 || status == 400) {
-        reset(resetOther: status == 401);
+        await reset(resetOther: _windowsAccount || status == 401);
         return;
       }
       if (status != 200) throw RequestException(status, '账号信息获取失败');
@@ -107,6 +113,13 @@ class UserModel {
       }
 
       final user = UserPayload.fromJson(data);
+      if (_windowsAccount) {
+        if (user.status != UserStatus.kNormal) {
+          await reset(resetOther: true);
+          return;
+        }
+        if (user.name.trim().isEmpty) throw RequestException(200, '账号信息不完整');
+      }
       _parseAndUpdateUser(user);
       if (bind.mainGetLocalOption(key: 'access_token') == token) {
         startAccountReporting();
@@ -122,7 +135,9 @@ class UserModel {
       }
     } finally {
       refreshingUser = false;
-      await updateOtherModels();
+      if (!_windowsAccount || bind.mainGetLocalOption(key: 'access_token') == token) {
+        await updateOtherModels();
+      }
     }
   }
 
@@ -161,14 +176,56 @@ class UserModel {
     displayName.value = '';
     avatar.value = '';
     email.value = '';
+    isAdmin.value = false;
   }
 
-  _parseAndUpdateUser(UserPayload user) {
-    userName.value = user.name;
+  void _publishUser(UserPayload user) {
     displayName.value = user.displayName;
     avatar.value = user.avatar;
     email.value = user.email;
     isAdmin.value = user.isAdmin;
+    userName.value = user.name;
+  }
+
+  static UserPayload requireActiveAccount(LoginResponse response) {
+    final token = response.access_token;
+    final user = response.user;
+    if (response.type != HttpType.kAuthResTypeToken ||
+        token == null || token.trim().isEmpty || token.trim() != token ||
+        user == null || user.name.trim().isEmpty) {
+      throw RequestException(0, '服务器未返回完整的账号和登录凭据');
+    }
+    if (user.status != UserStatus.kNormal) {
+      throw RequestException(0, '账号未启用或尚未完成验证');
+    }
+    return user;
+  }
+
+  Future<void> acceptWindowsLogin(LoginResponse response, {required bool remember}) async {
+    final user = requireActiveAccount(response);
+    final token = response.access_token!;
+    final info = jsonEncode(user);
+    if (bind.mainGetLocalOption(key: 'access_token').isNotEmpty) {
+      throw RequestException(0, '当前登录已变化，请刷新账号信息');
+    }
+    await bind.mainSetCommon(key: 'mumudesk-account-session', value: jsonEncode({
+      'token': token,
+      'user': info,
+      'remember': remember,
+    }));
+    final temporary = bind.mainGetLocalOption(key: 'mumudesk-temporary-login') == 'Y';
+    if (bind.mainGetLocalOption(key: 'access_token') != token ||
+        bind.mainGetLocalOption(key: 'user_info') != info ||
+        temporary == remember) {
+      throw RequestException(0, '未能确认本机登录状态，请检查配置目录或重试');
+    }
+    networkError.value = '';
+    networkErrorFromServer.value = false;
+    _publishUser(user);
+  }
+
+  _parseAndUpdateUser(UserPayload user) {
+    _publishUser(user);
     bind.mainSetLocalOption(key: 'user_info', value: jsonEncode(user));
     if (isWeb) {
       // ugly here, tmp solution
@@ -208,8 +265,15 @@ class UserModel {
   }
 
   /// throw [RequestException]
-  Future<LoginResponse> login(LoginRequest loginRequest) async {
+  Future<LoginResponse> login(LoginRequest loginRequest, {bool deferAccountUpdate = false}) async {
     final url = await bind.mainGetApiServer();
+    if (_windowsAccount) {
+      final server = Uri.parse(url);
+      if (server.scheme != 'https' &&
+          !(server.scheme == 'http' && server.host == '127.0.0.1')) {
+        throw RequestException(0, '登录需要 HTTPS 连接');
+      }
+    }
     final resp = await http.post(Uri.parse('$url/api/login'),
         body: jsonEncode(loginRequest.toJson()));
 
@@ -231,6 +295,7 @@ class UserModel {
       throw RequestException(0, body['error']);
     }
 
+    if (deferAccountUpdate) return LoginResponse.fromJson(body);
     return getLoginResponseFromAuthBody(body);
   }
 

@@ -3876,9 +3876,7 @@ impl LoginConfigHandler {
         };
         let mut avatar = get_builtin_option(keys::OPTION_AVATAR);
         if avatar.is_empty() {
-            avatar = serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option(
-                "user_info",
-            ))
+            avatar = serde_json::from_str::<serde_json::Value>(&crate::get_local_option("user_info"))
             .ok()
             .and_then(|x| {
                 x.get("avatar")
@@ -3891,7 +3889,7 @@ impl LoginConfigHandler {
         let mut display_name = get_builtin_option(keys::OPTION_DISPLAY_NAME);
         if display_name.is_empty() {
             display_name =
-                serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option("user_info"))
+                serde_json::from_str::<serde_json::Value>(&crate::get_local_option("user_info"))
                     .map(|x| {
                         x.get("display_name")
                             .and_then(|x| x.as_str())
@@ -4888,7 +4886,7 @@ pub async fn handle_hash(
 
 #[inline]
 fn try_get_password_from_personal_ab(lc: Arc<RwLock<LoginConfigHandler>>, password: &mut Vec<u8>) {
-    let access_token = LocalConfig::get_option("access_token");
+    let access_token = crate::get_local_option("access_token");
     let ab = config::Ab::load();
     if !access_token.is_empty() && access_token == ab.access_token {
         let id = lc.read().unwrap().id.clone();

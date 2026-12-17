@@ -110,7 +110,7 @@ class _MuMuRelaySwitchState extends State<MuMuRelaySwitch> {
 
   Future<bool> _confirmReconnect(FFI session, bool relay) async {
     var note = '';
-    if (!relay) {
+    if (isWindows && !relay) {
       if (await bind.mainGetProxyStatus()) {
         note = '当前配置了代理，关闭设备强制中转后仍会使用中转。';
       } else if (mainGetBoolOptionSync(kOptionAllowWebSocket)) {

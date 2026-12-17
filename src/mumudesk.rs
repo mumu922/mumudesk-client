@@ -2,6 +2,8 @@ use base::config::keys;
 use hbb_common::config;
 
 #[cfg(any(all(windows, feature = "flutter"), test))]
+pub(crate) mod account;
+#[cfg(any(all(windows, feature = "flutter"), test))]
 pub(crate) mod history;
 
 pub const NAME: &str = "MuMuDesk";

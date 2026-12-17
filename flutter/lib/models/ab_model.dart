@@ -103,13 +103,19 @@ class AbModel {
   reset() async {
     print("reset ab model");
     passwordSync.error.value = null;
-    if (isWindows && appName == 'MuMuDesk') peersModel.clearMuMuPresence();
+    final windows = isWindows && appName == 'MuMuDesk';
+    if (windows) {
+      _accountGeneration++;
+      _pulling = false;
+      peersModel.clearMuMuPresence();
+    }
     addressbooks.clear();
     _currentName.value = '';
     _listPullError.value = '';
     _pulledOnce = false;
-    await bind.mainClearAb();
     listInitialized = false;
+    if (windows) _refreshTab();
+    await bind.mainClearAb();
   }
 
   void clearPullErrors() {
@@ -123,6 +129,9 @@ class AbModel {
   /// If `force` is `ForcePullAb.listAndCurrent`, the function will pull the list of address books, current address book, and try initialize personal address book.
   /// If `force` is `ForcePullAb.current`, the function will only pull the current address book.
   /// If `quiet` is true, the function will not display any notifications or errors.
+  // In-flight responses from a signed-out account must not populate the
+  // next account or reset its loading state.
+  int _accountGeneration = 0;
   var _pulling = false;
   bool get pulling => _pulling;
   Future<void> pullAb(
@@ -134,6 +143,7 @@ class AbModel {
     if (force == null && _pulledOnce) {
       return;
     }
+    final generation = _accountGeneration;
     _pulling = true;
     if (!quiet) {
       _listPullError.value = '';
@@ -141,14 +151,20 @@ class AbModel {
     }
     try {
       await _pullAb(force: force, quiet: quiet);
-      _refreshTab();
-    } catch (_) {}
+      if (generation == _accountGeneration) _refreshTab();
+    } catch (error) {
+      if (generation == _accountGeneration && isWindows && appName == 'MuMuDesk') {
+        _setListPullError(error, quiet: quiet);
+      }
+    }
+    if (generation != _accountGeneration) return;
     _pulling = false;
     _pulledOnce = true;
   }
 
   Future<void> _pullAb(
       {required ForcePullAb? force, required bool quiet}) async {
+    final generation = _accountGeneration;
     if (force == null && listInitialized && current.initialized) return;
     debugPrint("pullAb, force: $force, quiet: $quiet");
     if (!listInitialized || force == ForcePullAb.listAndCurrent) {
@@ -159,6 +175,7 @@ class AbModel {
         if (!await _getPersonalAbGuid(quiet: quiet)) {
           return;
         }
+        if (generation != _accountGeneration) return;
         legacyMode.value = _personalAbGuid == null;
         if (!legacyMode.value && _maxPeerOneAb == 0) {
           await _getAbSettings(quiet: quiet);
@@ -204,6 +221,7 @@ class AbModel {
         }
         // pull current address book
         await current.pullAb(quiet: quiet);
+        if (generation != _accountGeneration) return;
         // try initialize personal address book
         if (!current.isPersonal()) {
           final personalAb = addressbooks[_personalAddressBookName];
@@ -223,6 +241,7 @@ class AbModel {
         debugPrint("pull current Ab error: $e");
       }
     }
+    if (generation != _accountGeneration) return;
     _callbackPeerUpdate();
     if (listInitialized && current.initialized) {
       _saveCache();
@@ -631,6 +650,9 @@ class AbModel {
 
 // #region cache
   _saveCache() {
+    if (isWindows && appName == 'MuMuDesk' &&
+        (bind.mainGetLocalOption(key: 'mumudesk-temporary-login') == 'Y' ||
+         bind.mainGetLocalOption(key: 'access_token').isEmpty)) return;
     try {
       var ab_entries = _serializeCache();
       Map<String, dynamic> m = <String, dynamic>{
@@ -1100,10 +1122,10 @@ class LegacyAb extends BaseAb {
             '${translate('pull_ab_failed_tip')}: ${translate(err.toString())}';
       }
     } finally {
-      if (pullError.isNotEmpty) {
-        if (statusCode == 401) {
-          gFFI.userModel.reset(resetOther: true);
-        }
+      if (statusCode == 401 &&
+          (pullError.isNotEmpty || (isWindows && _isMuMuDesk)) &&
+          authHeaders['Authorization'] == getHttpHeaders()['Authorization']) {
+        await gFFI.userModel.reset(resetOther: true);
       }
     }
     return ret;

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart' hide Dialog;
+import 'package:flutter_hbb/common/hbbs/hbbs.dart';
 import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_account.dart';
@@ -13,6 +14,7 @@ import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_hbb/models/user_model.dart';
 import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
 import 'package:flutter_test/flutter_test.dart' hide isWindows;
 import 'package:uuid/uuid.dart';
@@ -59,6 +61,24 @@ class _Binding extends Fake implements RustdeskImpl {
       required String value,
       dynamic hint}) async {
     peerOptions[(id, key)] = value;
+  }
+
+  @override
+  Future<bool> mainGetProxyStatus({dynamic hint}) async => false;
+
+  @override
+  String mainGetOptionSync({required String key, dynamic hint}) => '';
+
+  @override
+  String? sessionGetCommonSync({
+    required UuidValue sessionId,
+    required String key,
+    required String param,
+    dynamic hint,
+  }) {
+    if (key != 'mumudesk-relay-reconnect') return null;
+    reconnects.add(param == 'Y');
+    return 'started';
   }
 
   @override
@@ -205,6 +225,17 @@ void main() {
     addTearDown(gFFI.dialogManager.dismissAll);
     await tester.pumpAndSettle();
   }
+
+  test('Windows login rejects incomplete and disabled accounts', () {
+    final response = LoginResponse(type: HttpType.kAuthResTypeToken, access_token: 'example');
+    expect(() => UserModel.requireActiveAccount(response), throwsA(isA<RequestException>()));
+    response.user = UserPayload.fromJson({'name': 'account', 'status': 0});
+    expect(() => UserModel.requireActiveAccount(response), throwsA(isA<RequestException>()));
+    response.user = UserPayload.fromJson({'name': 'account', 'status': 1});
+    expect(UserModel.requireActiveAccount(response).name, 'account');
+    response.access_token = '';
+    expect(() => UserModel.requireActiveAccount(response), throwsA(isA<RequestException>()));
+  });
 
   test('MuMuDesk syncs only IDs and aliases and keeps remembered hashes local',
       () async {

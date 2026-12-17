@@ -22,6 +22,7 @@ class GroupModel {
   var initialized = false;
   var _cacheLoadOnceFlag = false;
   var _statusCode = 200;
+  int _accountGeneration = 0;
 
   final Map<String, VoidCallback> _peerIdUpdateListeners = {};
 
@@ -45,12 +46,15 @@ class GroupModel {
       groupLoading.value = true;
       groupLoadError.value = "";
     }
+    final generation = _accountGeneration;
     try {
-      await _pull();
+      await _pull(generation);
+      if (generation != _accountGeneration) return;
       _tryHandlePullError();
     } catch (e) {
       print("pull accessibles error: $e");
     }
+    if (generation != _accountGeneration) return;
     groupLoading.value = false;
     initialized = true;
     platformFFI.tryHandle({'name': LoadEvent.group});
@@ -61,21 +65,24 @@ class GroupModel {
     }
   }
 
-  Future<void> _pull() async {
+  Future<void> _pull(int generation) async {
     List<DeviceGroupPayload> tmpDeviceGroups = List.empty(growable: true);
     if (!await _getDeviceGroups(tmpDeviceGroups)) {
       // old hbbs doesn't support this api
       // return;
     }
+    if (generation != _accountGeneration) return;
     tmpDeviceGroups.sort((a, b) => a.name.compareTo(b.name));
     List<UserPayload> tmpUsers = List.empty(growable: true);
     if (!await _getUsers(tmpUsers)) {
       return;
     }
+    if (generation != _accountGeneration) return;
     List<Peer> tmpPeers = List.empty(growable: true);
     if (!await _getPeers(tmpPeers)) {
       return;
     }
+    if (generation != _accountGeneration) return;
     deviceGroups.value = tmpDeviceGroups;
     // me first
     var index = tmpUsers
@@ -102,6 +109,7 @@ class GroupModel {
 
   Future<bool> _getDeviceGroups(
       List<DeviceGroupPayload> tmpDeviceGroups) async {
+    final generation = _accountGeneration;
     final api = "${await bind.mainGetApiServer()}/api/device-group/accessible";
     try {
       var uri0 = Uri.parse(api);
@@ -119,7 +127,9 @@ class GroupModel {
               'current': current.toString(),
               'pageSize': pageSize.toString(),
             });
+        if (generation != _accountGeneration) return false;
         final resp = await http.get(uri, headers: getHttpHeaders());
+        if (generation != _accountGeneration) return false;
         _statusCode = resp.statusCode;
         Map<String, dynamic> json =
             _jsonDecodeResp(decode_http_response(resp), resp.statusCode);
@@ -149,6 +159,7 @@ class GroupModel {
       } while (current * pageSize < total);
       return true;
     } catch (err) {
+      if (generation != _accountGeneration) return false;
       debugPrint('get accessible device groups: $err');
       // old hbbs doesn't support this api
       // groupLoadError.value =
@@ -158,6 +169,7 @@ class GroupModel {
   }
 
   Future<bool> _getUsers(List<UserPayload> tmpUsers) async {
+    final generation = _accountGeneration;
     final api = "${await bind.mainGetApiServer()}/api/users";
     try {
       var uri0 = Uri.parse(api);
@@ -177,7 +189,9 @@ class GroupModel {
               'accessible': '',
               'status': '1',
             });
+        if (generation != _accountGeneration) return false;
         final resp = await http.get(uri, headers: getHttpHeaders());
+        if (generation != _accountGeneration) return false;
         _statusCode = resp.statusCode;
         Map<String, dynamic> json =
             _jsonDecodeResp(decode_http_response(resp), resp.statusCode);
@@ -214,6 +228,7 @@ class GroupModel {
       } while (current * pageSize < total);
       return true;
     } catch (err) {
+      if (generation != _accountGeneration) return false;
       debugPrint('get accessible users: $err');
       groupLoadError.value =
           '${translate('pull_group_failed_tip')}: ${translate(err.toString())}';
@@ -222,6 +237,7 @@ class GroupModel {
   }
 
   Future<bool> _getPeers(List<Peer> tmpPeers) async {
+    final generation = _accountGeneration;
     try {
       final api = "${await bind.mainGetApiServer()}/api/peers";
       var uri0 = Uri.parse(api);
@@ -242,7 +258,9 @@ class GroupModel {
             path: uri0.path,
             port: uri0.port,
             queryParameters: queryParameters);
+        if (generation != _accountGeneration) return false;
         final resp = await http.get(uri, headers: getHttpHeaders());
+        if (generation != _accountGeneration) return false;
         _statusCode = resp.statusCode;
 
         Map<String, dynamic> json =
@@ -274,6 +292,7 @@ class GroupModel {
       } while (current * pageSize < total);
       return true;
     } catch (err) {
+      if (generation != _accountGeneration) return false;
       debugPrint('get accessible peers: $err');
       groupLoadError.value =
           '${translate('pull_group_failed_tip')}: ${translate(err.toString())}';
@@ -295,6 +314,9 @@ class GroupModel {
   }
 
   void _saveCache() {
+    if (isWindows && appName == 'MuMuDesk' &&
+        (bind.mainGetLocalOption(key: 'mumudesk-temporary-login') == 'Y' ||
+         bind.mainGetLocalOption(key: 'access_token').isEmpty)) return;
     try {
       final map = (<String, dynamic>{
         "access_token": bind.mainGetLocalOption(key: 'access_token'),
@@ -343,6 +365,11 @@ class GroupModel {
   }
 
   reset() async {
+    if (isWindows && appName == 'MuMuDesk') {
+      _accountGeneration++;
+      _statusCode = 200;
+      groupLoading.value = false;
+    }
     initialized = false;
     groupLoadError.value = '';
     deviceGroups.clear();

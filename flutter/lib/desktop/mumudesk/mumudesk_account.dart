@@ -135,19 +135,29 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
   }
 
   Future<void> _finishLogin(LoginResponse resp) async {
-    if (resp.access_token == null || resp.access_token!.isEmpty) {
-      if (mounted) {
-        setState(() => _error = '登录失败：服务器未返回登录凭据');
+    if (isWindows && appName == 'MuMuDesk') {
+      await gFFI.userModel.acceptWindowsLogin(resp, remember: _remember);
+    } else {
+      if (resp.access_token == null || resp.access_token!.isEmpty) {
+        throw RequestException(0, '服务器未返回登录凭据');
       }
+      await bind.mainSetLocalOption(key: 'access_token', value: resp.access_token!);
+      await bind.mainSetLocalOption(key: 'user_info', value: jsonEncode(resp.user ?? {}));
+    }
+    gFFI.userModel.startAccountReporting();
+    var synced = true;
+    try {
+      await UserModel.updateOtherModels();
+      synced = gFFI.abModel.abPullError.value.isEmpty;
+    } catch (_) {
+      synced = false;
+    }
+    if (!mounted) return;
+    if (bind.mainGetLocalOption(key: 'access_token') != resp.access_token ||
+        !gFFI.userModel.isLogin) {
+      setState(() => _error = '登录状态已变化，请重新登录');
       return;
     }
-    await bind.mainSetLocalOption(
-        key: 'access_token', value: resp.access_token!);
-    await bind.mainSetLocalOption(
-        key: 'user_info', value: jsonEncode(resp.user ?? {}));
-    gFFI.userModel.startAccountReporting();
-    await UserModel.updateOtherModels();
-    if (!mounted) return;
     _passwordController.clear();
     _codeController.clear();
     setState(() {
@@ -157,7 +167,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
       _busy = false;
     });
     _refreshOnlineStates();
-    showToast('登录成功');
+    showToast(synced ? '登录成功' : '已登录，地址簿同步未完成，请刷新设备列表');
   }
 
   Future<void> _submitCredentials() async {
@@ -185,7 +195,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
         uuid: await bind.mainGetUuid(),
         autoLogin: _remember,
         type: HttpType.kAuthReqTypeAccount,
-      ));
+      ), deferAccountUpdate: isWindows && appName == 'MuMuDesk');
       if (!mounted) return;
       if (resp.type == HttpType.kAuthResTypeToken) {
         await _finishLogin(resp);
@@ -242,7 +252,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
         uuid: await bind.mainGetUuid(),
         autoLogin: _remember,
         type: HttpType.kAuthReqTypeEmailCode,
-      ));
+      ), deferAccountUpdate: isWindows && appName == 'MuMuDesk');
       if (!mounted) return;
       if (resp.type == HttpType.kAuthResTypeToken) {
         await _finishLogin(resp);
