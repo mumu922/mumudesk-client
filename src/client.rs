@@ -5506,26 +5506,21 @@ pub mod peer_online {
         config::{Config, CONNECT_TIMEOUT, READ_TIMEOUT},
         log,
         rendezvous_proto::*,
-        sleep,
         socket_client::connect_tcp,
         ResultType, Stream,
     };
 
-    pub async fn query_online_states<F: FnOnce(Vec<String>, Vec<String>)>(ids: Vec<String>, f: F) {
-        let test = false;
-        if test {
-            sleep(1.5).await;
-            let mut onlines = ids;
-            let offlines = onlines.drain((onlines.len() / 2)..).collect();
-            f(onlines, offlines)
-        } else {
-            let query_timeout = std::time::Duration::from_millis(3_000);
-            match query_online_states_(&ids, query_timeout).await {
-                Ok((onlines, offlines)) => {
-                    f(onlines, offlines);
-                }
-                Err(e) => {
-                    log::debug!("query onlines, {}", &e);
+    pub async fn query_online_states<F: FnOnce(Vec<String>, Vec<String>, Vec<String>)>(
+        ids: Vec<String>,
+        f: F,
+    ) {
+        let query_timeout = std::time::Duration::from_millis(3_000);
+        match query_online_states_(&ids, query_timeout).await {
+            Ok((online, offline)) => f(online, offline, Vec::new()),
+            Err(e) => {
+                log::debug!("query onlines, {e}");
+                if crate::mumudesk::is_windows_client() {
+                    f(Vec::new(), Vec::new(), ids);
                 }
             }
         }
@@ -5560,6 +5555,9 @@ pub mod peer_online {
         let mut socket = match create_online_stream().await {
             Ok(s) => s,
             Err(e) => {
+                if crate::mumudesk::is_windows_client() {
+                    return Err(e);
+                }
                 log::debug!("Failed to create peers online stream, {e}");
                 return Ok((vec![], ids.clone()));
             }
@@ -5569,6 +5567,9 @@ pub mod peer_online {
         // we may face the following error:
         // An established connection was aborted by the software in your host machine. (os error 10053)
         if let Err(e) = socket.send(&msg_out).await {
+            if crate::mumudesk::is_windows_client() {
+                return Err(e.into());
+            }
             log::debug!("Failed to send peers online states query, {e}");
             return Ok((vec![], ids.clone()));
         }
@@ -5580,28 +5581,7 @@ pub mod peer_online {
             {
                 match msg_in.union {
                     Some(rendezvous_message::Union::OnlineResponse(online_response)) => {
-                        let states = online_response.states;
-                        // One bit per ID, rounded up to whole bytes:
-                        // 0 IDs -> 0 bytes; 1..=8 -> 1; 9..=16 -> 2; 17..=24 -> 3.
-                        let required_len = ids.len().div_ceil(u8::BITS as usize);
-                        if states.len() < required_len {
-                            bail!(
-                                "Invalid online response: expected at least {required_len} state bytes, got {}",
-                                states.len()
-                            );
-                        }
-                        let mut onlines = Vec::new();
-                        let mut offlines = Vec::new();
-                        for i in 0..ids.len() {
-                            // bytes index from left to right
-                            let bit_value = 0x01 << (7 - i % 8);
-                            if (states[i / 8] & bit_value) == bit_value {
-                                onlines.push(ids[i].clone());
-                            } else {
-                                offlines.push(ids[i].clone());
-                            }
-                        }
-                        return Ok((onlines, offlines));
+                        return decode_online_states(ids, &online_response.states);
                     }
                     _ => {
                         // ignore
@@ -5616,10 +5596,46 @@ pub mod peer_online {
         bail!("Failed to query online states, no online response");
     }
 
+    fn decode_online_states(
+        ids: &[String],
+        states: &[u8],
+    ) -> ResultType<(Vec<String>, Vec<String>)> {
+        // One bit per ID, rounded up to whole bytes:
+        // 0 IDs -> 0 bytes; 1..=8 -> 1; 9..=16 -> 2; 17..=24 -> 3.
+        let required_len = ids.len().div_ceil(u8::BITS as usize);
+        if states.len() < required_len {
+            bail!(
+                "Invalid online response: expected at least {required_len} state bytes, got {}",
+                states.len()
+            );
+        }
+        let mut onlines = Vec::new();
+        let mut offlines = Vec::new();
+        for i in 0..ids.len() {
+            // bytes index from left to right
+            let bit_value = 0x01 << (7 - i % 8);
+            if (states[i / 8] & bit_value) == bit_value {
+                onlines.push(ids[i].clone());
+            } else {
+                offlines.push(ids[i].clone());
+            }
+        }
+        Ok((onlines, offlines))
+    }
+
     #[cfg(test)]
     mod tests {
         use crate::client::Client;
         use hbb_common::rendezvous_proto::IceCandidate;
+
+        #[test]
+        fn an_incomplete_status_response_does_not_mark_peers_offline() {
+            let ids: Vec<String> = (1..=9).map(|n| n.to_string()).collect();
+            assert!(super::decode_online_states(&ids, &[0x80]).is_err());
+            let (online, offline) = super::decode_online_states(&ids, &[0x80, 0x80]).unwrap();
+            assert_eq!(online, ["1", "9"]);
+            assert_eq!(offline, ["2", "3", "4", "5", "6", "7", "8"]);
+        }
 
         #[test]
         fn accepts_webrtc_ice_by_session_key_only() {

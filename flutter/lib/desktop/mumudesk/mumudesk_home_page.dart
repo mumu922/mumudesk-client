@@ -89,7 +89,9 @@ class _MumuDeskHomePageState extends State<MumuDeskHomePage> {
   }
 
   void _refreshOnlineStates() {
-    if (!gFFI.userModel.isLogin) {
+    if (!mounted || !gFFI.userModel.isLogin) return;
+    if (isWindows && appName == 'MuMuDesk') {
+      unawaited(gFFI.abModel.peersModel.queryMuMuPresence());
       return;
     }
     final ids = <String>[];
@@ -1773,7 +1775,9 @@ class _AddressPeerCardState extends State<_AddressPeerCard> {
                       ),
                       const SizedBox(width: 7),
                       Text(
-                        peer.online ? '在线' : '离线',
+                        isWindows && appName == 'MuMuDesk'
+                    ? gFFI.abModel.peersModel.presence.status(peer.id).label
+                    : peer.online ? '在线' : '离线',
                         style: muMuText(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,

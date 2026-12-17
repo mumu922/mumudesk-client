@@ -73,6 +73,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
       }
       setState(() {});
     });
+    gFFI.abModel.peersModel.addListener(_onPeersLoaded);
     _onlineTimer = Timer.periodic(
       const Duration(seconds: 15),
       (_) => _refreshOnlineStates(),
@@ -82,6 +83,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
 
   @override
   void dispose() {
+    gFFI.abModel.peersModel.removeListener(_onPeersLoaded);
     _onlineTimer?.cancel();
     _loginWorker?.dispose();
     _usernameController.dispose();
@@ -93,8 +95,18 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     super.dispose();
   }
 
+  void _onPeersLoaded() {
+    if (isWindows && gFFI.abModel.peersModel.event == UpdateEvent.load) {
+      _refreshOnlineStates();
+    }
+  }
+
   void _refreshOnlineStates() {
-    if (!gFFI.userModel.isLogin) return;
+    if (!mounted || !gFFI.userModel.isLogin) return;
+    if (isWindows && appName == 'MuMuDesk') {
+      unawaited(gFFI.abModel.peersModel.queryMuMuPresence());
+      return;
+    }
     final ids = <String>[];
     final seen = <String>{};
     for (final peer in gFFI.abModel.peersModel.peers) {
@@ -1976,7 +1988,9 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               ),
               const SizedBox(width: 7),
               Text(
-                peer.online ? '在线' : '离线',
+                isWindows && appName == 'MuMuDesk'
+                    ? gFFI.abModel.peersModel.presence.status(peer.id).label
+                    : peer.online ? '在线' : '离线',
                 style: muMuText(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,

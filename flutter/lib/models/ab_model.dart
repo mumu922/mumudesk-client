@@ -103,6 +103,7 @@ class AbModel {
   reset() async {
     print("reset ab model");
     passwordSync.error.value = null;
+    if (isWindows && appName == 'MuMuDesk') peersModel.clearMuMuPresence();
     addressbooks.clear();
     _currentName.value = '';
     _listPullError.value = '';

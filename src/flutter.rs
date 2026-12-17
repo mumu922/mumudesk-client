@@ -2664,12 +2664,15 @@ pub(super) mod async_tasks {
         Ok(())
     }
 
-    fn handle_query_onlines(onlines: Vec<String>, offlines: Vec<String>) {
-        let data = HashMap::from([
+    fn handle_query_onlines(onlines: Vec<String>, offlines: Vec<String>, unknown: Vec<String>) {
+        let mut data = HashMap::from([
             ("name", "callback_query_onlines".to_owned()),
             ("onlines", onlines.join(",")),
             ("offlines", offlines.join(",")),
         ]);
+        if crate::mumudesk::is_windows_client() {
+            data.insert("unknown", unknown.join(","));
+        }
         let _res = super::push_global_event(
             super::APP_TYPE_MAIN,
             serde_json::ser::to_string(&data).unwrap_or("".to_owned()),

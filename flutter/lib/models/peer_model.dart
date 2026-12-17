@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'platform_model.dart';
+import 'mumudesk_presence.dart';
 // ignore: depend_on_referenced_packages
 import 'package:collection/collection.dart';
 
@@ -216,7 +217,52 @@ class Peers extends ChangeNotifier {
     return peers.length;
   }
 
+  final presence = MuMuPresenceTable();
+  DateTime? _lastQuery;
+  Set<String> _requested = const {};
+
+  void clearMuMuPresence() {
+    presence.reset();
+    _lastQuery = null;
+    _requested = const {};
+  }
+
+  Future<void> queryMuMuPresence() async {
+    final now = DateTime.now();
+    final ids = peers.map((p) => p.id).where((id) => id.isNotEmpty).toSet();
+    presence.retain(ids);
+    if (presence.expire(now)) _publishPresence();
+    if (ids.isEmpty) return;
+    final last = _lastQuery;
+    if (last != null && !now.isBefore(last) &&
+        now.difference(last).inSeconds < 10 && setEquals(_requested, ids)) {
+      return;
+    }
+    _lastQuery = now;
+    _requested = ids;
+    presence.begin(ids, now);
+    try {
+      await bind.queryOnlines(ids: ids.toList());
+    } catch (_) {
+      if (_lastQuery == now) _updateOnlineState({'unknown': ids.join(',')});
+    }
+  }
+
+  void _publishPresence() {
+    for (final peer in peers) {
+      peer.online = presence.status(peer.id) == MuMuPresence.online;
+    }
+    event = UpdateEvent.online;
+    notifyListeners();
+  }
+
   void _updateOnlineState(Map<String, dynamic> evt) {
+    if (evt.containsKey('unknown')) {
+      if (presence.update(peers.map((p) => p.id), evt, DateTime.now())) {
+        _publishPresence();
+      }
+      return;
+    }
     int changedCount = 0;
     evt['onlines'].split(',').forEach((online) {
       for (var i = 0; i < peers.length; i++) {
