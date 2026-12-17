@@ -129,9 +129,8 @@ jobs:
             try {
               if ($form.Right -ge $rect.Left -or $rect.Left -lt 100) {throw 'Overlapping source and viewer'}
               $transitions = 0
-              $x = $rect.Left + [int]($w * 0.16) - 48
-              $y = $rect.Top + [int]($height * 0.53) - 48
-              $bitmap = [Drawing.Bitmap]::new(96,96)
+              $x = $null
+              $bitmap = [Drawing.Bitmap]::new($w,$height)
               $graphics = [Drawing.Graphics]::FromImage($bitmap)
               foreach ($pink in $true,$false,$true) {
                 $form.BackColor=if($pink){[Drawing.Color]::FromArgb(240,20,211)}else{[Drawing.Color]::FromArgb(12,220,42)}
@@ -141,15 +140,31 @@ jobs:
                   [Windows.Forms.Application]::DoEvents()
                   Start-Sleep -Milliseconds 350
                   if (![MainWindow]::GetWindowRect($h,[ref]$rect) -or $form.Right -ge $rect.Left) {throw 'Source overlaps viewer'}
+                  $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size)
+                  if ($null -eq $x) {
+                    $n = 0
+                    $other = 0
+                    :findTile for ($cy=72; $cy -lt $height-104; $cy+=24) {
+                      for ($cx=12; $cx -lt $w-104; $cx+=24) {
+                        $hits=0
+                        foreach ($dx in 0,48,95) { foreach ($dy in 0,48,95) {
+                          $pixel = $bitmap.GetPixel($cx+$dx,$cy+$dy)
+                          if ($pixel.R -gt 175 -and $pixel.B -gt 155 -and $pixel.G -lt 85) { $hits++ }
+                        }}
+                        if ($hits -eq 9) { $x=$cx; $y=$cy; break findTile }
+                      }
+                    }
+                    if ($null -eq $x) { continue }
+                    Write-Host "Geometry sample at viewer offset $x,$y"
+                  }
                   foreach ($dx in 0,48,95) { foreach ($dy in 0,48,95) {
-                    $point = ([long]($y+$dy) -shl 32) -bor ($x+$dx)
+                    $point = ([long]($rect.Top+$y+$dy) -shl 32) -bor ($rect.Left+$x+$dx)
                     if ([MainWindow]::GetAncestor([MainWindow]::WindowFromPoint($point),2) -ne $h) {throw 'Viewer obscured'}
                   }}
-                  $graphics.CopyFromScreen($x,$y,0,0,$bitmap.Size)
                   $p = 0
                   $g = 0
                   for ($j=0; $j -lt 96; $j+=8) { for ($i=0; $i -lt 96; $i+=8) {
-                    $c = $bitmap.GetPixel($i,$j)
+                    $c = $bitmap.GetPixel($x+$i,$y+$j)
                     if ($c.R -gt 175 -and $c.B -gt 155 -and $c.G -lt 85) { $p++ }
                     if ($c.R -lt 85 -and $c.G -gt 165 -and $c.B -lt 105) { $g++ }
                   }}
@@ -160,7 +175,7 @@ jobs:
                 $transitions++
               }
               $report.rendered = $transitions -eq 3
-            } finally { $graphics?.Dispose(); $bitmap?.Dispose(); $form.Dispose() }
+            } finally { if ($graphics) { $graphics.Dispose() }; if ($bitmap) { $bitmap.Dispose() }; $form.Dispose() }
           } finally {
             foreach ($pattern in 'Cannot save local session history','direct access from','peer info supported_encoding','Received first video frame','decode first frame failed','Wrong Password','no such window','Failed to connect','Connection Error','blocked by the peer') {
               $n = @(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch $pattern).Count
