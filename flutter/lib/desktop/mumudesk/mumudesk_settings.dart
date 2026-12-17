@@ -21,16 +21,18 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart'
     show kUseTemporaryPassword, kUsePermanentPassword, kUseBothPasswords;
 import 'package:flutter_hbb/models/shortcut_model.dart';
+import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 import 'mumudesk_theme.dart';
+import 'mumudesk_service.dart';
 import 'mumudesk_usb_host.dart';
 
 enum MuMuSettingsTab { general, safety, network, display, about }
 
-bool get _showNetwork =>
-    DesktopSettingPage.tabKeys.contains(SettingsTabKey.network);
+bool _available(MuMuSettingsTab tab) =>
+    DesktopSettingPage.tabKeys.contains(_keyFromTab(tab));
 
 const String _kSourceUrl = 'https://github.com/mumu922/mumudesk-client';
 const String _kUpstreamUrl = 'https://github.com/rustdesk/rustdesk';
@@ -42,7 +44,7 @@ MuMuSettingsTab _tabFromKey(SettingsTabKey key) {
     case SettingsTabKey.safety:
       return MuMuSettingsTab.safety;
     case SettingsTabKey.network:
-      return _showNetwork ? MuMuSettingsTab.network : MuMuSettingsTab.general;
+      return MuMuSettingsTab.network;
     case SettingsTabKey.display:
       return MuMuSettingsTab.display;
     case SettingsTabKey.about:
@@ -120,7 +122,10 @@ class MuMuDeskSettingsPage extends StatelessWidget {
         ),
       ),
       child: Obx(() {
-        final current = _tabFromKey(selectedTab.value);
+        final requested = _tabFromKey(selectedTab.value);
+        final current = _available(requested)
+            ? requested
+            : MuMuSettingsTab.values.firstWhere(_available);
         return Column(
           children: [
             _SettingsHeader(
@@ -132,8 +137,14 @@ class MuMuDeskSettingsPage extends StatelessWidget {
                 index: current.index,
                 sizing: StackFit.expand,
                 children: [
-                  const _GeneralTab(),
-                  const _SafetyTab(),
+                  if (_available(MuMuSettingsTab.general))
+                    const _GeneralTab()
+                  else
+                    const SizedBox.shrink(),
+                  if (current == MuMuSettingsTab.safety)
+                    const _SafetyTab()
+                  else
+                    const SizedBox.shrink(),
                   if (current == MuMuSettingsTab.network)
                     const _NetworkTab()
                   else
@@ -273,8 +284,7 @@ class _SettingsHeader extends StatelessWidget {
                 ),
                 child: Row(
                   children: MuMuSettingsTab.values
-                      .where((tab) =>
-                          tab != MuMuSettingsTab.network || _showNetwork)
+                      .where(_available)
                       .map((tab) {
                     return Expanded(
                       child: _SettingsTabButton(
@@ -551,8 +561,24 @@ class _SafetyTab extends StatefulWidget {
 }
 
 class _SafetyTabState extends State<_SafetyTab> {
-  String _accessMode = 'custom';
-  final Map<String, bool> _perms = {};
+  bool _locked = bind.mainIsInstalled();
+  bool _writing = false;
+  String? _notice;
+
+  Future<void> _unlock() async {
+    void unlocked() {
+      if (mounted) setState(() => _locked = false);
+    }
+    final pin = bind.mainGetUnlockPin();
+    if (pin.isNotEmpty && !isUnlockPinDisabled()) {
+      checkUnlockPinDialog(pin, unlocked);
+    } else if (await callMainCheckSuperUserPermission()) {
+      unlocked();
+    } else if (mounted) {
+      setState(() => _notice = '安全设置仍已锁定，请在本机确认管理员授权。');
+    }
+  }
+
   bool _privacySupported = false;
 
   @override
@@ -563,7 +589,7 @@ class _SafetyTabState extends State<_SafetyTab> {
     } catch (_) {
       _privacySupported = false;
     }
-    _load();
+    if (isWindows) gFFI.serverModel.readHostStatus();
   }
 
   List<_PermDef> get _permissionDefs => [
@@ -582,36 +608,53 @@ class _SafetyTabState extends State<_SafetyTab> {
         if (isWindows) const _PermDef(kOptionEnableRemotePrinter, '远程打印'),
       ];
 
-  Future<void> _load() async {
-    final rawMode = bind.mainGetOptionSync(key: kOptionAccessMode);
-    final mode = rawMode == 'full' || rawMode == 'view' ? rawMode : 'custom';
-    final perms = <String, bool>{};
-    for (final def in _permissionDefs) {
-      perms[def.key] = mainGetBoolOptionSync(def.key);
-    }
-    if (!mounted) return;
+  Future<void> _write(String key, String value) async {
+    if (_locked || _writing || isOptionFixed(key) || bind.isDisableSettings()) return;
+    final model = gFFI.serverModel;
     setState(() {
-      _accessMode = mode;
-      _perms
-        ..clear()
-        ..addAll(perms);
+      _writing = true;
+      _notice = null;
     });
-  }
-
-  Future<void> _setAccessMode(String mode) async {
-    await bind.mainSetOption(
-      key: kOptionAccessMode,
-      value: mode == 'full' || mode == 'view' ? mode : 'custom',
-    );
-    if (!mounted) return;
-    setState(() => _accessMode = mode);
-  }
-
-  Future<void> _setPermission(String key, bool value) async {
-    await mainSetBoolOption(key, value);
-    final read = mainGetBoolOptionSync(key);
-    if (!mounted) return;
-    setState(() => _perms[key] = read);
+    try {
+      if (stateGlobal.videoConnCount > 0 && await canBeBlocked()) {
+        _notice = '本次远程连接不允许修改安全设置。';
+        return;
+      }
+      if (isWindows) {
+        final before = await model.readHostStatus();
+        if (!mounted || !before.options.containsKey(key)) {
+          _notice = '本机服务未返回设置，未执行修改。';
+          return;
+        }
+        if (key == kOptionVerificationMethod && value == kUsePermanentPassword &&
+            before.password != 'local' && before.password != 'preset') {
+          if (isChangePermanentPasswordDisabled()) {
+            _notice = '固定密码尚未就绪，当前策略不允许设置。';
+            return;
+          }
+          setPasswordDialog(notEmptyCallback: () {
+            if (mounted) _write(key, value);
+          });
+          return;
+        }
+      }
+      if (!mounted || _locked || isOptionFixed(key)) return;
+      await bind.mainSetOption(key: key, value: value);
+      final actual = isWindows
+          ? (await model.readHostStatus()).options[key]
+          : await bind.mainGetOption(key: key);
+      await model.updatePasswordModel();
+      if (actual == null) {
+        _notice = '设置已提交，未收到本机服务回读，请刷新后核对。';
+      } else if (actual != value) {
+        _notice = '本机服务未采用该设置，已显示回读值。请检查权限或管理策略。';
+      }
+    } catch (_) {
+      _notice = '未能确认修改，请检查本机服务后刷新。';
+      if (isWindows) await model.readHostStatus();
+    } finally {
+      if (mounted) setState(() => _writing = false);
+    }
   }
 
   Widget _selectRow(String label, Widget select, {String? hint}) {
@@ -659,15 +702,46 @@ class _SafetyTabState extends State<_SafetyTab> {
       animation: gFFI.serverModel,
       builder: (context, _) {
         final model = gFFI.serverModel;
-        final method = model.verificationMethod;
-        final methodFixed = isOptionFixed(kOptionVerificationMethod);
-        final approveFixed = isOptionFixed(kOptionApproveMode);
+        final host = model.host;
+        if (_locked || (isWindows && !host.responding)) {
+          return _tabBody(context, [
+            MuMuSettingsCard(
+              title: _locked ? '安全设置已锁定' : '无法读取安全设置',
+              subtitle: _locked
+                  ? '请使用解锁 PIN 或在本机确认管理员授权。'
+                  : '被控进程尚未响应，请核对本机服务和客户端版本。',
+              icon: Icons.lock_outline_rounded,
+              children: [
+                if (_notice != null) Text(_notice!),
+                OutlinedButton.icon(
+                  onPressed: _locked ? _unlock : () => model.readHostStatus(),
+                  icon: Icon(_locked ? Icons.lock_open : Icons.refresh),
+                  label: Text(_locked ? '解锁安全设置' : '重新读取'),
+                ),
+              ],
+            ),
+          ]);
+        }
+        String option(String key) => isWindows
+            ? host.options[key] ?? ''
+            : bind.mainGetOptionSync(key: key);
+        bool fixed(String key) => _writing || isOptionFixed(key) ||
+            (isWindows && !host.options.containsKey(key));
+        final rawMode = option(kOptionAccessMode);
+        final mode = rawMode == 'full' || rawMode == 'view' ? rawMode : 'custom';
+        final rawMethod = option(kOptionVerificationMethod);
+        final method = [kUsePermanentPassword, kUseTemporaryPassword].contains(rawMethod)
+            ? rawMethod : kUseBothPasswords;
+        const lengthKey = 'temporary-password-length';
+        final length = option(lengthKey);
+        final methodFixed = fixed(kOptionVerificationMethod);
+        final approveFixed = fixed(kOptionApproveMode);
         final approveKeys = <String>[
           'password',
           'click',
           defaultOptionApproveMode,
         ];
-        var currentApprove = model.approveMode;
+        var currentApprove = option(kOptionApproveMode);
         if (!approveKeys.contains(currentApprove)) {
           currentApprove = defaultOptionApproveMode;
         }
@@ -675,12 +749,18 @@ class _SafetyTabState extends State<_SafetyTab> {
         final showOneTime = usePassword && method != kUsePermanentPassword;
         final showPermanent = usePassword && method != kUseTemporaryPassword;
         final otpNumericFixed =
-            isOptionFixed(kOptionAllowNumericOneTimePassword);
-        final permanentFixed = isChangePermanentPasswordDisabled();
-        final accessFixed = isOptionFixed(kOptionAccessMode);
+            fixed(kOptionAllowNumericOneTimePassword);
+        final permanentFixed = _writing || isChangePermanentPasswordDisabled();
+        final accessFixed = fixed(kOptionAccessMode);
         final perms = _permissionDefs;
         return _tabBody(context, [
-          MuMuSettingsCard(
+          if (_writing) const LinearProgressIndicator(),
+          if (_notice != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(_notice!, style: const TextStyle(color: MuMuPalette.coral)),
+            ),
+          if (!isChangeIdDisabled()) MuMuSettingsCard(
             title: '设备 ID',
             subtitle: '本机的唯一标识，对方连接时需要输入此 ID。',
             icon: Icons.fingerprint_rounded,
@@ -764,10 +844,7 @@ class _SafetyTabState extends State<_SafetyTab> {
                   ],
                   onChanged: approveFixed
                       ? null
-                      : (value) async {
-                          await model.setApproveMode(value);
-                          await model.updatePasswordModel();
-                        },
+                      : (value) => _write(kOptionApproveMode, value),
                 ),
                 hint: '决定对方发起连接时需要密码验证还是由你在本机确认。',
               ),
@@ -786,10 +863,7 @@ class _SafetyTabState extends State<_SafetyTab> {
                     ],
                     onChanged: methodFixed
                         ? null
-                        : (value) async {
-                            await model.setVerificationMethod(value);
-                            await model.updatePasswordModel();
-                          },
+                        : (value) => _write(kOptionVerificationMethod, value),
                   ),
                   hint: '选择允许对方使用哪类密码登录本机。',
                 ),
@@ -797,29 +871,25 @@ class _SafetyTabState extends State<_SafetyTab> {
                   _selectRow(
                     '一次性密码长度',
                     MuMuSelect<String>(
-                      value: model.temporaryPasswordLength,
+                      value: ['8', '10'].contains(length) ? length : '6',
                       options: const [
                         MuMuSelectOption(value: '6', label: '6 位'),
                         MuMuSelectOption(value: '8', label: '8 位'),
                         MuMuSelectOption(value: '10', label: '10 位'),
                       ],
-                      onChanged: (value) async {
-                        await model.setTemporaryPasswordLength(value);
-                        await model.updatePasswordModel();
-                      },
+                      onChanged: fixed(lengthKey)
+                          ? null : (value) => _write(lengthKey, value),
                     ),
                     hint: '修改长度后会自动刷新当前的一次性密码。',
                   ),
                   _MuMuSwitchRow(
                     title: '允许纯数字一次性密码',
                     subtitle: '开启后一次性密码可以只包含数字，方便手机输入。',
-                    value: model.allowNumericOneTimePassword,
+                    value: option(kOptionAllowNumericOneTimePassword) == 'Y',
                     onChanged: otpNumericFixed
                         ? null
-                        : (value) async {
-                            await model.switchAllowNumericOneTimePassword();
-                            await model.updatePasswordModel();
-                          },
+                        : (value) => _write(kOptionAllowNumericOneTimePassword,
+                            bool2option(kOptionAllowNumericOneTimePassword, value)),
                   ),
                 ],
                 if (showPermanent)
@@ -842,7 +912,7 @@ class _SafetyTabState extends State<_SafetyTab> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '长期有效的登录密码，保存在本机；可随时设置、修改或清空。',
+                                isWindows ? host.passwordLabel : '保存在本机的长期登录密码。',
                                 style: muMuText(
                                   fontSize: 11.5,
                                   color: MuMuPalette.inkMuted,
@@ -879,32 +949,32 @@ class _SafetyTabState extends State<_SafetyTab> {
           ),
           MuMuSettingsCard(
             title: '访问权限',
-            subtitle: '控制对方发起远控时可以使用哪些功能。选择“完全访问”或“仅查看屏幕”时会覆盖下方单独开关。',
+            subtitle: '本机默认权限。完全访问和仅查看会覆盖下方开关，已建立的会话请在连接管理中核对。',
             icon: Icons.shield_outlined,
             children: [
               _selectRow(
                 '访问模式',
                 MuMuSelect<String>(
-                  value: _accessMode,
+                  value: mode,
                   options: const [
                     MuMuSelectOption(value: 'custom', label: '自定义权限'),
                     MuMuSelectOption(value: 'full', label: '完全访问'),
                     MuMuSelectOption(value: 'view', label: '仅查看屏幕'),
                   ],
-                  onChanged: accessFixed ? null : _setAccessMode,
+                  onChanged: accessFixed ? null : (v) => _write(kOptionAccessMode, v),
                 ),
-                hint: '自定义模式按下方开关逐项允许；完全访问允许全部操作。',
+                hint: '自定义模式按下方开关逐项允许，实际连接还受服务端策略约束。',
               ),
               const SizedBox(height: 4),
               LayoutBuilder(
                 builder: (context, constraints) {
                   final twoColumns = constraints.maxWidth >= 460;
-                  final forced = _accessMode == 'full'
+                  final forced = mode == 'full'
                       ? true
-                      : (_accessMode == 'view' ? false : null);
+                      : (mode == 'view' ? false : null);
                   final tiles = perms.map((def) {
-                    final value = forced ?? _perms[def.key] ?? false;
-                    final enabled = forced == null && !isOptionFixed(def.key);
+                    final value = forced ?? option2bool(def.key, option(def.key));
+                    final enabled = forced == null && !fixed(def.key);
                     return SizedBox(
                       width: twoColumns
                           ? (constraints.maxWidth - 14) / 2
@@ -913,7 +983,7 @@ class _SafetyTabState extends State<_SafetyTab> {
                         title: def.label,
                         value: value,
                         onChanged: enabled
-                            ? (next) => _setPermission(def.key, next)
+                            ? (next) => _write(def.key, bool2option(def.key, next))
                             : null,
                       ),
                     );
@@ -931,9 +1001,9 @@ class _SafetyTabState extends State<_SafetyTab> {
               !isTcpTunnelingMenuHidden() &&
               !bind.isDisableSettings())
             MuMuUsbHost(
-                canShare: _accessMode == 'full' ||
-                    (_accessMode == 'custom' &&
-                        _perms[kOptionEnableTunnel] == true)),
+                canShare: !_writing && (mode == 'full' ||
+                    (mode == 'custom' && host.options.containsKey(kOptionEnableTunnel) &&
+                        option2bool(kOptionEnableTunnel, option(kOptionEnableTunnel))))),
         ]);
       },
     );
@@ -962,17 +1032,17 @@ class _GeneralTabState extends State<_GeneralTab> {
   Future<void> _toggleService(bool start) async {
     if (_serviceBusy) return;
     setState(() => _serviceBusy = true);
-    await start_service(start);
-    await Future.delayed(const Duration(milliseconds: 900));
-    if (mounted) {
-      setState(() => _serviceBusy = false);
+    try {
+      await changeHostService(context, start);
+    } finally {
+      if (mounted) setState(() => _serviceBusy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return _tabBody(context, [
-      _buildServiceCard(),
+      if (!bind.isOutgoingOnly()) _buildServiceCard(),
       const _LanguageCard(),
       _buildPerformanceCard(),
       _buildSessionCard(),
@@ -984,26 +1054,34 @@ class _GeneralTabState extends State<_GeneralTab> {
     return AnimatedBuilder(
       animation: gFFI.serverModel,
       builder: (context, _) {
-        final stopped = mainGetBoolOptionSync(kOptionStopService);
+        final host = gFFI.serverModel.host;
+        final installed = isWindows && bind.mainIsInstalled();
+        final stopped = isWindows
+            ? installed ? host.needsStart : host.stopped
+            : mainGetBoolOptionSync(kOptionStopService);
         final status = gFFI.serverModel.connectStatus;
         String label;
         String description;
         Color color;
-        if (stopped) {
-          label = '服务已停止';
-          description = '本机当前不会响应远程连接请求，点击右侧按钮可重新启动服务。';
+        if (isWindows && !host.responding) {
+          label = '被控进程未确认';
+          description = '请检查服务是否运行，以及本机各组件版本是否一致。';
+          color = MuMuPalette.amber;
+        } else if (isWindows ? host.stopped : stopped) {
+          label = '已停用远程连接';
+          description = '本机已停止接受远程连接请求。';
           color = MuMuPalette.amber;
         } else if (status == 1) {
           label = '本机在线';
-          description = '服务运行正常，可以使用本机 ID 和密码接受远程控制。';
+          description = '连接仍需满足验证方式与访问权限。';
           color = MuMuPalette.online;
         } else if (status == 0) {
-          label = '正在连接服务…';
-          description = '正在与中转服务器建立连接，请稍候。';
+          label = '正在连接…';
+          description = '尚未确认在线，请稍候。';
           color = MuMuPalette.amber;
         } else {
-          label = '服务暂不可用';
-          description = '暂时无法连接中转服务器，请检查网络或尝试重启本机服务。';
+          label = '本机未确认在线';
+          description = '请检查网络连接和服务状态。';
           color = MuMuPalette.coral;
         }
         final rawId = gFFI.serverModel.serverId.text.trim();
@@ -1011,7 +1089,7 @@ class _GeneralTabState extends State<_GeneralTab> {
           title: '本机服务',
           subtitle: '$kMuMuAppDisplayName服务负责接受其他设备的远程控制。',
           icon: Icons.dns_outlined,
-          trailing: SizedBox(
+          trailing: !serviceActionAllowed(host, stopped) ? null : SizedBox(
             height: 36,
             child: stopped
                 ? ElevatedButton.icon(
@@ -1088,6 +1166,23 @@ class _GeneralTabState extends State<_GeneralTab> {
                 ],
               ),
             ),
+            if (isWindows) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(child: Text(installed
+                      ? 'Windows 服务 · ${host.serviceLabel}\n开机自启 · ${host.startupLabel}'
+                      : '便携运行 · Windows 服务 ${host.serviceLabel}\n开机自启 · ${host.startupLabel}')),
+                  IconButton(
+                    tooltip: '重新读取本机服务',
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    onPressed: _serviceBusy ? null : () => gFFI.serverModel.readHostStatus(),
+                  ),
+                ],
+              ),
+              Text('无人值守 · ${host.unattended(installed: installed, online: status == 1)}',
+                  style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
+            ],
             const SizedBox(height: 10),
             Row(
               children: [

@@ -916,14 +916,24 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 }
 
 void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
+  final host = isWindows && appName == 'MuMuDesk'
+      ? await gFFI.serverModel.readHostStatus()
+      : null;
+  if (host != null && (!host.responding || host.password == 'unknown' ||
+      isChangePermanentPasswordDisabled() || bind.isDisableSettings())) {
+    showToast('无法修改固定密码，请检查本机服务与安全策略');
+    return;
+  }
   final p0 = TextEditingController(text: "");
   final p1 = TextEditingController(text: "");
   var errMsg0 = "";
   var errMsg1 = "";
-  final localPasswordSet =
-      (await bind.mainGetCommon(key: "local-permanent-password-set")) == "true";
-  final permanentPasswordSet =
-      (await bind.mainGetCommon(key: "permanent-password-set")) == "true";
+  final localPasswordSet = host != null
+      ? host.password == 'local'
+      : (await bind.mainGetCommon(key: "local-permanent-password-set")) == "true";
+  final permanentPasswordSet = host != null
+      ? localPasswordSet || host.password == 'preset'
+      : (await bind.mainGetCommon(key: "permanent-password-set")) == "true";
   final presetPassword = permanentPasswordSet && !localPasswordSet;
   var canSubmit = false;
   final RxString rxPass = "".obs;
@@ -940,6 +950,30 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
       : (presetPassword ? translate('preset-password-in-use-tip') : '');
   final showStatusTipOnMobile =
       statusTip.isNotEmpty && !isDesktop && !isWebDesktop;
+
+  var saving = false;
+  Future<bool> save(String password) async {
+    if (host == null) {
+      return bind.mainSetPermanentPasswordWithResult(password: password);
+    }
+    if (saving) return false;
+    saving = true;
+    try {
+      if (isChangePermanentPasswordDisabled() || bind.isDisableSettings() ||
+          (stateGlobal.videoConnCount > 0 && await canBeBlocked())) {
+        return false;
+      }
+      final ack = await bind.mainSetPermanentPasswordWithResult(password: password);
+      final actual = await gFFI.serverModel.readHostStatus();
+      return ack && actual.responding && (password.isEmpty
+          ? actual.password == 'unset' || actual.password == 'preset'
+          : actual.password == 'local');
+    } catch (_) {
+      return false;
+    } finally {
+      saving = false;
+    }
+  }
 
   gFFI.dialogManager.show((setState, close, context) {
     updateCanSubmit() {
@@ -972,7 +1006,9 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
         });
         return;
       }
-      final ok = await bind.mainSetPermanentPasswordWithResult(password: pass);
+      if (saving) return;
+      final ok = await save(pass);
+      if (!context.mounted) return;
       if (!ok) {
         setState(() {
           errMsg0 = '${translate('Prompt')}: ${translate("Failed")}';
@@ -1102,8 +1138,9 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
               errMsg0 = "";
               errMsg1 = "";
             });
-            final ok =
-                await bind.mainSetPermanentPasswordWithResult(password: "");
+            if (saving) return;
+            final ok = await save("");
+            if (!context.mounted) return;
             if (!ok) {
               setState(() {
                 errMsg0 = '${translate('Prompt')}: ${translate("Failed")}';

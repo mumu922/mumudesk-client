@@ -2760,6 +2760,10 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 
 pub fn main_get_common(key: String) -> String {
     #[cfg(windows)]
+    if key == crate::mumudesk::host::STATUS && crate::mumudesk::is_windows_client() {
+        return crate::mumudesk::host::read();
+    }
+    #[cfg(windows)]
     if let Some(id) = key.strip_prefix("mumudesk-id-status:") {
         return crate::mumudesk::device_id::status(id).to_owned();
     }

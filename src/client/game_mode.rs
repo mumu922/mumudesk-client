@@ -1,8 +1,8 @@
 use super::{
     game_request::Action, game_result::Status, BoolOption, ConnType, DisplayResolution,
     GameRequest, GameResult, GameVideo, ImageQuality, LoginConfigHandler, OptionMessage,
-    Resolution,
 };
+use base::message_proto::Resolution;
 use serde::Deserialize;
 use serde_json::json;
 use std::time::{Duration, Instant};

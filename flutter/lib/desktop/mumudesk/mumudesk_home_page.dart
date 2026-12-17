@@ -17,6 +17,8 @@ import 'package:get/get.dart';
 
 import 'mumudesk_connect.dart';
 import 'mumudesk_nav.dart';
+import 'mumudesk_service.dart';
+import 'package:flutter_hbb/consts.dart';
 import 'mumudesk_theme.dart';
 
 class MumuDeskHomePage extends StatefulWidget {
@@ -125,7 +127,7 @@ class _MumuDeskHomePageState extends State<MumuDeskHomePage> {
   }
 
   Future<void> _startService() async {
-    await start_service(true);
+    await changeHostService(context, true);
   }
 
   @override
@@ -324,20 +326,28 @@ class _LocalDeviceCard extends StatelessWidget {
         final model = gFFI.serverModel;
         final rawId = model.serverId.text.trim();
         final idText = rawId.isEmpty ? '正在获取…' : rawId;
-        final showOneTime = model.approveMode != 'click' &&
-            model.verificationMethod != kUsePermanentPassword;
+        final host = model.host;
+        final available = !isWindows || (host.responding && !host.stopped);
+        final approve = isWindows ? host.options[kOptionApproveMode] : model.approveMode;
+        final method = isWindows
+            ? host.options[kOptionVerificationMethod] : model.verificationMethod;
+        final showOneTime = available && approve != 'click' &&
+            method != kUsePermanentPassword;
         String passwordLabel = '一次性密码';
         String passwordValue = model.serverPasswd.text.trim();
-        if (model.approveMode == 'click') {
+        final canCopyPassword = showOneTime && passwordValue.isNotEmpty && passwordValue != '-';
+        if (!available) {
+          passwordLabel = '连接验证';
+          passwordValue = host.stopped ? '已停用远程连接' : '等待本机服务响应';
+        } else if (approve == 'click') {
           passwordLabel = '连接确认';
           passwordValue = '由你在弹窗中确认';
-        } else if (model.verificationMethod == kUsePermanentPassword) {
+        } else if (method == kUsePermanentPassword) {
           passwordLabel = '固定密码';
-          passwordValue = '已在安全设置中启用';
-        } else if (passwordValue.isEmpty || passwordValue == '-') {
+          passwordValue = isWindows ? host.passwordLabel : '请在安全设置中核对';
+        } else if (!canCopyPassword) {
           passwordValue = '等待服务就绪';
         }
-        final canCopyPassword = showOneTime && passwordValue != '等待服务就绪';
         final labelStyle = muMuText(
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
@@ -418,7 +428,11 @@ class _LocalDeviceCard extends StatelessWidget {
                               ),
                               const SizedBox(width: 14),
                               Obx(() {
-                                final visual = _serviceVisual(svcStopped.value);
+                                final optionStopped = svcStopped.value;
+                                final stopped = isWindows
+                                    ? host.stopped || (bind.mainIsInstalled() && host.needsStart)
+                                    : optionStopped;
+                                final visual = _serviceVisual(stopped);
                                 return Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
@@ -438,8 +452,8 @@ class _LocalDeviceCard extends StatelessWidget {
                                         color: MuMuPalette.mint,
                                       ),
                                     ),
-                                    if (svcStopped.value ||
-                                        model.connectStatus < 0) ...[
+                                    if ((stopped || (!isWindows && model.connectStatus < 0)) &&
+                                        serviceActionAllowed(host, true)) ...[
                                       const SizedBox(width: 6),
                                       GestureDetector(
                                         behavior: HitTestBehavior.opaque,
@@ -466,7 +480,8 @@ class _LocalDeviceCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                        _GlassTextButton(
+                        if (!isChangeIdDisabled() && !bind.isDisableSettings())
+                          _GlassTextButton(
                           icon: Icons.edit_outlined,
                           label: '更改 ID',
                           onTap: () => changeIdDialog(),
@@ -564,7 +579,7 @@ class _LocalDeviceCard extends StatelessWidget {
                                       tooltip: '刷新密码',
                                       onTap: onRefreshPassword,
                                     ),
-                                  if (!bind.isDisableSettings())
+                                  if (DesktopSettingPage.tabKeys.contains(SettingsTabKey.safety))
                                     _GlassIconButton(
                                       icon: Icons.tune_rounded,
                                       tooltip: '管理密码',
@@ -2087,6 +2102,9 @@ _ServiceVisual _serviceVisual(bool stopped) {
       '服务未运行',
       MuMuPalette.amber,
     );
+  }
+  if (isWindows && !gFFI.serverModel.host.responding) {
+    return const _ServiceVisual('服务未确认', MuMuPalette.amber);
   }
   final status = gFFI.serverModel.connectStatus;
   if (status == 1) {

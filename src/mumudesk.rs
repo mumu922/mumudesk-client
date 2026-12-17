@@ -7,6 +7,8 @@ pub(crate) mod account;
 pub(crate) mod device_id;
 #[cfg(any(all(windows, feature = "flutter"), test))]
 pub(crate) mod history;
+#[cfg(all(windows, feature = "flutter"))]
+pub(crate) mod host;
 
 pub const NAME: &str = "MuMuDesk";
 pub const SERVER: &str = "124.220.192.148";

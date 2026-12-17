@@ -18,6 +18,7 @@ import '../mobile/pages/server_page.dart';
 import '../mobile/widgets/android_file_transfer_setup.dart';
 import '../utils/android_documents.dart';
 import 'model.dart';
+import 'mumudesk_host.dart';
 
 const kLoginDialogTag = "LOGIN";
 
@@ -69,6 +70,31 @@ class ServerModel with ChangeNotifier {
   bool get showElevation => _showElevation;
 
   int get connectStatus => _connectStatus;
+
+  MuMuHostStatus _host = const MuMuHostStatus();
+  MuMuHostStatus get host => _host;
+  String? _hostResponse;
+  int _hostRequest = 0;
+  DateTime? _lastHostQuery;
+
+  Future<MuMuHostStatus> readHostStatus() async {
+    final request = ++_hostRequest;
+    _lastHostQuery = DateTime.now();
+    String raw;
+    try {
+      raw = await bind.mainGetCommon(key: 'mumudesk-host-status')
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {
+      raw = '';
+    }
+    if (request != _hostRequest) return const MuMuHostStatus();
+    if (raw != _hostResponse) {
+      _hostResponse = raw;
+      _host = MuMuHostStatus.parse(raw);
+      notifyListeners();
+    }
+    return _host;
+  }
 
   String get verificationMethod {
     final index = [
@@ -150,6 +176,11 @@ class ServerModel with ChangeNotifier {
     */
 
     timerCallback() async {
+      if (isWindows && desktopType == DesktopType.main && appName == 'MuMuDesk' &&
+          (_lastHostQuery == null ||
+              DateTime.now().difference(_lastHostQuery!).inSeconds >= 5)) {
+        unawaited(readHostStatus());
+      }
       final connectionStatus =
           jsonDecode(await bind.mainGetConnectStatus()) as Map<String, dynamic>;
       final statusNum = connectionStatus['status_num'] as int;
@@ -249,6 +280,7 @@ class ServerModel with ChangeNotifier {
     var stopped = await mainGetBoolOption(kOptionStopService);
     final oldPwdText = _serverPasswd.text;
     if (stopped ||
+        (isWindows && appName == 'MuMuDesk' && temporaryPassword.isEmpty) ||
         verificationMethod == kUsePermanentPassword ||
         _approveMode == 'click') {
       _serverPasswd.text = '-';

@@ -984,6 +984,12 @@ async fn handle(data: Data, stream: &mut Connection) {
         }
         Data::Config((name, value)) => match value {
             None => {
+                #[cfg(all(windows, feature = "flutter"))]
+                if name == crate::mumudesk::host::STATUS && crate::mumudesk::is_windows_client() {
+                    let value = Some(crate::mumudesk::host::server_status());
+                    allow_err!(stream.send(&Data::Config((name, value))).await);
+                    return;
+                }
                 let value;
                 if name == "id" {
                     value = Some(Config::get_id());
