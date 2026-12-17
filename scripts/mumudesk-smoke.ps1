@@ -107,7 +107,7 @@ try {
     }
     foreach ($optionName in $expectedOptions.Keys) {
         $optionValue = (& $installedPath --option $optionName | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or $optionValue -ne $expectedOptions[$optionName]) {
+        if ($LASTEXITCODE -ne 0 -or $optionValue -cne $expectedOptions[$optionName]) {
             throw "Installed deployment option mismatch: $optionName"
         }
     }

@@ -8,6 +8,8 @@
 
 **账号与上报修复，待统一测试**　`flutter/lib/utils/mumudesk_api.dart` 统一判断登录过期和后端明确的账号禁用。`models/user_model.dart`、`ab_model.dart`、`group_model.dart`、`mumudesk_password_sync.dart` 和 `utils/mumudesk_account_reporter.dart` 对当前会话处理失效、回读与缓存，普通网络错误不清登录。改本机 ID 后下一次心跳重新上报设备信息，不受旧 ID 的失败等待影响。`desktop/mumudesk/mumudesk_account.dart` 根据本次同步结果提示，跳过拉取不报同步成功。未更改接口或密码存储方式。
 
+**Windows 打包，待统一验证**　`.github/workflows/bridge.yml` 仅为本项目 x64 生成需要的桥接版本，非发布构建按固定版本缓存生成工具，仍从当前源码生成代码。`.github/workflows/mumudesk-windows.yml` 在生成期间准备 Windows 依赖，仅取本次运行的桥接产物。发布继续禁用缓存，需两项成功。`scripts/mumudesk-smoke.ps1` 读取部署选项时区分公钥大小写。#21 在 main 未命中原生依赖缓存，旧分支缓存不共享。20 分钟是目标，冷构建与热构建用时需分别核实。
+
 ## 已实现、未实现、未验证总表
 
 “已实现”只表示仓库里有对应代码。“未实现”列同时列出范围限制、依赖和已知缺陷。“未验证”指当前版本仍缺的实际证据。可按 [功能与代码入口](WINDOWS_FEATURES.md) 定位源码，按 [Windows 真机验收单](WINDOWS_ACCEPTANCE.md) 记录结果。尚无依据宣称与 ToDesk、向日葵、UU 全功能或性能等同。

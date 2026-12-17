@@ -30,7 +30,8 @@ jobs:
   bridge:
     uses: ./.github/workflows/bridge.yml
     with:
-      use-cache: false
+      default-bridge-only: true
+      use-cache: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
 
   topmost-window:
     uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
@@ -42,7 +43,10 @@ jobs:
       target_version: Windows10
 
   windows:
-    needs: [bridge, topmost-window]
+    needs: topmost-window
+    permissions:
+      contents: read
+      actions: read
     runs-on: windows-2022
     timeout-minutes: 180
     steps:
@@ -50,12 +54,6 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-
-      - name: Restore bridge generated from this commit
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: bridge-artifact
-          path: ./
 
       - name: Install LLVM
         uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
@@ -143,6 +141,33 @@ jobs:
         uses: ./.github/actions/vcpkg-cache-save
         with:
           name: mumudesk-windows-x64
+
+      # Prepare Windows dependencies while Linux generates the bridge. v4+
+      # artifacts become available at upload, before the workflow completes.
+      - name: Wait for this run's bridge
+        shell: bash
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          while true; do
+            ready=$(gh api "$run/artifacts?name=bridge-artifact" --jq '.artifacts | any(.name == "bridge-artifact" and (.expired | not))')
+            if [[ "$ready" == true ]]; then break; fi
+            failed=$(gh api "$run/jobs" --jq '.jobs | any((.name | startswith("bridge /")) and .status == "completed" and .conclusion != "success")')
+            if [[ "$failed" == true ]]; then
+              echo "::error::Bridge generation failed"
+              exit 1
+            fi
+            sleep 15
+          done
+
+      - name: Restore bridge generated from this commit
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bridge-artifact
+          path: ./
 
       - name: Build MuMuDesk
         run: |
@@ -238,7 +263,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' || inputs.publish
-    needs: windows
+    needs: [bridge, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
