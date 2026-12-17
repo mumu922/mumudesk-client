@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -61,6 +62,22 @@ void _select(_FFI ffi, String id) {
 Future<void> _settle() async {
   for (var i = 0; i < 2; i++) {
     await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}
+
+// A native image decode can outlast two event-loop turns on a busy runner.
+Future<void> _waitForShape(CursorModel cursor, String id) async {
+  if (cursor.shapeIds.contains(id)) return;
+  final decoded = Completer<void>();
+  void changed() {
+    if (!decoded.isCompleted && cursor.shapeIds.contains(id)) decoded.complete();
+  }
+
+  cursor.addListener(changed);
+  try {
+    await decoded.future.timeout(const Duration(seconds: 5));
+  } finally {
+    cursor.removeListener(changed);
   }
 }
 
@@ -181,7 +198,7 @@ void main() {
     await _feed(ffi, '2');
     _select(ffi, '1');
     expect(ffi.cursorModel.image?.width, 8, reason: 'shape 2 until 1 is back');
-    await _settle();
+    await _waitForShape(ffi.cursorModel, '1');
     expect(ffi.cursor.fetched, ['1']);
     expect(ffi.cursorModel.image?.width, 16);
     expect(ffi.cursorModel.shapeIds, ['1']);
@@ -201,7 +218,7 @@ void main() {
     addTearDown(moved.cursorModel.disposeImages);
     moved.cursor.core.addAll(ffi.cursor.core);
     _select(moved, '1');
-    await _settle();
+    await _waitForShape(moved.cursorModel, '1');
     expect(moved.cursor.fetched, ['1']);
     expect(moved.cursorModel.cache?.id, '1');
     expect(moved.cursorModel.image?.width, 16);
