@@ -8,7 +8,24 @@
 
 **接手重点**　从 `c0bd1ffb6` 接续。六项文件传输修复均已推送，`cb271d30f` 包含 Rust 收发、落盘和回执，`fdf9a4788` 包含两端界面与回归用例，`1683af2bd` 修正会话切换测试的零延时等待，原断言保留。主控文件传输页、被控端记录侧栏的离线截图均已获用户确认。**录像存在假状态，用户要求跳过，未修。HDR 仅保留原有只读预览。**
 
-**当前进度**　[Windows #21](https://github.com/mumu922/mumudesk-client/actions/runs/50096384991) 对应旧提交 `1683af2bd`。两套桥接和窗口辅助程序通过。按先补代码、后统一测试打包的新顺序已取消，未产出可交付的安装包、便携版或冒烟结论。后续代码提交带 `[skip ci]`，不发布。
+**Windows 统一构建**　[Windows #22](https://github.com/mumu922/mumudesk-client/actions/runs/50113390874) 对应 `a6d25ec29`，windows-2022 冷构建原生依赖用时 17 分 29 秒。base 文件用例通过 22 项、忽略 3 项，应用通过 39 项，Flutter 通过 82 项。安装包生成后，冒烟脚本第 35 行发现已有身份文件，未启动安装。日志没有记录创建者，不能确定具体写入进程。GitHub 共 8 条警告和 1 条失败。修复见 `98bf5f816`、`26016d4d1`。已对 `26016d4d1` 启动 [Windows #23](https://github.com/mumu922/mumudesk-client/actions/runs/50129233260)，关闭发布，独立 Windows 机器先校验两份文件哈希再做离线安装。保留身份检查，等服务运行后再核对驱动。
+
+**Lux 联调**　[接口与部署清单](LUX_INTEGRATION.md) 和 Web 代码见 `586a757b1`。Windows 使用登录后的认证上报，停用匿名上报和企业目录请求。本机分组仍可用。Web 地址簿使用 ETag 和 If-Match，缺少版本拒绝写入。隔离回环两会话的陈旧修改和删除均返回 412，重新读取保留另一端备注。Chrome 桌面和移动视口回归 24 项通过，截图 26 张。未连生产、未发真实邮件、未部署。双机、外设、账号服务和中转现场仍需隔离环境。
+
+### #22 构建注解
+
+三条 Node 20 注解分别来自桥接 checkout、窗口辅助程序 setup-msbuild、Windows checkout 与 LLVM 安装。前两种动作已分别固定 Node 24 的 v7.0.1 和 v3。LLVM 安装动作正式版仍用 Node 20，改为 PowerShell 下载官方 LLVM 15.0.6，按 WinGet 清单核验 SHA-256 后解压。
+
+一条 libyuv 注解。#22 日志显示选择 clang-cl 和 x86_64-pc-windows-msvc。[RustDesk 上游配方](https://github.com/rustdesk/rustdesk/blob/master/res/vcpkg/libyuv/portfile.cmake) 对 MSVC 桌面目标强制 clang-cl，末尾却重新读取默认工具链。[微软上游配方](https://github.com/microsoft/vcpkg/blob/master/ports/libyuv/portfile.cmake) 将 MSVC 提示附在 usage。当前改用实际 CMake C++ 编译器记录，未切换成功则报错，保留真实 MSVC 分支的告警。
+
+四条 vcpkg 替换警告由 #22 调用栈及固定版本配方定位。重跑会记录替换前的 Libs 项，只对实际存在的目标执行替换。
+
+| 文件（相对各自包目录） | #22 配方行 | 意图与未生效原因 |
+| --- | --- | --- |
+| AOM `lib/pkgconfig/aom.pc` | aom/portfile.cmake 62 | Release 去除 Windows 无需的独立数学库。文件不含原规则所找的空格加 -lm。 |
+| AOM `debug/lib/pkgconfig/aom.pc` | aom/portfile.cmake 64 | Debug 同一处理，未出现 -lm。 |
+| FFmpeg `lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Release 去掉重复的 Cygwin -libpath。未出现以 /lib/pkgconfig/../../lib 加空格结尾的完整旧路径。 |
+| FFmpeg `debug/lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Debug 去掉重复的调试库路径，未出现 /debug/lib/pkgconfig/../../lib 加空格的旧写法。 |
 
 **账号与上报修复，待统一测试**　`flutter/lib/utils/mumudesk_api.dart` 统一判断登录过期和后端明确的账号禁用。`models/user_model.dart`、`ab_model.dart`、`group_model.dart`、`mumudesk_password_sync.dart` 和 `utils/mumudesk_account_reporter.dart` 对当前会话处理失效、回读与缓存，普通网络错误不清登录。改本机 ID 后下一次心跳重新上报设备信息，不受旧 ID 的失败等待影响。`desktop/mumudesk/mumudesk_account.dart` 根据本次同步结果提示，跳过拉取不报同步成功。未更改接口或密码存储方式。
 
