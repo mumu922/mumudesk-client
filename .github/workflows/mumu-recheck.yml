@@ -170,14 +170,26 @@ jobs:
               $x = $null
               $bitmap = [Drawing.Bitmap]::new($w,$height)
               $graphics = [Drawing.Graphics]::FromImage($bitmap)
+              $source = [Drawing.Bitmap]::new(5,5)
+              $sourceGraphics = [Drawing.Graphics]::FromImage($source)
               foreach ($pink in $true,$false,$true) {
                 $form.BackColor=if($pink){[Drawing.Color]::FromArgb(240,20,211)}else{[Drawing.Color]::FromArgb(12,220,42)}
                 $form.Refresh()
                 $until=(Get-Date).AddSeconds(12)
+                $maxHits = 0
+                $sourceSeen = $false
+                $sourceOwner = $false
+                $pinkPixels = 0
                 do {
                   [Windows.Forms.Application]::DoEvents()
                   Start-Sleep -Milliseconds 350
                   if (![MainWindow]::GetWindowRect($h,[ref]$rect) -or $form.Right -ge $rect.Left) {throw 'Source overlaps viewer'}
+                  $sx=$form.Left+[int]($form.Width/2)
+                  $sy=$form.Top+[int]($form.Height/2)
+                  $sourceOwner = [MainWindow]::GetAncestor([MainWindow]::WindowFromPoint(([long]$sy -shl 32) -bor $sx),2) -eq $form.Handle
+                  $sourceGraphics.CopyFromScreen($sx,$sy,0,0,$source.Size)
+                  $sourceSeen = $source.GetPixel(0,0).ToArgb() -eq $form.BackColor.ToArgb()
+                  if (!$sourceOwner -or !$sourceSeen) { $n=0; $other=0; continue }
                   $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size)
                   if ($null -eq $x) {
                     $n = 0
@@ -189,10 +201,18 @@ jobs:
                           $pixel = $bitmap.GetPixel($cx+$dx,$cy+$dy)
                           if ($pixel.R -gt 175 -and $pixel.B -gt 155 -and $pixel.G -lt 85) { $hits++ }
                         }}
+                        $maxHits=[Math]::Max($maxHits,$hits)
                         if ($hits -eq 9) { $x=$cx; $y=$cy; break findTile }
                       }
                     }
-                    if ($null -eq $x) { continue }
+                    if ($null -eq $x) {
+                      $pinkPixels=0
+                      for ($iy=64; $iy -lt $height; $iy+=8) { for ($ix=0; $ix -lt $w; $ix+=8) {
+                        $pixel=$bitmap.GetPixel($ix,$iy)
+                        if ($pixel.R -gt 175 -and $pixel.B -gt 155 -and $pixel.G -lt 85) { $pinkPixels++ }
+                      }}
+                      continue
+                    }
                     Write-Host "Geometry sample at viewer offset $x,$y"
                   }
                   foreach ($dx in 0,48,95) { foreach ($dy in 0,48,95) {
@@ -208,14 +228,14 @@ jobs:
                   }}
                   $n,$other = if ($pink) { $p,$g } else { $g,$p }
                 } until (($n -ge 50 -and $other -lt 20) -or (Get-Date) -gt $until)
-                Write-Host "Color pink=$pink matches=$n opposite=$other"
+                Write-Host "Color pink=$pink matches=$n opposite=$other sourceOwner=$sourceOwner sourceVisible=$sourceSeen tileHits=$maxHits globalPinkBeforeMatch=$pinkPixels"
                 if ($n -lt 50 -or $other -ge 20) {throw 'Viewer did not reproduce the new color'}
                 $measurements += @{color=($(if ($pink) {'pink'} else {'green'}));matches=$n;opposite=$other}
                 $transitions++
               }
               $report.rendered = $transitions -eq 3
               @{appCommit='ce13dd38c';viewerWidth=$w;viewerHeight=$height;sampleX=$x;sampleY=$y;sampleSize=96;step=8;measurements=$measurements} | ConvertTo-Json -Depth 4 | Set-Content test-evidence/render.json
-            } finally { if ($graphics) { $graphics.Dispose() }; if ($bitmap) { $bitmap.Dispose() }; $form.Dispose() }
+            } finally { if ($sourceGraphics) { $sourceGraphics.Dispose() }; if ($source) { $source.Dispose() }; if ($graphics) { $graphics.Dispose() }; if ($bitmap) { $bitmap.Dispose() }; $form.Dispose() }
           } finally {
             Show-ConnectionCounts 'after connection'
             foreach ($pattern in 'Cannot save local session history','direct access from','peer info supported_encoding','Received first video frame','decode first frame failed','Wrong Password','no such window','Failed to connect','Connection Error','blocked by the peer') {
