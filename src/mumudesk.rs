@@ -9,9 +9,13 @@ pub const SERVER: &str = "124.220.192.148";
 pub const API: &str = "https://desk.521015.xyz";
 pub const PUBLIC_KEY: &str = "EmriYtsTPIL2TTKHtjG+AuClg+U9QaNZ2+whDezyfFA=";
 
-pub(crate) fn use_view_only_cursor_preference() -> bool {
+pub(crate) fn is_windows_client() -> bool {
     cfg!(all(windows, feature = "flutter"))
         && config::APP_NAME.read().unwrap().as_str() == NAME
+}
+
+pub(crate) fn use_view_only_cursor_preference() -> bool {
+    is_windows_client()
 }
 
 pub fn init() {

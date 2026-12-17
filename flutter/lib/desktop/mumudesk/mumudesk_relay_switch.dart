@@ -1,10 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
-import 'package:flutter_hbb/consts.dart' show kOptionForceAlwaysRelay;
+import 'package:flutter_hbb/consts.dart'
+    show kOptionAllowWebSocket, kOptionForceAlwaysRelay;
 import 'package:flutter_hbb/models/model.dart' show FFI;
 import 'package:flutter_hbb/models/platform_model.dart';
 
 import 'mumudesk_theme.dart';
+
+String muMuRouteSummary({
+  required bool? direct,
+  required String transport,
+  required bool forced,
+}) {
+  if (direct == null) return '等待连接结果';
+  final kind = direct ? '直连' : '中转';
+  final protocol = const {'TCP', 'UDP', 'IPv6', 'WebRTC'}.contains(transport)
+      ? ' · $transport'
+      : '';
+  final next = forced ? '强制中转' : '优先直连';
+  return '当前$kind$protocol · 偏好$next';
+}
 
 /// Reads the local peer preference when the menu opens, not the cloud record.
 class MuMuRelaySwitch extends PopupMenuEntry<String> {
@@ -56,7 +71,9 @@ class _MuMuRelaySwitchState extends State<MuMuRelaySwitch> {
     }
     bool? saved;
     try {
-      final requested = value == null ? null : bool2option(_key, value);
+      // A missing key must not undo an explicit /r retry before login.
+      // Use an explicit N to turn off the preference on the next round.
+      final requested = value == null ? null : (value ? 'Y' : 'N');
       if (requested != null) {
         await bind.mainSetPeerOption(id: id, key: _key, value: requested);
       }
@@ -74,8 +91,14 @@ class _MuMuRelaySwitchState extends State<MuMuRelaySwitch> {
       if (saved == null) {
         showToast('无法确认中转设置，当前连接保持不变');
       } else {
-        session.ffiModel
-            .reconnect(session.dialogManager, session.sessionId, saved);
+        try {
+          final started = session.ffiModel.reconnect(
+              session.dialogManager, session.sessionId, saved,
+              requireRelayPreference: true);
+          if (!started) showToast('连接状态已变化，本次未重复重连。偏好将在下次连接时使用');
+        } catch (_) {
+          showToast('无法确认重连状态，请查看当前会话');
+        }
       }
     }
     if (!mounted) return;
@@ -86,6 +109,15 @@ class _MuMuRelaySwitchState extends State<MuMuRelaySwitch> {
   }
 
   Future<bool> _confirmReconnect(FFI session, bool relay) async {
+    var note = '';
+    if (!relay) {
+      if (await bind.mainGetProxyStatus()) {
+        note = '当前配置了代理，关闭设备强制中转后仍会使用中转。';
+      } else if (mainGetBoolOptionSync(kOptionAllowWebSocket)) {
+        note = 'WebSocket 已启用，常规打洞不可用。实际通道取决于 WebRTC 或中转。';
+      }
+    }
+    if (session.closed) return false;
     final result = await session.dialogManager.show<bool>(
       (_, close, __) => AlertDialog(
         scrollable: true,
@@ -103,7 +135,11 @@ class _MuMuRelaySwitchState extends State<MuMuRelaySwitch> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                relay ? '开启强制中转后，这台设备将通过中转连接。' : '关闭强制中转后，将优先尝试打洞直连，失败时自动使用中转。',
+                relay
+                    ? '开启强制中转后，这台设备将通过中转连接。'
+                    : note.isNotEmpty
+                        ? note
+                        : '关闭强制中转后，将优先尝试打洞直连，失败时自动使用中转。',
                 style: muMuText(fontSize: 14, height: 1.5),
               ),
               const SizedBox(height: 10),
@@ -137,6 +173,7 @@ class _MuMuRelaySwitchState extends State<MuMuRelaySwitch> {
       );
     }
     final locked = isOptionFixed(_key);
+    final model = widget.session?.ffiModel;
     return MergeSemantics(
       child: InkWell(
         onTap:
@@ -172,9 +209,25 @@ class _MuMuRelaySwitchState extends State<MuMuRelaySwitch> {
               ]),
               Padding(
                 padding: const EdgeInsets.only(left: 26),
-                child: Text(
-                  locked ? '管理员已锁定' : '远控卡顿时可尝试切换转发通道',
-                  style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted),
+                child: ListenableBuilder(
+                  listenable: model ?? const AlwaysStoppedAnimation(null),
+                  builder: (context, _) => Text(
+                    locked
+                        ? '管理员已锁定'
+                        : model != null && active != null
+                            ? muMuRouteSummary(
+                                direct: model.direct,
+                                transport: model.cachedPeerData.streamType,
+                                forced: active)
+                            : active == null
+                                ? '正在读取设备偏好'
+                                : active
+                                    ? '下次连接使用中转'
+                                    : '优先打洞，失败后自动中转',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted),
+                  ),
                 ),
               ),
             ],

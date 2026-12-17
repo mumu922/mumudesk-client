@@ -351,6 +351,23 @@ static UDP_UAT_ERR_LOG: LogThrottle = LogThrottle::new(ICE_LOG_INTERVAL);
 static UNEXPECTED_ICE_LOG: LogThrottle = LogThrottle::new(ICE_LOG_INTERVAL);
 static PENDING_ICE_FULL_LOG: LogThrottle = LogThrottle::new(ICE_LOG_INTERVAL);
 
+fn retry_direct_handshake(error: &hbb_common::anyhow::Error) -> bool {
+    // A transport failure can be retried. A protocol or identity rejection
+    // must be returned to the caller.
+    error.is::<tokio::time::error::Elapsed>()
+        || error.to_string() == "Reset by the peer"
+        || error.downcast_ref::<std::io::Error>().is_some_and(|e| {
+            matches!(
+                e.kind(),
+                std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::UnexpectedEof
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            )
+        })
+}
+
 fn request_allows_tcp_punch(webrtc_sdp_offer: &str) -> bool {
     // WebRTC trickle ICE retains the rendezvous socket as its signaling bridge. Only a request
     // without an offer may close that socket and reuse its local address for TCP punching.
@@ -585,7 +602,9 @@ impl Client {
             contained,
         )
         .boxed();
-        if has_webrtc_offerer {
+        // Either complete punch round can return a relay before its sibling
+        // completes a direct connection. MuMuDesk normally has WebRTC off.
+        if has_webrtc_offerer || crate::mumudesk::is_windows_client() {
             return race_transports_prefer_webrtc(
                 preferred_fut,
                 vec![fallback_fut],
@@ -931,7 +950,9 @@ impl Client {
             .and_then(|g| g.stream())
             .map(|stream| stream.local_endpoint().to_owned())
             .unwrap_or_default();
-        let allow_tcp_punch = tcp_punch_allowed() && request_allows_tcp_punch(&webrtc_sdp_offer);
+        let allow_tcp_punch = !(crate::mumudesk::is_windows_client() && interface.is_force_relay())
+            && tcp_punch_allowed()
+            && request_allows_tcp_punch(&webrtc_sdp_offer);
         // Every direct transport this round carries, not one of them: a round can carry several
         // at once (a NAT port and an offer and a v6 address), and since the TCP punch became a
         // switch it can carry none — a single name had to misreport both. `relay` is not a punch,
@@ -1537,7 +1558,7 @@ impl Client {
             (None, false) => select_ok(direct_futures).await.map(|c| c.0),
             (None, true) => Err(anyhow!("No direct transport available")),
         };
-        let (mut conn, kcp, mut typ, mut direct) = match direct_result {
+        let (mut conn, mut kcp, mut typ, mut direct) = match direct_result {
             Ok((conn, kcp, typ, direct)) => (Ok(conn), kcp, typ, direct),
             Err(e) => (Err(e), None, "", false),
         };
@@ -1570,6 +1591,7 @@ impl Client {
                     interface.update_direct(Some(false));
                     bail!("Failed to connect via relay server: {}", e);
                 }
+                kcp = None;
                 typ = "Relay";
                 direct = false;
             } else {
@@ -1585,11 +1607,15 @@ impl Client {
         let res = Self::secure_connection(peer_id, signed_id_pk.clone(), key, &mut conn).await;
         let pk: Option<Vec<u8>> = match res {
             Ok(pk) => pk,
-            Err(e) if typ == "WebRTC" && !relay_server.is_empty() => {
-                // WebRTC won the race but identity/DTLS binding failed; fall back to a freshly
-                // coordinated relay instead of failing the whole attempt. The guard is dropped
-                // first so the bad pc is closed promptly.
-                log::warn!("WebRTC secure handshake failed ({}), falling back to relay", e);
+            Err(e)
+                if !relay_server.is_empty()
+                    && (typ == "WebRTC"
+                        || (direct && crate::mumudesk::is_windows_client()
+                            && retry_direct_handshake(&e))) =>
+            {
+                // The winning stream can still time out before the handshake. A
+                // new relay must complete the same peer identity and key checks.
+                log::warn!("{typ} handshake failed ({e}), falling back to relay");
                 drop(webrtc_guard.take());
                 match Self::request_relay(
                     peer_id,
@@ -1609,6 +1635,7 @@ impl Client {
                         {
                             Ok(pk) => {
                                 conn = relay_conn;
+                                kcp = None;
                                 typ = "Relay";
                                 direct = false;
                                 pk
@@ -1622,7 +1649,7 @@ impl Client {
                     Err(relay_e) => {
                         interface.update_direct(Some(direct));
                         bail!(
-                            "WebRTC secure failed ({}); relay fallback also failed: {}",
+                            "{typ} secure failed ({}); relay fallback also failed: {}",
                             e,
                             relay_e
                         );
@@ -5316,17 +5343,17 @@ mod mumudesk_cursor_tests {
         login.id = format!("cursor-test-{}", Uuid::new_v4());
         login.config.show_remote_cursor.v = false;
         login.config.view_only.v = false;
-        login.config.store(&login.id);
         let old_name = std::mem::replace(
             &mut *config::APP_NAME.write().unwrap(),
             crate::mumudesk::NAME.to_owned(),
         );
+        login.config.store(&login.id);
         let hidden = login.toggle_option("view-only".to_owned());
         let initial_hidden = login.get_option_message(false);
         let shown = login.toggle_option("show-remote-cursor".to_owned());
         let initial_shown = login.get_option_message(false);
-        *config::APP_NAME.write().unwrap() = old_name;
         PeerConfig::remove(&login.id);
+        *config::APP_NAME.write().unwrap() = old_name;
 
         let hidden = hidden.unwrap();
         let shown = shown.unwrap();
@@ -5356,6 +5383,16 @@ mod mumudesk_cursor_tests {
 #[cfg(test)]
 mod retry_tests {
     use super::check_if_retry;
+
+    #[test]
+    fn direct_stream_failure_can_retry_but_peer_verification_cannot() {
+        use hbb_common::anyhow::anyhow;
+        use std::io::{Error, ErrorKind};
+        assert!(super::retry_direct_handshake(&Error::from(ErrorKind::TimedOut).into()));
+        assert!(super::retry_direct_handshake(&anyhow!("Reset by the peer")));
+        assert!(!super::retry_direct_handshake(&anyhow!("Peer identity mismatch")));
+        assert!(!super::retry_direct_handshake(&Error::from(ErrorKind::PermissionDenied).into()));
+    }
 
     #[test]
     fn changing_relay_preference_survives_the_next_login() {

@@ -3079,6 +3079,14 @@ pub fn session_get_common(
 ) -> Option<String> {
     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
         #[cfg(windows)]
+        if key == "mumudesk-relay-reconnect" && crate::mumudesk::is_windows_client() {
+            if !matches!(param.as_str(), "Y" | "N") || !s.reconnect_after_relay_change(param == "Y") {
+                return None;
+            }
+            session_on_waiting_for_image_dialog_show(session_id);
+            return Some("started".to_owned());
+        }
+        #[cfg(windows)]
         if key.starts_with("mumudesk-game-") {
             return s.game_command(&key, &param);
         }

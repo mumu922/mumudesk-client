@@ -360,6 +360,7 @@ class FfiModel with ChangeNotifier {
       } else if (name == 'connection_ready') {
         setConnectionType(peerId, evt['secure'] == 'true',
             evt['direct'] == 'true', evt['stream_type'] ?? '');
+        if (isWindows && appName == 'MuMuDesk') notifyListeners();
         resetRestartReconnectState();
       } else if (name == 'switch_display') {
         // switch display is kept for backward compatibility
@@ -1128,17 +1129,31 @@ class FfiModel with ChangeNotifier {
     _pendingRestoreTimer = null;
   }
 
-  void reconnect(OverlayDialogManager dialogManager, SessionID sessionId,
-      bool forceRelay) {
+  bool reconnect(OverlayDialogManager dialogManager, SessionID sessionId,
+      bool forceRelay, {bool requireRelayPreference = false}) {
     parent.target?.inputModel.stopDeviceInput();
     // Disable relative mouse mode before reconnecting to ensure cursor is released.
     parent.target?.inputModel.setRelativeMouseMode(false);
     _cancelPendingMonitorRestore();
-    bind.sessionReconnect(sessionId: sessionId, forceRelay: forceRelay);
+    if (requireRelayPreference && isWindows && appName == 'MuMuDesk') {
+      final accepted = bind.sessionGetCommonSync(
+          sessionId: sessionId,
+          key: 'mumudesk-relay-reconnect',
+          param: forceRelay ? 'Y' : 'N');
+      if (accepted != 'started') return false;
+    } else {
+      bind.sessionReconnect(sessionId: sessionId, forceRelay: forceRelay);
+    }
+    if (isWindows && appName == 'MuMuDesk') {
+      _direct = null;
+      _secure = null;
+      notifyListeners();
+    }
     clearPermissions();
     dialogManager.dismissAll();
     dialogManager.showLoading(translate('Connecting...'),
         onCancel: closeConnection);
+    return true;
   }
 
   Future<void> showRelayHintDialog(

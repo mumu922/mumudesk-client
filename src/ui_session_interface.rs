@@ -1341,13 +1341,36 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     pub fn reconnect(&self, force_relay: bool) {
+        self.reconnect_inner(force_relay, false);
+    }
+
+    #[cfg(all(windows, feature = "flutter"))]
+    pub(crate) fn reconnect_after_relay_change(&self, force_relay: bool) -> bool {
+        {
+            let login = self.lc.read().unwrap();
+            if login.conn_type != ConnType::DEFAULT_CONN || login.peer_info.is_none() {
+                return false;
+            }
+            let stored = login.load_config();
+            let expected = if force_relay { "Y" } else { "N" };
+            if stored.options.get("force-always-relay").map(String::as_str) != Some(expected) {
+                return false;
+            }
+        }
+        self.reconnect_inner(force_relay, true)
+    }
+
+    fn reconnect_inner(&self, force_relay: bool, require_active: bool) -> bool {
         // 1. If current session is connecting, do not reconnect.
         // 2. If the connection is established, send `Data::Close`.
         // 3. If the connection is disconnected, do nothing.
         let mut connection_round_state_lock = self.connection_round_state.lock().unwrap();
+        if require_active && !connection_round_state_lock.is_connected() {
+            return false;
+        }
         if self.thread.lock().unwrap().is_some() {
             match connection_round_state_lock.state {
-                ConnectionState::Connecting => return,
+                ConnectionState::Connecting => return false,
                 ConnectionState::Connected => self.send(Data::Close),
                 ConnectionState::Disconnected => {}
             }
@@ -1379,6 +1402,7 @@ impl<T: InvokeUiSession> Session<T> {
         *lock = Some(std::thread::spawn(move || {
             io_loop(cloned, round);
         }));
+        true
     }
 
     #[cfg(not(feature = "flutter"))]

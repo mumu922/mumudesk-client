@@ -622,7 +622,8 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                         onChanged:
                             canSetBackground ? _setShowDesktopBackground : null,
                       ),
-                      MuMuRelaySwitch(widget.id, session: ffi),
+                      if (RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(widget.id))
+                        MuMuRelaySwitch(widget.id, session: ffi),
                       const Divider(),
                       const Padding(
                         padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
