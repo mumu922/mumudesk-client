@@ -1526,7 +1526,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     icon: sync.enabled
                         ? Icons.enhanced_encryption_outlined
                         : Icons.lock_outline_rounded,
-                    label: sync.enabled ? '已加密同步' : '密码同步',
+                    label: '密码同步',
                     onTap: _openVault,
                   ),
                 _filledAction(

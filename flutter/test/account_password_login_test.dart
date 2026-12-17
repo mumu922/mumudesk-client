@@ -10,6 +10,7 @@ import 'package:flutter_hbb/desktop/mumudesk/mumudesk_account.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_history.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_relay_switch.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_theme.dart';
+import 'package:flutter_hbb/desktop/mumudesk/mumudesk_vault_dialog.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
@@ -27,6 +28,7 @@ class _Binding extends Fake implements RustdeskImpl {
   (int, String)? registrationError;
   Map<String, dynamic>? addressBook;
   String? localAccount;
+  int session = 0;
   final peerOptions = <(String, String), String>{};
   final reconnects = <bool>[];
   final history = <Map<String, dynamic>>[];
@@ -104,7 +106,7 @@ class _Binding extends Fake implements RustdeskImpl {
   @override
   String mainGetLocalOption({required String key, dynamic hint}) {
     if (localAccount != null) {
-      if (key == 'access_token') return 'active/$localAccount';
+      if (key == 'access_token') return 'active/$localAccount/$session';
       if (key == 'user_info') return jsonEncode({'name': localAccount});
     }
     return key == kOptionEnableFlutterHttpOnRust ? 'Y' : '';
@@ -144,7 +146,7 @@ class _Binding extends Fake implements RustdeskImpl {
       addressBook = jsonDecode(jsonDecode(body!)['data']);
       return;
     }
-    if (path == '/api/ab/get') return;
+    if (path == '/api/ab/get' || path == '/api/ab/vault/get') return;
     if (path.startsWith('/api/client/register')) {
       expectSync(jsonDecode(header)['Content-Type'], 'application/json');
       registrationRequests
@@ -158,7 +160,9 @@ class _Binding extends Fake implements RustdeskImpl {
   Future<String?> mainGetHttpStatus({required String url, dynamic hint}) async {
     if (Uri.parse(url).path.startsWith('/api/ab')) {
       return jsonEncode({
-        'body': jsonEncode({'data': addressBook}),
+        'body': jsonEncode(Uri.parse(url).path == '/api/ab/vault/get'
+            ? {'revision': null, 'vault': null}
+            : {'data': addressBook}),
         'headers': {'content-type': 'application/json'},
         'status_code': 200,
       });
@@ -287,6 +291,26 @@ void main() {
     expect(device.read() == replacement, isTrue);
     expect(device.delete(), isTrue);
     expect(device.read() == null, isTrue);
+  }, skip: !isWindows);
+
+  test('A skipped address book pull does not confirm a password refresh',
+      () async {
+    expect(await gFFI.abModel.refreshMuMuPasswords(), isFalse);
+  });
+
+  testWidgets('A new login invalidates an open vault even for the same account',
+      (tester) async {
+    binding.localAccount = const Uuid().v4();
+    addTearDown(() {
+      binding.localAccount = null;
+      binding.session = 0;
+    });
+    await tester.pumpWidget(const MaterialApp(home: MuMuVaultDialog()));
+    await tester.pumpAndSettle();
+    binding.session++;
+    await tester.tap(find.text('开启加密同步'));
+    await tester.pumpAndSettle();
+    expect(find.text('登录状态已改变，请关闭后重新打开'), findsOneWidget);
   }, skip: !isWindows);
 
   for (final editing in [false, true]) {

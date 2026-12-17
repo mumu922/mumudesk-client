@@ -98,16 +98,22 @@ class MuMuPasswordSync {
         await session.apply(passwords);
       });
 
-  Future<void> refresh() async {
-    if (!enabled) return;
+  Future<bool> refresh() async {
+    if (!enabled) return false;
     final account = MuMuDeskCredential.currentAccount;
+    final login = MuMuDeskCredential.currentLogin;
     try {
       await _run((session) async {
         final (_, _, passwords) = await session.readUnlocked();
         await session.apply(passwords);
       });
+      return true;
     } on PasswordSyncError catch (e) {
-      if (MuMuDeskCredential.currentAccount == account) error.value = e.message;
+      if (MuMuDeskCredential.currentLogin == login &&
+          MuMuDeskCredential.currentAccount == account) {
+        error.value = e.message;
+      }
+      return false;
     }
   }
 

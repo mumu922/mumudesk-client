@@ -16,6 +16,7 @@ class MuMuVaultDialog extends StatefulWidget {
 class _MuMuVaultDialogState extends State<MuMuVaultDialog> {
   final _sync = gFFI.abModel.passwordSync;
   final _account = MuMuDeskCredential.currentAccount;
+  final _login = MuMuDeskCredential.currentLogin;
   final _password = TextEditingController();
   final _confirmation = TextEditingController();
   String? _revision;
@@ -40,7 +41,10 @@ class _MuMuVaultDialogState extends State<MuMuVaultDialog> {
   }
 
   void _checkAccount() {
-    if (_account == null || _account != MuMuDeskCredential.currentAccount) {
+    if (_account == null ||
+        _login == null ||
+        _login != MuMuDeskCredential.currentLogin ||
+        _account != MuMuDeskCredential.currentAccount) {
       throw const PasswordSyncError('登录状态已改变，请关闭后重新打开');
     }
   }
@@ -83,14 +87,19 @@ class _MuMuVaultDialogState extends State<MuMuVaultDialog> {
         if (book.pulling || gFFI.userModel.networkError.value.isNotEmpty) {
           throw const PasswordSyncError('当前无法刷新地址簿，请稍后重试');
         }
-        await book.pullAb(force: ForcePullAb.current, quiet: false);
+        final applied = await book.refreshMuMuPasswords();
+        _checkAccount();
+        final current = book.current;
         if (book.abPullError.value.isNotEmpty ||
-            !book.current.initialized ||
-            book.current.abPulling) {
+            current is! LegacyAb ||
+            !current.readyForCurrentLogin) {
           throw const PasswordSyncError('地址簿刷新未完成，请稍后重试');
         }
         final error = _sync.error.value;
         if (error != null) throw PasswordSyncError(error);
+        if (!applied || !_sync.enabled) {
+          throw const PasswordSyncError('未能确认密码已同步，请重新打开同步设置后重试');
+        }
       }, '已刷新设备和密码');
 
   Widget _field(TextEditingController controller, String label) => Padding(

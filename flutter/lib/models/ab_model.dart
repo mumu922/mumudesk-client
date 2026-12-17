@@ -9,7 +9,6 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:get/get.dart';
-import 'package:uuid/uuid.dart';
 import 'package:bot_toast/bot_toast.dart';
 
 import '../utils/http_service.dart' as http;
@@ -135,13 +134,21 @@ class AbModel {
   var _pulling = false;
   bool get pulling => _pulling;
   Future<void> pullAb(
+          {required ForcePullAb? force, required bool quiet}) =>
+      _pullAndSync(force: force, quiet: quiet);
+
+  // A manual sync needs a receipt from this request, not a previous snapshot.
+  Future<bool> refreshMuMuPasswords() =>
+      _pullAndSync(force: ForcePullAb.current, quiet: false);
+
+  Future<bool> _pullAndSync(
       {required ForcePullAb? force, required bool quiet}) async {
-    if (bind.isDisableAb()) return;
-    if (!gFFI.userModel.isLogin) return;
-    if (gFFI.userModel.networkError.isNotEmpty) return;
-    if (_pulling) return;
+    if (bind.isDisableAb()) return false;
+    if (!gFFI.userModel.isLogin) return false;
+    if (gFFI.userModel.networkError.isNotEmpty) return false;
+    if (_pulling) return false;
     if (force == null && _pulledOnce) {
-      return;
+      return false;
     }
     final generation = _accountGeneration;
     _pulling = true;
@@ -149,23 +156,33 @@ class AbModel {
       _listPullError.value = '';
       current.pullError.value = '';
     }
+    var passwordsApplied = false;
     try {
-      await _pullAb(force: force, quiet: quiet);
+      passwordsApplied = await _pullAb(force: force, quiet: quiet);
       if (generation == _accountGeneration) _refreshTab();
     } catch (error) {
       if (generation == _accountGeneration && isWindows && appName == 'MuMuDesk') {
         _setListPullError(error, quiet: quiet);
       }
     }
-    if (generation != _accountGeneration) return;
+    if (generation != _accountGeneration) return false;
     _pulling = false;
     _pulledOnce = true;
+    return passwordsApplied;
   }
 
-  Future<void> _pullAb(
+  Future<bool> _pullAb(
       {required ForcePullAb? force, required bool quiet}) async {
     final generation = _accountGeneration;
-    if (force == null && listInitialized && current.initialized) return;
+    if (force == null && listInitialized && current.initialized) return false;
+    Future<BaseAb?> pullCurrent() async {
+      final book = current;
+      if (book.abPulling) return null;
+      await book.pullAb(quiet: quiet);
+      return book.initialized ? book : null;
+    }
+
+    BaseAb? pulled;
     debugPrint("pullAb, force: $force, quiet: $quiet");
     if (!listInitialized || force == ForcePullAb.listAndCurrent) {
       try {
@@ -173,9 +190,9 @@ class AbModel {
         _personalAbGuid = null;
         // `true`: continue init. `false`: stop, error already recorded.
         if (!await _getPersonalAbGuid(quiet: quiet)) {
-          return;
+          return false;
         }
-        if (generation != _accountGeneration) return;
+        if (generation != _accountGeneration) return false;
         legacyMode.value = _personalAbGuid == null;
         if (!legacyMode.value && _maxPeerOneAb == 0) {
           await _getAbSettings(quiet: quiet);
@@ -220,8 +237,8 @@ class AbModel {
           }
         }
         // pull current address book
-        await current.pullAb(quiet: quiet);
-        if (generation != _accountGeneration) return;
+        pulled = await pullCurrent();
+        if (generation != _accountGeneration) return false;
         // try initialize personal address book
         if (!current.isPersonal()) {
           final personalAb = addressbooks[_personalAddressBookName];
@@ -236,19 +253,22 @@ class AbModel {
     } else if (listInitialized &&
         (!current.initialized || force == ForcePullAb.current)) {
       try {
-        await current.pullAb(quiet: quiet);
+        pulled = await pullCurrent();
       } catch (e) {
         debugPrint("pull current Ab error: $e");
       }
     }
-    if (generation != _accountGeneration) return;
+    if (generation != _accountGeneration) return false;
     _callbackPeerUpdate();
     if (listInitialized && current.initialized) {
       _saveCache();
-      if (current.isLegacy() && desktopType == DesktopType.main) {
-        await passwordSync.refresh();
+      if (identical(pulled, current) &&
+          current.isLegacy() &&
+          desktopType == DesktopType.main) {
+        return passwordSync.refresh();
       }
     }
+    return false;
   }
 
   void _setListPullError(Object err, {required bool quiet, int? statusCode}) {
@@ -1028,11 +1048,7 @@ class LegacyAb extends BaseAb {
   bool get _verifyWrites => isWindows && _isMuMuDesk;
   bool _pushing = false;
 
-  // Do not retain a second copy of the bearer token in a cached address book.
-  String? get _login {
-    final token = bind.mainGetLocalOption(key: 'access_token');
-    return token.isEmpty ? null : const Uuid().v5(Uuid.NAMESPACE_URL, token);
-  }
+  String? get _login => MuMuDeskCredential.currentLogin;
 
   bool get readyForCurrentLogin => initialized && !abPulling && !_pushing &&
       _loadedFor != null && _loadedFor == _login;

@@ -1,8 +1,14 @@
 # 沐木远控交接记录
 
-更新于 2026-12-17 14:54 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
+更新于 2026-12-17 15:01 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
 
 ## 当前交接与问题卡（优先于下文历史记录）
+
+### 2026-12-17 15:01 UTC　Windows 同步结果与检查范围
+
+- **修复密码同步误报。** `flutter/lib/models/{ab_model,mumudesk_password_sync}.dart` 在本次拉取和解密、写入、回读索引都成功后才确认。被禁用、跳过、正在拉取、账号重置及失败均不能沿用旧成功状态。`flutter/lib/utils/mumudesk_credentials.dart` 与 `desktop/mumudesk/mumudesk_{account,vault_dialog}.dart` 将弹窗绑定本次登录，入口只写「密码同步」。没有改服务端、FFI、存储格式和加密参数。原自动刷新及其他平台地址簿需随同回归。
+- **证据。** 增补 `flutter/test/account_password_login_test.dart` 中跳过刷新和同账号重新登录两项用例，未执行。用隔离桥接类型声明分析这 6 个 Dart 文件，0 条诊断。`aa6089f9f` 在 Linux 上使用 Rust stable、LLVM-MinGW、编解码库头文件和临时桥接类型声明，Windows GNU 目标 `cargo check --locked --offline -p rustdesk --lib --tests --features flutter` 通过。未链接，未覆盖正式桥接、硬件编解码、MSVC 或真机。临时声明只在工作区外的检查目录。
+- **接下来。** 已获得用户确认，在被控端 `src/server/connection.rs` 与 `src/server/video_service.rs` 排队和回传前检查截图订阅。开发完再统一测试、手动非发布构建。其余约束及验收单沿用下条。
 
 ### 2026-12-17 14:54 UTC　从 `03f7c5b0f` 恢复 Windows 开发
 

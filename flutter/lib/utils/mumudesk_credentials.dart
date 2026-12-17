@@ -13,6 +13,13 @@ class MuMuDeskCredential {
 
   MuMuDeskCredential._(this._target);
 
+  // Bind a long-lived dialog or cached book to this login without retaining
+  // another copy of the bearer token. Logging in again invalidates both.
+  static String? get currentLogin {
+    final token = bind.mainGetLocalOption(key: 'access_token');
+    return token.isEmpty ? null : const Uuid().v5(Uuid.NAMESPACE_URL, token);
+  }
+
   static String? get currentAccount {
     if (!isWindows ||
         appName != 'MuMuDesk' ||
