@@ -146,7 +146,7 @@ class _MuMuVaultDialogState extends State<MuMuVaultDialog> {
                 if (form) ...[
                   Text(_revision == null
                       ? '设置 12–128 位独立同步口令。开启后，本机地址簿的连接密码会加密上传。换机时需要这条口令。'
-                      : '输入这份地址簿的独立同步口令。本机独有的密码会加密上传，同一设备有两个密码时使用云端版本。'),
+                      : '输入同步口令下载密码。同一设备使用云端版本。本机独有的密码不会自动上传，需编辑设备确认保存。'),
                   _field(_password, '同步口令'),
                   if (_revision == null) _field(_confirmation, '确认同步口令'),
                   const SizedBox(height: 12),

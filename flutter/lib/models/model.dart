@@ -4208,6 +4208,7 @@ class FFI {
     // Else this session is a new one.
     if (isNewPeer) {
       // Look up the secret in this window, never in launch arguments or tab IPC.
+      var windowsCredential = false;
       if ((password == null || password.isEmpty) &&
           isSharedPassword != true &&
           loginMethod.isEmpty &&
@@ -4218,6 +4219,7 @@ class FFI {
           !isRdp &&
           !isTerminal) {
         password = MuMuDeskCredential.forDevice(id)?.read();
+        windowsCredential = password != null && password.isNotEmpty;
       }
       // ignore: unused_local_variable
       final addRes = bind.sessionAddSync(
@@ -4233,7 +4235,7 @@ class FFI {
         password: password ?? '',
         isSharedPassword: isSharedPassword ?? false,
         connToken: connToken,
-        loginMethod: loginMethod,
+        loginMethod: windowsCredential ? 'mumudesk-credential' : loginMethod,
       );
     } else if (display != null) {
       if (displays == null) {

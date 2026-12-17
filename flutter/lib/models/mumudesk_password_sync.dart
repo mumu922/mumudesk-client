@@ -77,20 +77,18 @@ class MuMuPasswordSync {
         session.ensureCurrent();
         final ids = session.deviceIds;
         session.ensureBookContainsPasswords(ids, passwords);
-        var changed = existing == null;
-        final previouslySynced =
-            existing == null ? <String>{} : session.syncedIds;
-        for (final id in ids
-            .difference(passwords.keys.toSet())
-            .difference(previouslySynced)) {
-          session.ensureCurrent();
-          final password = MuMuDeskCredential.forDevice(id)?.read();
-          if (password == null || password.isEmpty) continue;
-          await vault.setPassword(id, password, key);
-          passwords[id] = password;
-          changed = true;
+        // Unlocking an existing vault is a download. A missing entry may have
+        // been deliberately removed on another PC while this one was offline.
+        if (create) {
+          for (final id in ids) {
+            session.ensureCurrent();
+            final password = MuMuDeskCredential.forDevice(id)?.read();
+            if (password == null || password.isEmpty) continue;
+            await vault.setPassword(id, password, key);
+            passwords[id] = password;
+          }
+          await session.write(vault.toRequest());
         }
-        if (changed) await session.write(vault.toRequest());
         final localKey =
             jsonEncode([vault.salt, base64Encode(await key.extractBytes())]);
         session.ensureCurrent();
@@ -113,10 +111,18 @@ class MuMuPasswordSync {
     }
   }
 
-  Future<void> save(String id, String password) async {
+  Future<void> save(String id, String password) => _change(id, password);
+
+  Future<void> remove(String id) => _change(id, null);
+
+  Future<void> _change(String id, String? password) async {
+    final credential = MuMuDeskCredential.forDevice(id);
+    if (credential == null) throw const PasswordSyncError('无法识别当前账号或设备');
     if (!enabled) {
-      if (MuMuDeskCredential.forDevice(id)?.save(password) != true) {
-        throw const PasswordSyncError('本机未能保存密码，请重试或留空保留原密码');
+      if (password == null
+          ? !credential.delete()
+          : !credential.save(password)) {
+        throw const PasswordSyncError('本机密码更新失败，请检查 Windows 凭据管理器');
       }
       return;
     }
@@ -131,13 +137,22 @@ class MuMuPasswordSync {
       final remote = passwords[id];
       if (remote != password &&
           (remote != null || session.syncedIds.contains(id)) &&
-          remote != MuMuDeskCredential.forDevice(id)?.read()) {
+          remote != credential.read()) {
         throw const PasswordSyncError('其他电脑已更新此密码，请先刷新再编辑');
       }
       if (remote != password) {
-        await vault.setPassword(id, password, key);
+        if (password == null) {
+          vault.entries.remove(id);
+          passwords.remove(id);
+        } else {
+          await vault.setPassword(id, password, key);
+          passwords[id] = password;
+        }
         await session.write(vault.toRequest());
-        passwords[id] = password;
+      }
+      session.ensureCurrent();
+      if (password == null && !credential.delete()) {
+        throw const PasswordSyncError('云端密码已移除，本机删除失败，请重试');
       }
       await session.apply(passwords);
     });
@@ -151,8 +166,7 @@ class MuMuPasswordSync {
         if (!MuMuDeskCredential.forVault(session.account).delete()) {
           throw const PasswordSyncError('本机解锁密钥移除失败，请重试');
         }
-        await bind.mainSetLocalOption(
-            key: _indexKey(session.account), value: '');
+        await session.saveIndex('');
       });
 }
 
@@ -231,8 +245,14 @@ class _SyncSession {
 
   Future<void> write(Map<String, dynamic> request) async {
     final response = await _post('/api/ab/vault', request);
+    final revision = response['revision'];
     if (response['ok'] != true ||
-        (request['vault'] != null && response['revision'] is! String)) {
+        !response.containsKey('revision') ||
+        (request['vault'] == null
+            ? revision != null
+            : revision is! String ||
+                revision.isEmpty ||
+                revision == request['revision'])) {
       throw const PasswordSyncError('服务器未确认密码同步，请刷新后重试');
     }
   }
@@ -258,7 +278,6 @@ class _SyncSession {
   Future<void> apply(Map<String, String> passwords) async {
     ensureCurrent();
     ensureBookContainsPasswords(deviceIds, passwords);
-    final key = MuMuPasswordSync._indexKey(account);
     final synced = syncedIds;
     for (final entry in passwords.entries) {
       final credential = MuMuDeskCredential.forDevice(entry.key);
@@ -272,8 +291,17 @@ class _SyncSession {
         throw const PasswordSyncError('未能清理已删除设备的本机密码，请刷新后重试');
       }
     }
-    await bind.mainSetLocalOption(
-        key: key, value: jsonEncode(passwords.keys.toList()));
+    await saveIndex(jsonEncode(passwords.keys.toList()..sort()));
+  }
+
+  Future<void> saveIndex(String value) async {
+    ensureCurrent();
+    final key = MuMuPasswordSync._indexKey(account);
+    await bind.mainSetLocalOption(key: key, value: value);
+    ensureCurrent();
+    if (bind.mainGetLocalOption(key: key) != value) {
+      throw const PasswordSyncError('本机未保存同步状态，请刷新后重试');
+    }
   }
 
   void ensureBookContainsPasswords(

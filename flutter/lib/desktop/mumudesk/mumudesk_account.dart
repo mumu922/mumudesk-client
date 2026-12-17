@@ -2130,6 +2130,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     var idText = peer?.id ?? '';
     var aliasText = peer?.alias ?? '';
     var password = '';
+    var clearPassword = false;
     var savedId = peer?.id;
     var savedAlias = peer?.alias;
     var busy = false;
@@ -2178,7 +2179,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               fail('地址簿尚未就绪或设备已移除，请刷新信息后重试');
               return;
             }
-            if (password.isNotEmpty && credential == null) {
+            if ((password.isNotEmpty || clearPassword) && credential == null) {
               fail('本机凭据管理器不可用，请在 Windows 客户端登录后保存密码');
               return;
             }
@@ -2212,8 +2213,14 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                 fail('登录状态已变化，请重新打开地址簿');
                 return;
               }
-              if (password.isNotEmpty) {
+              if (clearPassword) {
+                await book.passwordSync.remove(id);
+              } else if (password.isNotEmpty) {
                 await book.passwordSync.save(id, password);
+              }
+              if (!sameAccount()) {
+                fail('登录状态已变化，请重新打开地址簿');
+                return;
               }
               if (dialogContext.mounted) Navigator.of(dialogContext).pop(true);
             } on PasswordSyncError catch (e) {
@@ -2281,14 +2288,17 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   const SizedBox(height: 12),
                   _dialogFieldLabel('连接密码'),
                   TextFormField(
-                    readOnly: busy,
+                    key: ValueKey(clearPassword),
+                    readOnly: busy || clearPassword,
                     obscureText: true,
                     autocorrect: false,
                     enableSuggestions: false,
                     enableIMEPersonalizedLearning: false,
                     style: muMuText(fontSize: 14),
                     decoration: InputDecoration(
-                      hintText: savedId == null
+                      hintText: clearPassword
+                          ? '保存后移除地址簿密码'
+                          : savedId == null
                           ? '选填，保存后下次连接自动使用'
                           : '留空保留原密码，输入新密码可替换',
                       suffixIcon:
@@ -2297,6 +2307,23 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     onChanged: (text) => password = text,
                     onFieldSubmitted: (_) => submit(),
                   ),
+                  if (editing && isWindows)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: clearPassword,
+                      title: Text(gFFI.abModel.passwordSync.enabled
+                          ? '删除本机和云端的该设备地址簿密码'
+                          : '删除本机的该设备地址簿密码'),
+                      subtitle: clearPassword
+                          ? const Text('保留设备与备注。原生“记住密码”单独管理。')
+                          : null,
+                      onChanged: busy ? null : (value) => setDialogState(() {
+                        password = '';
+                        clearPassword = value == true;
+                      }),
+                    ),
                   if (error != null) ...[
                     const SizedBox(height: 12),
                     KeyedSubtree(key: errorKey, child: _dialogError(error!)),
@@ -2310,7 +2337,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     );
     password = '';
     if (mounted && result == true) {
-      showToast(editing ? '设备信息已更新' : '设备已添加到地址簿');
+      showToast(clearPassword ? '已移除地址簿密码' : editing ? '设备信息已更新' : '设备已添加到地址簿');
     }
   }
 

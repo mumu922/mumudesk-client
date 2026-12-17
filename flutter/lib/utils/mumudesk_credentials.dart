@@ -42,6 +42,7 @@ class MuMuDeskCredential {
   }
 
   String? read() => readWindowsCredential(_target);
-  bool save(String password) => saveWindowsCredential(_target, password);
+  bool save(String password) =>
+      saveWindowsCredential(_target, password) && read() == password;
   bool delete() => deleteWindowsCredential(_target);
 }

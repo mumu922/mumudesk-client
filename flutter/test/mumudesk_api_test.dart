@@ -2,11 +2,42 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/utils/mumudesk_api.dart';
 
 void main() {
+  test('book read-back compares only IDs and aliases and rejects duplicates',
+      () {
+    final first = muMuBookSnapshot({
+      'peers': [
+        {'id': 100001, 'alias': '办公室', 'password': 'not-synced'},
+        {'id': 'desk02'},
+      ]
+    });
+    final second = muMuBookSnapshot({
+      'peers': [
+        {'id': 'desk02', 'alias': ''},
+        {'id': '100001', 'alias': '办公室'},
+      ]
+    });
+    expect(first, second);
+    expect(first, isNot(contains('not-synced')));
+    expect(
+        () => muMuBookSnapshot({
+              'peers': [
+                {'id': 123},
+                {'id': '123'}
+              ]
+            }),
+        throwsFormatException);
+    expect(muMuBookTag({'ETag': '"revision"'}), '"revision"');
+    expect(muMuBookTag({'etag': 'W/"weak"'}), isNull);
+    expect(muMuBookTag({'etag': '*'}), isNull);
+  });
+
   test('decodes the legacy address book JSON string and object payloads', () {
     const addressBook = '{"tags":["办公"],"peers":[{"id":"MuMu01"}]}';
     final decoded = decodeMuMuDeskAddressBookData(addressBook)!;
     expect(decoded['tags'], ['办公']);
-    expect(decoded['peers'], [{'id': 'MuMu01'}]);
+    expect(decoded['peers'], [
+      {'id': 'MuMu01'}
+    ]);
     expect(decodeMuMuDeskAddressBookData(decoded), decoded);
     expect(decodeMuMuDeskAddressBookData('null'), isNull);
     expect(decodeMuMuDeskAddressBookData(null), isNull);
@@ -16,7 +47,8 @@ void main() {
     expect(() => decodeMuMuDeskAddressBookData('[]'), throwsFormatException);
   });
 
-  test('shows Chinese identity, collision and format errors from RegisterPk', () {
+  test('shows Chinese identity, collision and format errors from RegisterPk',
+      () {
     expect(muMuDeskChangeIdError('UUID_MISMATCH'), contains('设备身份校验失败'));
     expect(muMuDeskChangeIdError('Not available'), contains('已被占用'));
     expect(muMuDeskChangeIdError('ID_EXISTS'), contains('已被占用'));

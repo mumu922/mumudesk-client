@@ -9,6 +9,38 @@ Map<String, dynamic>? decodeMuMuDeskAddressBookData(dynamic data) {
   return decoded;
 }
 
+/// Only the two fields in the public address book participate in read-back.
+/// Reject duplicate IDs rather than silently overwriting one device's alias.
+String muMuBookSnapshot(dynamic data) {
+  final book = decodeMuMuDeskAddressBookData(data);
+  final entries = book == null ? const [] : book['peers'];
+  if (entries is! List) throw const FormatException('缺少设备列表');
+  final aliases = <String, String>{};
+  for (final entry in entries) {
+    if (entry is! Map) throw const FormatException('设备格式错误');
+    final value = entry['id'];
+    if (value is! int && value is! String)
+      throw const FormatException('设备 ID 格式错误');
+    final id = value.toString().trim();
+    final alias = entry['alias'] ?? '';
+    if (id.isEmpty || aliases.containsKey(id) || alias is! String) {
+      throw const FormatException('设备 ID 重复或备注格式错误');
+    }
+    aliases[id] = alias;
+  }
+  final ids = aliases.keys.toList()..sort();
+  return jsonEncode({for (final id in ids) id: aliases[id]});
+}
+
+String? muMuBookTag(Map<String, String> headers) {
+  for (final header in headers.entries) {
+    if (header.key.toLowerCase() != 'etag') continue;
+    final value = header.value.trim();
+    if (RegExp(r'^"[^"\r\n]+"$').hasMatch(value)) return value;
+  }
+  return null;
+}
+
 String? muMuDeskChangeIdError(String status) {
   switch (status) {
     case 'UUID_MISMATCH':

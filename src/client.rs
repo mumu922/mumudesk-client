@@ -2806,6 +2806,9 @@ impl VideoHandler {
 // The source of sent password
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum PasswordSource {
+    // A Windows Credential Manager entry belongs to this account only.
+    // Never promote its hash to a device-wide recent password.
+    WindowsCredential,
     PersonalAb(Vec<u8>),
     SharedAb(String),
     Undefined,
@@ -2988,7 +2991,9 @@ impl LoginConfigHandler {
         self.id = id;
         self.conn_type = conn_type;
         self.login_method = Default::default();
-        if !login_method.is_empty() && !self.set_login_method(login_method) {
+        if login_method == "mumudesk-credential" && crate::mumudesk::is_windows_client() {
+            self.password_source = PasswordSource::WindowsCredential;
+        } else if !login_method.is_empty() && !self.set_login_method(login_method) {
             log::warn!("Failed to initialize login method: {}", login_method);
         }
         let config = self.load_config();
@@ -3765,7 +3770,9 @@ impl LoginConfigHandler {
         let password0 = config.password.clone();
         let remember = self.remember;
         let hash = self.hash.clone();
-        if remember && !self.skips_saved_password() {
+        let update_saved_password = !self.skips_saved_password()
+            && self.password_source != PasswordSource::WindowsCredential;
+        if remember && update_saved_password {
             // remember is true: use PeerConfig password or ui login
             // not sync shared password to recent
             if !password.is_empty()
@@ -3775,7 +3782,7 @@ impl LoginConfigHandler {
                 config.password = password.clone();
                 log::debug!("remember password of {}", self.id);
             }
-        } else if !self.skips_saved_password() {
+        } else if update_saved_password {
             if self.password_source.is_personal_ab(&password) {
                 // sync personal ab password to recent automatically
                 config.password = password.clone();
@@ -3802,7 +3809,7 @@ impl LoginConfigHandler {
         #[cfg(feature = "flutter")]
         {
             // sync connected password to personal ab automatically if it is not shared password
-            if !self.skips_saved_password()
+            if update_saved_password
                 && !config.password.is_empty()
                 && !self.password_source.is_shared_ab(&password, &hash)
                 && !self.password_source.is_personal_ab(&password)
@@ -4787,7 +4794,10 @@ pub async fn handle_hash(
             hasher.update(&hash.salt);
             let res = hasher.finalize();
             password = res[..].into();
-            lc.write().unwrap().password_source = Default::default();
+            let mut login = lc.write().unwrap();
+            if login.password_source != PasswordSource::WindowsCredential {
+                login.password_source = Default::default();
+            }
         }
     }
     // shared password
@@ -5381,6 +5391,22 @@ mod mumudesk_cursor_tests {
 #[cfg(test)]
 mod retry_tests {
     use super::check_if_retry;
+
+    #[test]
+    fn account_credential_does_not_overwrite_a_native_remembered_password() {
+        use super::*;
+        let mut login = LoginConfigHandler::default();
+        login.id = format!("vault-source-test-{}", Uuid::new_v4());
+        login.remember = true;
+        login.config.password = vec![12, 13];
+        login.config.store(&login.id);
+        login.password = vec![18, 19];
+        login.password_source = PasswordSource::WindowsCredential;
+        login.handle_peer_info(&PeerInfo::default());
+        let saved = login.load_config();
+        PeerConfig::remove(&login.id);
+        assert_eq!(saved.password, [12, 13]);
+    }
 
     #[test]
     fn direct_stream_failure_can_retry_but_peer_verification_cannot() {

@@ -1023,7 +1023,9 @@ abstract class BaseAb {
 class LegacyAb extends BaseAb {
   bool get _isMuMuDesk => appName == 'MuMuDesk';
   String? _etag;
+  String? _verifiedBook;
   String? _loadedFor;
+  bool get _verifyWrites => isWindows && _isMuMuDesk;
   bool _pushing = false;
 
   // Do not retain a second copy of the bearer token in a cached address book.
@@ -1102,6 +1104,7 @@ class LegacyAb extends BaseAb {
         } else if (json.containsKey('data')) {
           licensedDevices = (json['licensed_devices'] as num?)?.toInt() ?? 0;
           final data = decodeMuMuDeskAddressBookData(json['data']);
+          if (_verifyWrites) muMuBookSnapshot(data);
           if (data != null) {
             _deserialize(data);
           } else {
@@ -1113,7 +1116,8 @@ class LegacyAb extends BaseAb {
         }
       }
       if (_isMuMuDesk && ret) {
-        _etag = resp.headers['etag'];
+        _etag = muMuBookTag(resp.headers);
+        if (_verifyWrites) _verifiedBook = muMuBookSnapshot(_serialize());
         _loadedFor = _login;
       }
     } catch (err) {
@@ -1129,6 +1133,26 @@ class LegacyAb extends BaseAb {
       }
     }
     return ret;
+  }
+
+  Future<String?> _confirmBook(String api, String expected,
+      Map<String, String> headers) async {
+    final resp = await http.post(Uri.parse('$api/get'),
+        headers: {...headers}..remove('If-Match'), body: '{}');
+    if (headers['Authorization'] != getHttpHeaders()['Authorization']) {
+      throw '登录状态已变化，请重新打开地址簿';
+    }
+    if (resp.statusCode != 200) throw '无法核对地址簿，请刷新后重试';
+    final data = jsonDecode(decode_http_response(resp));
+    if (data != null &&
+        (data is! Map || !data.containsKey('data') || data['error'] != null)) {
+      throw '服务器未返回可核对的设备列表';
+    }
+    if (muMuBookSnapshot(data?['data']) != expected) {
+      _loadedFor = null;
+      throw '云端地址簿与本机不一致，请先刷新后重试';
+    }
+    return muMuBookTag(resp.headers);
   }
 
   Future<bool> pushAb(
@@ -1148,18 +1172,45 @@ class LegacyAb extends BaseAb {
       //https: //stackoverflow.com/questions/68249333/flutter-getx-updating-item-in-children-list-is-not-reactive
       peers.refresh();
       final api = "${await bind.mainGetApiServer()}/api/ab";
-      if (_isMuMuDesk && _etag != null) authHeaders['If-Match'] = _etag!;
       authHeaders['Content-Type'] = "application/json";
-      final body = jsonEncode({"data": jsonEncode(_serialize())});
+      if (_verifyWrites && _etag == null) {
+        // Older servers lack conditional writes. Check both before and after
+        // mutation so a dropped response never becomes a false success.
+        final previous = _verifiedBook;
+        if (previous == null) throw '请先刷新地址簿';
+        _etag = await _confirmBook(api, previous, authHeaders);
+      }
+      if (_isMuMuDesk && _etag != null) authHeaders['If-Match'] = _etag!;
+      final outgoing = _serialize();
+      final expected = _verifyWrites ? muMuBookSnapshot(outgoing) : null;
+      final body = jsonEncode({"data": jsonEncode(outgoing)});
       http.Response resp =
           await http.post(Uri.parse(api), headers: authHeaders, body: body);
       if (_isMuMuDesk && authHeaders['Authorization'] != getHttpHeaders()['Authorization']) {
         return false;
       }
-      if (_isMuMuDesk && resp.statusCode == 412) {
+      if (_isMuMuDesk && (resp.statusCode == 412 || resp.statusCode == 409)) {
+        _loadedFor = null;
         throw '地址簿已在其他设备更新，请刷新后重试';
       }
-      if (resp.statusCode == 200 &&
+      if (_verifyWrites && resp.statusCode == 401) {
+        await gFFI.userModel.reset(resetOther: true);
+        throw '登录已过期，请重新登录';
+      }
+      if (_verifyWrites && expected != null) {
+        if (resp.statusCode != 200) throw 'HTTP ${resp.statusCode}';
+        final raw = decode_http_response(resp).trim();
+        final ack = raw.isEmpty ? null : jsonDecode(raw);
+        if (ack is Map && (ack['error'] != null || ack['ok'] == false)) {
+          throw ack['error'] ?? '服务器拒绝更新地址簿';
+        }
+        final tag = muMuBookTag(resp.headers);
+        final confirmed = ack is Map && ack['ok'] == true && tag != null &&
+            (tag != _etag || expected == _verifiedBook);
+        _etag = confirmed ? tag : await _confirmBook(api, expected, authHeaders);
+        _verifiedBook = expected;
+        ret = true;
+      } else if (resp.statusCode == 200 &&
           (resp.body.isEmpty || resp.body.toLowerCase() == 'null')) {
         ret = true;
       } else {
@@ -1173,7 +1224,7 @@ class LegacyAb extends BaseAb {
           throw 'HTTP ${resp.statusCode}';
         }
       }
-      if (_isMuMuDesk && ret) _etag = resp.headers['etag'];
+      if (_isMuMuDesk && !_verifyWrites && ret) _etag = resp.headers['etag'];
     } catch (e) {
       pushError.value =
           '${translate('push_ab_failed_tip')}: ${translate(e.toString())}';
