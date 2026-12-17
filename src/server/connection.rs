@@ -288,6 +288,22 @@ fn can_restore_display_resolution_on_game_mode_exit(remote_connection_count: usi
     remote_connection_count == 1
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn display_name_and_original_resolution(display_idx: usize) -> Option<(String, (i32, i32))> {
+    let displays = display_service::try_get_displays().ok()?;
+    let display = displays.get(display_idx)?;
+    let name = display.name();
+    #[cfg(not(target_os = "macos"))]
+    let scale = 1.0;
+    #[cfg(target_os = "macos")]
+    let scale = display.scale();
+    let original = (
+        ((display.width() as f64) / scale).round() as i32,
+        ((display.height() as f64) / scale).round() as i32,
+    );
+    Some((name, original))
+}
+
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn apply_wallpaper_preferences() {
     let default_remove = config::option2bool(
@@ -5130,23 +5146,10 @@ impl Connection<'_> {
             .await;
             return;
         }
-        let Ok(displays) = display_service::try_get_displays() else {
-            return;
-        };
         let display_idx = d.unwrap_or(self.display_idx);
-        let Some(display) = displays.get(display_idx) else {
+        let Some((name, original)) = display_name_and_original_resolution(display_idx) else {
             return;
         };
-        let name = display.name();
-        #[cfg(not(target_os = "macos"))]
-        let scale = 1.0;
-        #[cfg(target_os = "macos")]
-        let scale = display.scale();
-        let original = (
-            ((display.width() as f64) / scale).round() as i32,
-            ((display.height() as f64) / scale).round() as i32,
-        );
-        drop(displays);
         let requested = (r.width, r.height);
         let mut applied = None;
         let mut last_error = None;
@@ -5204,7 +5207,7 @@ impl Connection<'_> {
             record_changed = false;
         }
         if let Some((width, height)) = applied {
-            if record_changed {
+            if record_changed && !name.is_empty() {
                 display_service::set_last_changed_resolution(&name, original, (width, height));
             }
             if (width, height) != requested {
