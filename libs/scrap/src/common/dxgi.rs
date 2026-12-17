@@ -49,6 +49,13 @@ impl Capturer {
 }
 
 impl TraitCapturer for Capturer {
+    fn hdr_snapshot(&mut self) -> Option<&mut crate::HdrSnapshot> {
+        if self.inner.is_gdi() {
+            return None;
+        }
+        Some(&mut self.inner.hdr_snapshot)
+    }
+
     fn frame<'a>(&'a mut self, timeout: Duration) -> io::Result<Frame<'a>> {
         match self.inner.frame(timeout.as_millis() as _) {
             Ok(frame) => Ok(frame),

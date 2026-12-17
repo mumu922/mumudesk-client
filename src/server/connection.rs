@@ -595,6 +595,8 @@ impl Subscriber for ConnInner {
             Some(message::Union::VideoFrame(_)) => true,
             Some(message::Union::Misc(misc)) => match &misc.union {
                 Some(misc::Union::SwitchDisplay(_)) => true,
+                #[cfg(windows)]
+                Some(misc::Union::HdrFrame(_)) => true,
                 _ => false,
             },
             _ => false,
@@ -1262,6 +1264,10 @@ impl Connection<'_> {
                     if let Err(err) = conn.stream.send(&value as &Message).await {
                         conn.on_close(&err.to_string(), false).await;
                         break;
+                    }
+                    #[cfg(windows)]
+                    if let Some(misc::Union::HdrFrame(frame)) = &value.misc().union {
+                        video_service::VIDEO_QOS.lock().unwrap().hdr_sent(id, frame.id);
                     }
                 },
                 Some((instant, value)) = rx.recv() => {
@@ -4378,6 +4384,10 @@ impl Connection<'_> {
                         if !self.view_camera {
                             self.change_resolution(Some(dr.display as _), &dr.resolution);
                         }
+                    }
+                    #[cfg(windows)]
+                    Some(misc::Union::HdrPull(pull)) => {
+                        self.handle_hdr_pull(pull).await;
                     }
                     #[cfg(windows)]
                     Some(misc::Union::GameRequest(request)) => {

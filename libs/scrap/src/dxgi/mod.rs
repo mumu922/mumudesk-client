@@ -69,6 +69,7 @@ pub struct Capturer {
     rotate: Rotate,
     frame_state: FrameState,
     hdr: Option<hdr::HdrToSdr>,
+    pub(crate) hdr_snapshot: crate::HdrSnapshot,
 }
 
 impl Capturer {
@@ -188,6 +189,7 @@ impl Capturer {
             rotate,
             frame_state: FrameState::Idle,
             hdr: None,
+            hdr_snapshot: Default::default(),
         })
     }
 
@@ -246,7 +248,15 @@ impl Capturer {
             }
         }
         let converted = match self.hdr.as_mut() {
-            Some(hdr) => hdr.convert(source, desc),
+            Some(hdr) => {
+                let converted = hdr.convert(source, desc);
+                if converted.is_ok() && self.hdr_snapshot.requested
+                    && self.display.rotation() == DXGI_MODE_ROTATION_IDENTITY
+                {
+                    self.hdr_snapshot.frame = hdr.read_scrgb(source, desc);
+                }
+                converted
+            }
             None => Err(io::Error::new(io::ErrorKind::Other, "no tone-map")),
         };
         match converted {

@@ -260,6 +260,10 @@ impl UserDelay {
 // User session data structure
 #[derive(Default, Debug, Clone)]
 struct UserData {
+    #[cfg(windows)]
+    hdr: Option<HdrTicket>,
+    #[cfg(any(windows, test))]
+    grayscale: Option<(usize, bool)>,
     auto_adjust_fps: Option<u32>, // reserve for compatibility
     custom_fps: Option<u32>,
     lock_fps: bool,
@@ -267,6 +271,55 @@ struct UserData {
     delay: UserDelay,
     record: bool,
     joined_at: Option<Instant>, // set by on_connection_open; the start-up guard's clock
+}
+
+#[cfg(windows)]
+#[derive(Clone, Debug)]
+struct HdrTicket {
+    time: Instant,
+    id: u64,
+    display: Option<usize>,
+}
+
+#[cfg(windows)]
+impl VideoQoS {
+    pub(super) fn request_hdr(&mut self, conn: i32, display: usize, id: u64) -> bool {
+        let Some(user) = self.users.get_mut(&conn) else { return false };
+        if id == 0 || user.grayscale.is_some() ||
+            user.hdr.as_ref().is_some_and(|ticket| {
+                ticket.time.elapsed() < Duration::from_millis(80)
+                    || (ticket.id != 0 && ticket.time.elapsed() < Duration::from_secs(5))
+            })
+        {
+            return false;
+        }
+        user.hdr = Some(HdrTicket {
+            time: Instant::now(),
+            id,
+            display: Some(display),
+        });
+        true
+    }
+
+    pub(super) fn take_hdr(&mut self, display: usize) -> Vec<(i32, u64)> {
+        self.users.iter_mut().filter_map(|(&id, user)| {
+            let ticket = user.hdr.as_mut()?;
+            if ticket.display != Some(display) || ticket.time.elapsed() > Duration::from_secs(5) {
+                return None;
+            }
+            ticket.display = None;
+            Some((id, ticket.id))
+        }).collect()
+    }
+
+    // A slow socket keeps its one outstanding ticket until the write finishes.
+    pub(super) fn hdr_sent(&mut self, conn: i32, id: u64) {
+        if let Some(ticket) = self.users.get_mut(&conn).and_then(|user| user.hdr.as_mut()) {
+            if ticket.id == id {
+                ticket.id = 0;
+            }
+        }
+    }
 }
 
 impl UserData {
@@ -397,6 +450,12 @@ impl VideoQoS {
 impl VideoQoS {
     // Initialize new user session
     pub fn on_connection_open(&mut self, id: i32) {
+        // The same encoder can feed multiple viewers. Never impose an earlier
+        // viewer's choice on a new subscriber or re-enable it on their exit.
+        #[cfg(any(windows, test))]
+        for user in self.users.values_mut() {
+            user.grayscale = None;
+        }
         let user = UserData {
             joined_at: Some(self.now()),
             ..Default::default()
@@ -462,6 +521,41 @@ impl VideoQoS {
         self.users
             .get(&id)
             .map(|u| (u.custom_fps.unwrap_or(FPS), u.lock_fps))
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn set_grayscale(&mut self, id: i32, display: Option<usize>) -> bool {
+        if display.is_some() && self.users.len() != 1 {
+            return false;
+        }
+        let Some(user) = self.users.get_mut(&id) else {
+            return false;
+        };
+        user.grayscale = display.map(|d| (d, false));
+        true
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn grayscale(&self, id: i32) -> Option<(usize, bool)> {
+        self.users.get(&id)?.grayscale
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn grayscale_owner(&self, display: usize) -> Option<i32> {
+        if self.users.len() != 1 {
+            return None;
+        }
+        let (&id, user) = self.users.iter().next()?;
+        (user.grayscale?.0 == display).then_some(id)
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn confirm_grayscale(&mut self, id: i32, display: usize) {
+        if let Some(user) = self.users.get_mut(&id) {
+            if user.grayscale == Some((display, false)) {
+                user.grayscale = Some((display, true));
+            }
+        }
     }
 
     #[cfg(any(windows, test))]
@@ -948,6 +1042,23 @@ impl RttCalculator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_grayscale_is_confirmed_by_output_and_cleared_for_another_viewer() {
+        let mut qos = VideoQoS::default();
+        qos.on_connection_open(1);
+        assert!(qos.set_grayscale(1, Some(2)));
+        assert_eq!(qos.grayscale_owner(1), None);
+        qos.confirm_grayscale(1, 1);
+        assert_eq!(qos.grayscale(1), Some((2, false)));
+        qos.confirm_grayscale(1, 2);
+        assert_eq!(qos.grayscale(1), Some((2, true)));
+        qos.on_connection_open(2);
+        assert_eq!(qos.grayscale_owner(2), None);
+        assert!(!qos.set_grayscale(1, Some(2)));
+        qos.on_connection_close(2);
+        assert_eq!(qos.grayscale(1), None);
+    }
 
     fn stable_qos() -> VideoQoS {
         let mut qos = VideoQoS::default();

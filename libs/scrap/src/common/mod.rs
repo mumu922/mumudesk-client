@@ -129,6 +129,13 @@ pub fn would_block_if_equal(old: &mut Vec<u8>, b: &[u8]) -> std::io::Result<()> 
     Ok(())
 }
 
+#[cfg(windows)]
+#[derive(Default)]
+pub struct HdrSnapshot {
+    pub requested: bool,
+    pub frame: Option<(u32, u32, Vec<u8>)>,
+}
+
 pub trait TraitCapturer {
     // We doesn't support
     #[cfg(not(any(target_os = "ios")))]
@@ -138,6 +145,11 @@ pub trait TraitCapturer {
     fn is_gdi(&self) -> bool;
     #[cfg(windows)]
     fn set_gdi(&mut self) -> bool;
+
+    #[cfg(windows)]
+    fn hdr_snapshot(&mut self) -> Option<&mut HdrSnapshot> {
+        None
+    }
 
     #[cfg(feature = "vram")]
     fn device(&self) -> AdapterDevice;

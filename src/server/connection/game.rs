@@ -2,7 +2,7 @@
 //! come from the host, never from the peer.
 use super::*;
 use crate::platform;
-use base::message_proto::{game_request::Action, game_result::Status};
+use base::message_proto::{game_request::Action, game_result::Status, hdr_frame, HdrFrame, HdrPull};
 
 type Size = (i32, i32);
 
@@ -211,10 +211,21 @@ impl Connection<'_> {
         let id = self.inner.id();
         let mut result = GameResult {
             id: request.id,
+            hdr_preview: true,
             ..Default::default()
         };
         let mut status = match request.action {
             Some(Action::Query(true)) => Status::Applied,
+            Some(Action::GrayscaleDisplay(display)) => {
+                let index = usize::try_from(display).ok();
+                if display < -1 || index.is_some_and(|idx| !self.watches_display(idx)) {
+                    Status::Invalid
+                } else if video_service::VIDEO_QOS.lock().unwrap().set_grayscale(id, index) {
+                    Status::Applied
+                } else {
+                    Status::Busy
+                }
+            }
             Some(Action::Video(video)) => {
                 if video_service::VIDEO_QOS
                     .lock()
@@ -238,6 +249,12 @@ impl Connection<'_> {
         };
         {
             let qos = video_service::VIDEO_QOS.lock().unwrap();
+            result.grayscale = BoolOption::No.into();
+            if let Some((display, encoded)) = qos.grayscale(id) {
+                result.grayscale = BoolOption::Yes.into();
+                result.grayscale_display = display as i32;
+                result.grayscale_encoded = encoded;
+            }
             if let Some((fps, locked)) = qos.game_limits(id) {
                 result.fps = fps;
                 result.lock_fps = locked;
@@ -254,5 +271,39 @@ impl Connection<'_> {
         let mut response = Message::new();
         response.set_misc(misc);
         self.send(response).await;
+    }
+
+    fn watches_display(&self, display: usize) -> bool {
+        let name = video_service::get_service_name(self.video_source(), display);
+        self.server.upgrade().is_some_and(|server| {
+            server.read().unwrap().services.get(&name)
+                .is_some_and(|service| service.is_subed(self.inner.id()))
+        })
+    }
+
+    pub(super) async fn handle_hdr_pull(&mut self, pull: HdrPull) {
+        if !self.authorized || !self.is_remote() || pull.id == 0 {
+            return;
+        }
+        let display = pull.display as usize;
+        let status = if pull.display < 0 || !self.watches_display(display) {
+            hdr_frame::Status::Unavailable
+        } else if video_service::VIDEO_QOS.lock().unwrap()
+            .request_hdr(self.inner.id(), display, pull.id)
+        {
+            return;
+        } else {
+            hdr_frame::Status::Busy
+        };
+        let mut misc = Misc::new();
+        misc.set_hdr_frame(HdrFrame {
+            id: pull.id,
+            display: pull.display,
+            status: status.into(),
+            ..Default::default()
+        });
+        let mut reply = Message::new();
+        reply.set_misc(misc);
+        self.send(reply).await;
     }
 }

@@ -96,6 +96,8 @@ pub use super::lang::*;
 mod login_method;
 #[cfg(any(all(windows, feature = "flutter"), test))]
 mod game_mode;
+#[cfg(all(windows, feature = "flutter"))]
+mod hdr;
 
 #[cfg(not(target_os = "linux"))]
 mod audio_playback;

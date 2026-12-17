@@ -19,12 +19,9 @@
 //! SDR white level applies. IDXGIOutput6 tells the two apart, and for a
 //! non-HDR output the pass only applies the scRGB -> sRGB transfer.
 //!
-//! The conversion is automatic and stays on the controlled side on purpose:
-//! the controller renders through Flutter external textures, which are 8-bit
-//! on every desktop platform, so there is nothing to gain from sending HDR.
-//! Real HDR pass-through, if the renderer ever supports it, should follow the
-//! Sunshine/Moonlight pattern instead: an `hdr` capability bit advertised by
-//! the controller behind an explicit user toggle, negotiated like i444.
+//! The normal Flutter texture and recorder stay SDR. The optional Windows
+//! preview reads the same source in half-float scRGB before clipping and
+//! displays it using a separate HDR-capable swap chain.
 
 use super::ComPtr;
 use hbb_common::log;
@@ -117,6 +114,64 @@ pub struct HdrToSdr {
 }
 
 impl HdrToSdr {
+    /// Read only the already-authorized duplication frame. Never start an
+    /// independent capture (which could bypass the active privacy capturer).
+    pub(super) unsafe fn read_scrgb(
+        &self,
+        source: *mut ID3D11Texture2D,
+        desc: &D3D11_TEXTURE2D_DESC,
+    ) -> Option<(u32, u32, Vec<u8>)> {
+        if output_is_hdr(self.output6.0) != Some(true)
+            || desc.Width == 0 || desc.Height == 0
+            || desc.Width > 8192 || desc.Height > 8192
+        {
+            return None;
+        }
+        let mut cpu = *desc;
+        cpu.Usage = D3D11_USAGE_STAGING;
+        cpu.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        cpu.BindFlags = 0;
+        cpu.MiscFlags = 0;
+        let mut staging = ComPtr(ptr::null_mut());
+        let hr = (*self.device.0).CreateTexture2D(&cpu, ptr::null(), &mut staging.0);
+        if hr != S_OK || staging.is_null() {
+            return None;
+        }
+        let context = &*self.context.0;
+        let resource = staging.0 as *mut ID3D11Resource;
+        context.CopyResource(resource, source as _);
+        let mut mapped: D3D11_MAPPED_SUBRESOURCE = mem::zeroed();
+        if context.Map(resource, 0, D3D11_MAP_READ, 0, &mut mapped) != S_OK {
+            return None;
+        }
+        let result = if !mapped.pData.is_null() && mapped.RowPitch >= desc.Width * 8 {
+            // A preview is bounded even for very wide monitors. Preserve the
+            // original half floats, including highlights above SDR white.
+            let scale = (desc.Width as f64 / 1280.).max(desc.Height as f64 / 720.).max(1.);
+            let width = ((desc.Width as f64 / scale) as u32).max(1);
+            let height = ((desc.Height as f64 / scale) as u32).max(1);
+            let mut pixels = vec![0; (width * height * 8) as usize];
+            for (y, row) in pixels.chunks_exact_mut(width as usize * 8).enumerate() {
+                let sy = y * desc.Height as usize / height as usize;
+                let start = (mapped.pData as *const u8).add(sy * mapped.RowPitch as usize);
+                let input = std::slice::from_raw_parts(start, desc.Width as usize * 8);
+                if width == desc.Width {
+                    row.copy_from_slice(input);
+                } else {
+                    for (x, pixel) in row.chunks_exact_mut(8).enumerate() {
+                        let offset = x * desc.Width as usize / width as usize * 8;
+                        pixel.copy_from_slice(&input[offset..offset + 8]);
+                    }
+                }
+            }
+            Some((width, height, pixels))
+        } else {
+            None
+        };
+        context.Unmap(resource, 0);
+        result
+    }
+
     pub fn new(
         device: *mut ID3D11Device,
         context: *mut ID3D11DeviceContext,

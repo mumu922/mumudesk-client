@@ -4,6 +4,13 @@ fn build_windows() {
     let file2 = "src/platform/windows_delete_test_cert.cc";
     let pen = "src/platform/windows_pen.cc";
     let mut build = cc::Build::new();
+    if cfg!(feature = "flutter") {
+        let hdr = "src/platform/windows_hdr.cc";
+        build.file(hdr);
+        println!("cargo:rustc-link-lib=d3d11");
+        println!("cargo:rustc-link-lib=dxgi");
+        println!("cargo:rerun-if-changed={hdr}");
+    }
     if !cfg!(feature = "flutter") {
         build.cpp(true).std("c++17").define("RUSTDESK_SCITER", None);
         println!("cargo:rerun-if-changed=flutter/windows/runner/service_control.h");

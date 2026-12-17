@@ -10,6 +10,9 @@ class MuMuGameFeedback {
   final int? encoderTarget;
   final bool? background;
   final bool? canRestore;
+  final int? grayscaleDisplay;
+  final bool grayscaleEncoded;
+  final bool hdrPreview;
   final (int, int)? resolution;
 
   MuMuGameFeedback._(Map<String, dynamic> data)
@@ -21,6 +24,9 @@ class MuMuGameFeedback {
         encoderTarget = data['target'] as int?,
         background = data['background'] as bool?,
         canRestore = data['canRestore'] as bool?,
+        grayscaleDisplay = data['grayscale'] as int?,
+        grayscaleEncoded = data['grayscaleEncoded'] == true,
+        hdrPreview = data['hdrPreview'] == true,
         resolution = switch (data['resolution']) {
           [int width, int height] when width > 0 && height > 0 => (
               width,

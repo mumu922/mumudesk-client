@@ -1,6 +1,6 @@
 # 沐木远控交接记录
 
-更新于 2026-12-17 13:42 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
+更新于 2026-12-17 13:52 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
 
 ## 当前交接与问题卡（优先于下文历史记录）
 
@@ -10,7 +10,14 @@
 
 - **固定密码和安全设置。** `src/mumudesk/host.rs`、`src/mumudesk.rs`、`src/ipc.rs` 与 `src/flutter_ffi.rs` 通过现有通道查询被控进程生效的选项和密码类型。状态响应只含白名单选项与验证状态，不含密码、哈希、PIN 或密钥。`flutter/lib/models/server_model.dart`、`mumudesk_host.dart` 和 `desktop/pages/desktop_home_page.dart` 负责定时刷新和固定密码保存、移除后的确认。定制首页区分未设置、预设、本机密码和未响应。安全页按原生策略解锁，已有远程修改拦截继续生效。改为仅固定密码前需先设置，权限写入后按被控进程回读。需验证拒绝授权、远程撤权、预设密码回退、服务离线与版本不一致。
 - **无人值守和开机自启。** `flutter/lib/desktop/mumudesk/mumudesk_{home_page,settings,service}.dart` 区分被控进程、Windows 服务控制管理器状态、启动类型与联网状态。操作沿用原生安装或移除服务，明确提示影响和管理员授权。无人值守逐项检查登录方式、主窗口限制、固定密码、二次验证和自启。需验证安装版重启、便携版、UAC 取消、手动启动、停用后会话以及另一台电脑真实连接。
-- **游戏模式。** 修正 `src/client/game_mode.rs` 引用了同名本地配置类型而无法编译的问题。双机、HDR、灰度和清单复核仍待推进。Rust 1.75 Windows x64 GNU 交叉 `cargo check --locked --features flutter --lib` 通过，Dart 本次改动定向分析无错误，留有原生页面弃用提示。新增 `flutter/test/mumudesk_host_test.dart`，未执行测试。未验证 MSVC 链接或 Windows 运行。
+- **游戏模式。** 修正 `src/client/game_mode.rs` 引用了同名本地配置类型而无法编译的问题。双机和清单复核仍待推进。Rust 1.75 Windows x64 GNU 交叉 `cargo check --locked --features flutter --lib` 通过，Dart 本次改动定向分析无错误，留有原生页面弃用提示。新增 `flutter/test/mumudesk_host_test.dart`，未执行测试。未验证 MSVC 链接或 Windows 运行。
+
+### 游戏显示存档（接 `53a9b7de6`）
+
+- **灰度编码。** 远控工具栏 → 显示 → 游戏模式 → 黑白极速。按会话、已订阅屏幕申请。先由编码器转换到 YUV，保留亮度并将色度置中。收到实际发送结果后才标记已发送灰度帧。为此暂时切到内存输入，其他观看者加入时恢复彩色，避免共享编码器串扰。旧端无能力回执时禁用。
+- **HDR 范围。** 同面板增加独立只读 HDR 预览，最高 1280×720、10 帧/秒，带宽消耗较大。Windows 采集端仅从已授权的普通横屏 DXGI 桌面帧取线性 scRGB 半浮点数据，按请求发送。主控检查输出位深与色彩空间，通过 D3D11 浮点交换链显示。主控窗口、录制和输入保留原有 SDR 路径。全帧率可交互 HDR 主画面尚未实现，不能据此宣称已支持原生 HDR 游戏串流。
+- **涉及路径。** `libs/base/protos/message.proto`、`src/client{.rs,/{game_mode,io_loop,hdr}.rs}`、`src/server/{connection,connection/game,video_qos,video_service}.rs` 处理兼容、回执、编码和订阅。采集在 `libs/scrap/src/{common/{mod,dxgi},dxgi/{mod,hdr}}.rs`，窗口在 `src/platform/windows_hdr.cc` 和 `build.rs`。面板在 `flutter/lib/desktop/mumudesk/mumudesk_game_{mode,feedback}.dart`。
+- **证据边界。** 这批代码完成过 Windows x64 GNU Rust 1.75 库编译检查、MinGW C++ 语法检查、Dart 定向分析。后续补了等待超时与最小化提示。未执行统一测试或打包。需 Windows 两端核对实际帧率与目标值、切换/恢复、色度、第二会话、HDR/SDR 混合、多屏变更、窗口退出及驱动。正式 MSVC、hwcodec、vram 未验证。
 
 ### 2026-12-17 12:16 历史存档
 

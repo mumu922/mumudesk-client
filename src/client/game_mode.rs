@@ -11,6 +11,10 @@ const TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Default)]
 pub(super) struct GameSession {
+    #[cfg(all(windows, feature = "flutter"))]
+    pub(super) preview: Option<super::hdr::Preview>,
+    #[cfg(all(windows, feature = "flutter"))]
+    hdr_supported: bool,
     profile: i32,
     pub(super) locked: bool,
     pending: Option<Pending>,
@@ -21,6 +25,7 @@ pub(super) struct GameSession {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Edit {
     Query,
+    Grayscale { display: i32 },
     Preset {
         value: i32,
     },
@@ -142,6 +147,9 @@ impl LoginConfigHandler {
         let mut locked = self.game.locked;
         match edit {
             Edit::Query => return Some(Action::Query(true)),
+            Edit::Grayscale { display } if *display >= -1 => {
+                return Some(Action::GrayscaleDisplay(*display));
+            }
             Edit::Background { enabled } => return Some(Action::ShowBackground(*enabled)),
             Edit::Resolution {
                 display,
@@ -271,6 +279,13 @@ impl LoginConfigHandler {
             "background": background,
             "resolution": resolution,
             "canRestore": result.is_some_and(|r| r.can_restore),
+            "grayscale": result.and_then(|r| match r.grayscale.enum_value() {
+                Ok(BoolOption::Yes) => Some(r.grayscale_display),
+                Ok(BoolOption::No) => Some(-1),
+                _ => None,
+            }),
+            "grayscaleEncoded": result.is_some_and(|r| r.grayscale_encoded),
+            "hdrPreview": result.is_some_and(|r| r.hdr_preview),
         })
         .to_string()
     }
@@ -303,7 +318,20 @@ impl LoginConfigHandler {
         };
         let mut video_changed = false;
         if status == "applied" {
-            if let Some(video) = &pending.video {
+            #[cfg(all(windows, feature = "flutter"))]
+            {
+                self.game.hdr_supported = result.hdr_preview && self.supports_game_feedback();
+            }
+            if let Edit::Grayscale { display } = &pending.edit {
+                let confirmed = match result.grayscale.enum_value() {
+                    Ok(BoolOption::Yes) => result.grayscale_display == *display && *display >= 0,
+                    Ok(BoolOption::No) => *display == -1,
+                    _ => false,
+                };
+                if !confirmed {
+                    status = "mismatch";
+                }
+            } else if let Some(video) = &pending.video {
                 if result.fps != video.fps || result.lock_fps != video.lock_fps {
                     status = "mismatch";
                 } else {
@@ -364,6 +392,29 @@ impl<T: crate::ui_session_interface::InvokeUiSession> crate::ui_session_interfac
             return None;
         }
         match key {
+            "mumudesk-game-hdr" => {
+                if param == "stop" {
+                    login.game.preview = None;
+                } else if !param.is_empty() {
+                    if !login.game.hdr_supported {
+                        return Some("unsupported".into());
+                    }
+                    let display = param.parse::<i32>().ok()?;
+                    if display < 0 {
+                        return None;
+                    }
+                    if login.game.preview.as_ref().is_some_and(|p|
+                        matches!(p.status(), "live" | "hidden" | "waiting" | "opening"))
+                    {
+                        return Some("busy".into());
+                    }
+                    login.game.preview = super::hdr::Preview::start(display, sender);
+                    if login.game.preview.is_none() {
+                        return Some("local".into());
+                    }
+                }
+                return Some(login.game.preview.as_ref().map_or("off", |p| p.status()).into());
+            }
             "mumudesk-game-fps" if param.is_empty() => return Some(login.game.profile.to_string()),
             "mumudesk-game-result" => return login.poll_game_request(param.parse().ok()?),
             "mumudesk-game-request" => {}

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -31,6 +32,56 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
   bool? _showDesktopBackground;
   bool _waiting = false;
   bool _canRestore = false;
+  int? _grayscaleDisplay;
+  bool _grayscaleEncoded = false;
+  bool _hdrSupported = false;
+  String _hdrState = 'off';
+  Timer? _hdrTimer;
+  int _hdrRequest = 0;
+
+  bool get _hdrRunning =>
+      const {'opening', 'waiting', 'live', 'hidden'}.contains(_hdrState);
+
+  @override
+  void dispose() {
+    _hdrTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _hdr([String argument = '']) async {
+    _hdrTimer?.cancel();
+    final request = ++_hdrRequest;
+    String state;
+    try {
+      state = await bind.sessionGetCommon(sessionId: sessionId,
+          key: 'mumudesk-game-hdr', param: argument)
+          .timeout(const Duration(seconds: 3)) ?? 'lost';
+    } catch (_) {
+      state = 'lost';
+    }
+    if (!mounted || request != _hdrRequest) return;
+    if (_hdrState != state) setState(() => _hdrState = state);
+    if (_hdrRunning || (state == 'busy' && argument.isNotEmpty)) {
+      _hdrTimer = Timer(const Duration(seconds: 1), () => _hdr());
+    }
+  }
+
+  String get _hdrText => switch (_hdrState) {
+    'opening' => '正在检查主控端的 Windows HDR 输出',
+    'waiting' => '等待远端 HDR 帧，请让远端画面发生变化',
+    'live' => '独立窗口正在预览 scRGB 画面，操作仍在主窗口进行',
+    'hidden' => '预览窗口被遮挡或最小化',
+    'busy' => '请先关闭灰度或已有预览后重试',
+    'local' => '请在支持 10 位输出的主控屏幕启用 Windows HDR',
+    'remote' => '未取得 HDR 画面，请检查远端 HDR、横屏、DXGI 采集和屏幕订阅',
+    'timeout' => '远端未及时返回 HDR 画面，预览已结束',
+    'invalid' => 'HDR 数据无效，预览已结束',
+    'lost' => '会话已变化，请重新打开游戏模式',
+    _ when !_hdrSupported => '对端未报告 HDR 预览能力',
+    _ when (_grayscaleDisplay ?? -1) >= 0 => '请先关闭黑白极速',
+    _ when ffi.ffiModel.pi.currentDisplay < 0 => '请先选择单个远程屏幕',
+    _ => '独立只读窗口，最高 1280 × 720、10 帧/秒。两端需开启 HDR，建议高速局域网。',
+  };
   int? _encoderTarget;
   String _feedback = '';
   bool _failed = false;
@@ -75,7 +126,15 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
       _loadError = null;
     });
     try {
-      final reply = await _request({'action': action, ...args});
+      var reply = await _request({'action': action, ...args});
+      if (action == 'grayscale' && args['display'] != -1) {
+        for (var i = 0; i < 5 && mounted && reply.status == 'applied' &&
+            reply.grayscaleDisplay == args['display'] && !reply.grayscaleEncoded; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+          if (!mounted) return;
+          reply = await _request({'action': 'query'});
+        }
+      }
       if (!mounted) return;
       if (!reply.hasSettings) {
         if (action == 'query') throw StateError(reply.description);
@@ -110,6 +169,9 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
         _lockFps = reply.locked!;
         _encoderTarget = reply.encoderTarget;
         _showDesktopBackground = reply.background;
+        _grayscaleDisplay = reply.grayscaleDisplay;
+        _grayscaleEncoded = reply.grayscaleEncoded;
+        _hdrSupported = reply.hdrPreview;
         _canRestore = reply.canRestore!;
         _bitrate = _profile >= 60 || bitrate.isEmpty
             ? kDefaultQuality
@@ -120,6 +182,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
             ? '已读取远端状态'
             : reply.description;
       });
+      if (action == 'query' && reply.hdrPreview) await _hdr();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -526,9 +589,22 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                             if (next != null) _setQuality(next);
                           },
                         ),
-                      _unavailable(
-                        '黑白极速',
-                        '当前协议没有灰度编码算法选项。',
+                      SwitchListTile(
+                        dense: true,
+                        title: const Text('黑白极速'),
+                        value: (_grayscaleDisplay ?? -1) >= 0,
+                        subtitle: Text(_grayscaleDisplay == null
+                            ? '对端未报告灰度编码能力'
+                            : _grayscaleDisplay! >= 0
+                                ? '屏幕 ${_grayscaleDisplay! + 1} · ${_grayscaleEncoded ? "已发送灰度帧" : "等待编码，请刷新核对"}'
+                                : pi.currentDisplay < 0
+                                    ? '请先选择单个远程屏幕'
+                                    : '远端编码前去除色度。其他观看者加入后恢复彩色。'),
+                        onChanged: _hdrRunning || _grayscaleDisplay == null ||
+                            (_grayscaleDisplay! < 0 && pi.currentDisplay < 0)
+                            ? null
+                            : (on) => _change('grayscale',
+                                {'display': on ? pi.currentDisplay : -1}),
                       ),
                       SwitchListTile(
                         dense: true,
@@ -586,9 +662,19 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                             ? (value) => _setHardwareCodec(value)
                             : null,
                       ),
-                      _unavailable(
-                        'HDR',
-                        '当前客户端与会话协议没有 HDR 协商或传输支持。',
+                      ListTile(
+                        dense: true,
+                        title: const Text('HDR 预览'),
+                        subtitle: Text(_hdrText),
+                        trailing: OutlinedButton(
+                          onPressed: _hdrRunning
+                              ? () => _hdr('stop')
+                              : !_hdrSupported || pi.currentDisplay < 0 ||
+                                      (_grayscaleDisplay ?? -1) >= 0
+                                  ? null
+                                  : () => _hdr('${pi.currentDisplay}'),
+                          child: Text(_hdrRunning ? '关闭' : '打开'),
+                        ),
                       ),
                     ]),
                     _section('码率', [

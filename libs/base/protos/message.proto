@@ -657,6 +657,8 @@ message GameRequest {
     DisplayResolution resolution = 4;
     bool restore = 5;
     bool show_background = 6;
+    // A zero-based monitor, or -1 to resume normal color.
+    sint32 grayscale_display = 7;
   }
 }
 
@@ -681,6 +683,35 @@ message GameResult {
   OptionMessage.BoolOption background_visible = 6;
   Resolution resolution = 7;
   bool can_restore = 8;
+  // NotSet on older peers. Requested and encoded are deliberately separate.
+  OptionMessage.BoolOption grayscale = 9;
+  int32 grayscale_display = 10;
+  bool grayscale_encoded = 11;
+  bool hdr_preview = 12;
+}
+
+// One frame per pull, alongside the SDR stream. The normal video codec and
+// the recorder stay unchanged. Both ends must confirm an HDR output.
+message HdrPull {
+  uint64 id = 1;
+  int32 display = 2;
+}
+
+message HdrFrame {
+  uint64 id = 1;
+  int32 display = 2;
+  uint32 width = 3;
+  uint32 height = 4;
+  // zstd-compressed little-endian R16G16B16A16_FLOAT in linear scRGB.
+  bytes scrgb = 5;
+  enum Status {
+    Unknown = 0;
+    Frame = 1;
+    Unchanged = 2;
+    Unavailable = 3;
+    Busy = 4;
+  }
+  Status status = 6;
 }
 
 message SupportedResolutions { repeated Resolution resolutions = 1; }
@@ -961,6 +992,8 @@ message Misc {
     RestoreDisplayResolution restore_display_resolution = 40;
     GameRequest game_request = 41;
     GameResult game_result = 42;
+    HdrPull hdr_pull = 43;
+    HdrFrame hdr_frame = 44;
   }
 }
 

@@ -657,7 +657,19 @@ fn run(vs: VideoService) -> ResultType<()> {
         &Config::get_option("allow-auto-record-incoming"),
     );
     let client_record = video_qos.record();
+    #[cfg(windows)]
+    let gray_owner = if vs.source.is_monitor() {
+        video_qos.grayscale_owner(display_idx)
+    } else {
+        None
+    };
     drop(video_qos);
+    // Keep the original luminance plane and discard chroma before encoding.
+    // As for screenshots, use RAM input while this display needs CPU pixels.
+    #[cfg(all(windows, feature = "vram"))]
+    if gray_owner.is_some() {
+        VRamEncoder::set_not_use(sp.name(), true);
+    }
     let (mut encoder, encoder_cfg, codec_format, use_i444, recorder) = match setup_encoder(
         &c,
         sp.name(),
@@ -747,6 +759,12 @@ fn run(vs: VideoService) -> ResultType<()> {
 
     while sp.ok() {
         #[cfg(windows)]
+        if vs.source.is_monitor()
+            && VIDEO_QOS.lock().unwrap().grayscale_owner(display_idx) != gray_owner
+        {
+            bail!("SWITCH");
+        }
+        #[cfg(windows)]
         check_uac_switch(c.privacy_mode_id, c._capturer_privacy_mode_id)?;
         check_qos(
             &mut encoder,
@@ -815,6 +833,19 @@ fn run(vs: VideoService) -> ResultType<()> {
 
         let time = now - start;
         let ms = (time.as_secs() * 1000 + time.subsec_millis() as u64) as i64;
+        #[cfg(windows)]
+        let hdr_requests = if vs.source.is_monitor() {
+            VIDEO_QOS.lock().unwrap().take_hdr(display_idx)
+        } else {
+            Vec::new()
+        };
+        #[cfg(windows)]
+        if !hdr_requests.is_empty() && gray_owner.is_none() {
+            if let Some(slot) = c.hdr_snapshot() {
+                slot.frame = None;
+                slot.requested = true;
+            }
+        }
         let res = match c.frame(spf) {
             Ok(frame) => {
                 repeat_encode_counter = 0;
@@ -866,6 +897,22 @@ fn run(vs: VideoService) -> ResultType<()> {
                         }
                     }
 
+                    #[cfg(windows)]
+                    let frame = if gray_owner.is_some() {
+                        let scrap::Frame::PixelBuffer(pixels) = &frame else {
+                            bail!("Grayscale needs a pixel buffer");
+                        };
+                        let format = encoder.yuvfmt();
+                        let uv = format.u;
+                        scrap::convert_to_yuv(pixels, format, &mut yuv, &mut mid_data)?;
+                        if !neutralize_chroma(&mut yuv, uv) {
+                            bail!("Missing chroma plane");
+                        }
+                        EncodeInput::YUV(&yuv)
+                    } else {
+                        frame.to(encoder.yuvfmt(), &mut yuv, &mut mid_data)?
+                    };
+                    #[cfg(not(windows))]
                     let frame = frame.to(encoder.yuvfmt(), &mut yuv, &mut mid_data)?;
                     static_refresh.on_frame(&frame);
                     let result = handle_one_frame(
@@ -882,6 +929,10 @@ fn run(vs: VideoService) -> ResultType<()> {
                         capture_height,
                     )?;
                     static_refresh.on_frame_encoded(&result);
+                    #[cfg(windows)]
+                    if let Some(id) = gray_owner.filter(|id| result.send_conn_ids.contains(id)) {
+                        VIDEO_QOS.lock().unwrap().confirm_grayscale(id, display_idx);
+                    }
                     frame_controller.set_send(now, result.send_conn_ids);
                     send_counter += 1;
                 }
@@ -898,6 +949,20 @@ fn run(vs: VideoService) -> ResultType<()> {
             Err(err) => Err(err),
         };
 
+        #[cfg(windows)]
+        if !hdr_requests.is_empty() {
+            let mut snapshot = None;
+            let mut unchanged = false;
+            if let Some(slot) = c.hdr_snapshot() {
+                slot.requested = false;
+                if gray_owner.is_none() && res.is_ok() {
+                    snapshot = slot.frame.take();
+                }
+                unchanged = gray_owner.is_none()
+                    && res.as_ref().is_err_and(|e| e.kind() == WouldBlock);
+            }
+            send_hdr(&sp, display_idx, hdr_requests, snapshot, unchanged);
+        }
         match res {
             Err(ref e) if e.kind() == WouldBlock => {
                 #[cfg(windows)]
@@ -949,6 +1014,10 @@ fn run(vs: VideoService) -> ResultType<()> {
                         )?
                         .send_conn_ids;
                         static_refresh.on_encoded(!send_conn_ids.is_empty());
+                        #[cfg(windows)]
+                        if let Some(id) = gray_owner.filter(|id| send_conn_ids.contains(id)) {
+                            VIDEO_QOS.lock().unwrap().confirm_grayscale(id, display_idx);
+                        }
                         frame_controller.set_send(now, send_conn_ids);
                         send_counter += 1;
                     }
@@ -1273,6 +1342,47 @@ fn refresh_allowed(unfed: bool, warmed_up: bool, latency_free: bool) -> bool {
     !cfg!(target_os = "macos") || unfed || warmed_up || latency_free
 }
 
+#[cfg(windows)]
+fn send_hdr(
+    sp: &GenericService,
+    display: usize,
+    requests: Vec<(i32, u64)>,
+    snapshot: Option<(u32, u32, Vec<u8>)>,
+    unchanged: bool,
+) {
+    use base::message_proto::{hdr_frame::Status, HdrFrame};
+    let mut frame = HdrFrame {
+        display: display as i32,
+        status: if unchanged { Status::Unchanged } else { Status::Unavailable }.into(),
+        ..Default::default()
+    };
+    if let Some((width, height, pixels)) = snapshot {
+        if let Ok(data) = zstd::bulk::compress(&pixels, 1) {
+            frame.width = width;
+            frame.height = height;
+            frame.scrgb = data.into();
+            frame.status = Status::Frame.into();
+        }
+    }
+    for (conn, id) in requests {
+        frame.id = id;
+        let mut misc = Misc::new();
+        misc.set_hdr_frame(frame.clone());
+        let mut reply = Message::new();
+        reply.set_misc(misc);
+        sp.send_to(reply, conn);
+    }
+}
+
+#[cfg(any(windows, test))]
+fn neutralize_chroma(yuv: &mut [u8], first_chroma: usize) -> bool {
+    if first_chroma == 0 || first_chroma >= yuv.len() {
+        return false;
+    }
+    yuv[first_chroma..].fill(128);
+    true
+}
+
 #[inline]
 fn handle_one_frame(
     display: usize,
@@ -1575,7 +1685,16 @@ fn handle_screenshot(screenshot: Screenshot, msg: String, w: usize, h: usize, da
 
 #[cfg(test)]
 mod tests {
-    use super::refresh_allowed;
+    use super::{neutralize_chroma, refresh_allowed};
+
+    #[test]
+    fn game_grayscale_preserves_luma_and_neutralizes_padded_chroma() {
+        let mut planes = [16, 92, 212, 235, 0, 0, 22, 60, 117, 240];
+        assert!(!neutralize_chroma(&mut planes, 0));
+        assert!(!neutralize_chroma(&mut planes, 10));
+        assert!(neutralize_chroma(&mut planes, 6));
+        assert_eq!(planes, [16, 92, 212, 235, 0, 0, 128, 128, 128, 128]);
+    }
 
     #[test]
     fn refresh_waits_for_hw_encoder_warmup() {

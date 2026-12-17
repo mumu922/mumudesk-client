@@ -482,6 +482,10 @@ impl<T: InvokeUiSession> Remote<T> {
 
         #[cfg(not(target_os = "ios"))]
         if self.handler.is_default() && _set_disconnected_ok {
+            #[cfg(all(windows, feature = "flutter"))]
+            {
+                self.handler.lc.write().unwrap().game.preview = None;
+            }
             // Other sessions may keep the listener running after this one disconnects.
             #[cfg(feature = "flutter")]
             crate::flutter::update_text_clipboard_required();
@@ -2376,6 +2380,12 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
                 Some(message::Union::Misc(misc)) => match misc.union {
+                    #[cfg(all(windows, feature = "flutter"))]
+                    Some(misc::Union::HdrFrame(frame)) => {
+                        if let Some(preview) = &self.handler.lc.read().unwrap().game.preview {
+                            preview.deliver(frame);
+                        }
+                    }
                     #[cfg(all(windows, feature = "flutter"))]
                     Some(misc::Union::GameResult(result)) => {
                         let login = self.handler.lc.clone();
