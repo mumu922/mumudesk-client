@@ -1337,6 +1337,10 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
                     controller: ScrollController(),
                     itemBuilder: (BuildContext context, int index) {
                       final item = jobs[index];
+                      final active = item.state == JobState.inProgress;
+                      final status = active && item.percent == 1
+                          ? translate("Waiting")
+                          : item.display();
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 5),
                         child: generateCard(
@@ -1362,40 +1366,45 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
                                         Text(
                                           item.fileName,
                                         ).paddingSymmetric(vertical: 10),
-                                        if (item.totalSize > 0)
+                                        if (item.totalSize > 0 ||
+                                            (item.isTransfer() &&
+                                                item.state.isTerminal))
                                           Text(
-                                            '${translate("Total")} ${readableFileSize(item.totalSize.toDouble())}',
+                                            '${readableFileSize(item.finishedSize.toDouble())} / ${readableFileSize(item.totalSize.toDouble())}',
                                             style: TextStyle(
                                               fontSize: 12,
                                               color: MyTheme.darkGray,
                                             ),
                                           ),
-                                        if (item.totalSize > 0)
-                                          Offstage(
-                                            offstage: item.state !=
-                                                JobState.inProgress,
+                                        if (item.isTransfer() &&
+                                            active &&
+                                            item.totalSize > 0 &&
+                                            item.percent < 1)
+                                          Text(
+                                            '${translate("Speed")} ${readableFileSize(item.speed)}/s',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: MyTheme.darkGray,
+                                            ),
+                                          )
+                                        else if (item.isTransfer())
+                                          Tooltip(
+                                            message: status,
                                             child: Text(
-                                              '${translate("Speed")} ${readableFileSize(item.speed)}/s',
+                                              status,
+                                              maxLines: 5,
+                                              overflow: TextOverflow.ellipsis,
                                               style: TextStyle(
                                                 fontSize: 12,
-                                                color: MyTheme.darkGray,
+                                                color:
+                                                    item.state == JobState.error
+                                                        ? Theme.of(context)
+                                                            .colorScheme
+                                                            .error
+                                                        : MyTheme.darkGray,
                                               ),
                                             ),
                                           ),
-                                        Offstage(
-                                          offstage: !(item.isTransfer() &&
-                                              item.state !=
-                                                  JobState.inProgress),
-                                          child: Text(
-                                            translate(
-                                              item.display(),
-                                            ),
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: MyTheme.darkGray,
-                                            ),
-                                          ),
-                                        ),
                                         if (item.totalSize > 0)
                                           Offstage(
                                             offstage: item.state !=
@@ -1405,11 +1414,10 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
                                                   EdgeInsets.only(right: 15),
                                               animateFromLastPercent: true,
                                               center: Text(
-                                                '${(item.finishedSize / item.totalSize * 100).toStringAsFixed(0)}%',
+                                                '${(item.percent * 100).floor()}%',
                                               ),
                                               barRadius: Radius.circular(15),
-                                              percent: item.finishedSize /
-                                                  item.totalSize,
+                                              percent: item.percent,
                                               progressColor: MyTheme.accent,
                                               backgroundColor:
                                                   Theme.of(context).hoverColor,

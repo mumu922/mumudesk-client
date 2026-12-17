@@ -612,6 +612,7 @@ class FileController {
         final jobIndex = jobController.getJob(fd.id);
         if (jobIndex != -1) {
           final job = jobController.jobTable[jobIndex];
+          if (job.isTerminalTransfer) return;
           var totalSize = 0;
           var fileCount = fd.entries.length;
           for (var element in fd.entries) {
@@ -1166,9 +1167,12 @@ class JobController {
       final jobIndex = getJob(id);
       if (jobIndex >= 0 && jobTable.length > jobIndex) {
         final job = jobTable[jobIndex];
+        if (job.isTerminalTransfer || job.state == JobState.paused) return;
+        final size = int.parse(evt['finished_size']);
+        if (size < 0) return;
         job.fileNum = int.parse(evt['file_num']);
         job.speed = double.parse(evt['speed']);
-        job.finishedSize = int.parse(evt['finished_size']);
+        job.finishedSize = size;
         job.recvJobRes = true;
         jobTable.refresh();
       }
@@ -1178,28 +1182,20 @@ class JobController {
   }
 
   Future<bool> jobDone(Map<String, dynamic> evt) async {
-    final waitingForResult = jobResultListener.isListening;
-    if (waitingForResult) {
-      jobResultListener.complete(evt);
-      // return;
-    }
-    int id = -1;
-    int? fileNum = 0;
-    double? speed = 0;
-    try {
-      id = int.parse(evt['id']);
-    } catch (_) {}
+    final id = int.tryParse(evt['id']?.toString() ?? '') ?? -1;
     final jobIndex = getJob(id);
+    if (jobIndex >= 0 && jobTable[jobIndex].isTerminalTransfer) return false;
+    final waitingForResult = jobResultListener.isListening;
+    if (waitingForResult &&
+        (jobIndex < 0 || jobTable[jobIndex].type != JobType.transfer)) {
+      jobResultListener.complete(evt);
+    }
+    int? fileNum = 0;
     if (jobIndex == -1) {
       unregisterTransferConflictJob(id);
       return true;
     }
     final job = jobTable[jobIndex];
-    if (job.type == JobType.transfer &&
-        job.isRemoteToLocal &&
-        job.state == JobState.error) {
-      return true;
-    }
     job.recvJobRes = true;
     if (job.type == JobType.deleteFile) {
       job.state = JobState.done;
@@ -1215,12 +1211,9 @@ class JobController {
         }
       }
     } else {
-      try {
-        fileNum = int.tryParse(evt['file_num']);
-        speed = double.tryParse(evt['speed']);
-      } catch (_) {}
-      if (fileNum != null) job.fileNum = fileNum;
-      if (speed != null) job.speed = speed;
+      job.fileNum =
+          int.tryParse(evt['file_num']?.toString() ?? '') ?? job.fileNum;
+      job.speed = 0;
       job.state = JobState.done;
     }
     jobTable.refresh();
@@ -1245,16 +1238,17 @@ class JobController {
     int jobIndex = getJob(id);
     if (jobIndex != -1) {
       final job = jobTable[jobIndex];
-      if (job.state == JobState.done && job.err == "cancel") return;
+      if (job.isTerminalTransfer ||
+          (job.state == JobState.done && job.err == "cancel")) return;
       job.state = JobState.error;
       job.err = err;
       job.recvJobRes = true;
       if (job.type == JobType.transfer) {
-        int? fileNum = int.tryParse(evt['file_num']);
-        if (fileNum != null) job.fileNum = fileNum;
-        if (err == "skipped") {
+        job.speed = 0;
+        job.fileNum =
+            int.tryParse(evt['file_num']?.toString() ?? '') ?? job.fileNum;
+        if (err == "skipped" || err == "cancel") {
           job.state = JobState.done;
-          job.finishedSize = job.totalSize;
         }
       } else if (job.type == JobType.deleteDir) {
         if (jobResultListener.isListening) {
@@ -1283,7 +1277,6 @@ class JobController {
         }
       }
     }
-    debugPrint("jobError $evt");
   }
 
   void updateJobStatus(int id,
@@ -1291,6 +1284,7 @@ class JobController {
     final jobIndex = getJob(id);
     if (jobIndex < 0) return;
     final job = jobTable[jobIndex];
+    if (job.isTerminalTransfer) return;
     job.recvJobRes = true;
     if (file_num != null) {
       job.fileNum = file_num;
@@ -1309,6 +1303,15 @@ class JobController {
   }
 
   Future<void> cancelJob(int id) async {
+    final index = getJob(id);
+    if (index >= 0) {
+      final job = jobTable[index];
+      if (job.isTerminalTransfer) return;
+      if (job.type == JobType.transfer) {
+        job.cancelTransfer();
+        jobTable.refresh();
+      }
+    }
     unregisterTransferConflictJob(id);
     await bind.sessionCancelJob(sessionId: sessionId, actId: id);
   }
@@ -1328,15 +1331,15 @@ class JobController {
     }
     final jobIdsToCancel = batchJobIds.toSet();
     for (final job in jobTable) {
-      if (!jobIdsToCancel.contains(job.id) || job.state == JobState.done) {
+      if (!jobIdsToCancel.contains(job.id)) continue;
+      if (job.isTerminalTransfer) {
+        jobIdsToCancel.remove(job.id);
         continue;
       }
-      job.state = JobState.done;
-      job.err = "cancel";
-      job.recvJobRes = true;
+      job.cancelTransfer();
     }
     jobTable.refresh();
-    for (final id in batchJobIds) {
+    for (final id in jobIdsToCancel) {
       try {
         await bind.sessionCancelJob(sessionId: sessionId, actId: id);
       } catch (e) {
@@ -1412,6 +1415,7 @@ class JobController {
     final jobIndex = getJob(jobId);
     if (jobIndex != -1) {
       final job = jobTable[jobIndex];
+      if (job.state != JobState.paused) return;
       bind.sessionResumeJob(
           sessionId: sessionId, actId: job.id, isRemote: job.isRemoteToLocal);
       job.state = JobState.inProgress;
@@ -1426,10 +1430,11 @@ class JobController {
     Map<String, dynamic> info = json.decode(evt['info']);
     int id = info['id'];
     int num_entries = info['num_entries'];
-    double total_size = info['total_size'];
+    num total_size = info['total_size'];
     final jobIndex = getJob(id);
     if (jobIndex != -1) {
       final job = jobTable[jobIndex];
+      if (job.isTerminalTransfer) return;
       job.fileCount = num_entries;
       job.totalSize = total_size.toInt();
       jobTable.refresh();
@@ -1816,6 +1821,8 @@ class Entry {
 enum JobState { none, inProgress, done, error, paused }
 
 extension JobStateDisplay on JobState {
+  bool get isTerminal => this == JobState.done || this == JobState.error;
+
   String display() {
     switch (this) {
       case JobState.none:
@@ -1833,6 +1840,37 @@ extension JobStateDisplay on JobState {
 }
 
 enum JobType { none, transfer, deleteFile, deleteDir }
+
+bool get useChineseTransferText {
+  if (!isDesktop) return false;
+  final option = bind.mainGetLocalOption(key: kCommConfKeyLang);
+  final language = option.isEmpty ? localeName : option;
+  return language.toLowerCase().startsWith('zh');
+}
+
+String fileTransferFailure(String error) {
+  if (error == _kOneWayFileTransferError) return translate(error);
+  if (!useChineseTransferText) return error;
+  const rename = 'Failed to rename received file: ';
+  if (error.startsWith(rename)) {
+    return '接收文件改名失败，原文件未替换。${error.substring(rename.length)}';
+  }
+  return switch (error) {
+    'Received file size mismatch' ||
+    'Transferred size differs from the file list' =>
+      '接收长度与文件清单不符，未替换当前文件。',
+    'File size changed during transfer' => '传输期间源文件大小发生变化。',
+    'Incomplete file transfer' => '文件未传完整，未替换当前文件。',
+    'Resume offset must be less than 4 GiB. Restart the transfer' =>
+      '续传位置已达到 4 GiB，请从头传输。',
+    'Resume offset exceeds file size' ||
+    'download resume offset does not match staging file size' =>
+      '续传位置与文件长度不符，请从头传输。',
+    'Connection closed' => '连接已断开，传输中止。',
+    'Connection closed before transfer confirmation' => '连接已断开，未收到对端保存确认。',
+    _ => error,
+  };
+}
 
 class JobProgress {
   JobType type = JobType.none;
@@ -1856,9 +1894,19 @@ class JobProgress {
   var err = "";
   int lastTransferredSize = 0;
 
+  bool get isTerminalTransfer => type == JobType.transfer && state.isTerminal;
+
+  void cancelTransfer() {
+    if (type != JobType.transfer || isTerminalTransfer) return;
+    state = JobState.done;
+    err = "cancel";
+    speed = 0;
+    recvJobRes = true;
+  }
+
   double get percent =>
-      totalSize > 0 ? (finishedSize.toDouble() / totalSize) : 0.0;
-  String get percentText => '${(percent * 100).toStringAsFixed(0)}%';
+      totalSize > 0 ? (finishedSize / totalSize).clamp(0.0, 1.0) : 0.0;
+  String get percentText => '${(percent * 100).floor()}%';
 
   clear() {
     type = JobType.none;
@@ -1879,9 +1927,10 @@ class JobProgress {
   String display() {
     if (type == JobType.transfer) {
       if (state == JobState.done && err == "cancel") {
-        return translate("Cancel");
+        return useChineseTransferText ? "已取消" : translate("Cancel");
       }
       if (state == JobState.done && err == "skipped") {
+        if (finishedSize > 0 && useChineseTransferText) return "部分跳过";
         return translate("Skipped");
       }
     } else if (type == JobType.deleteFile) {
@@ -1894,19 +1943,12 @@ class JobProgress {
   }
 
   String getStatus() {
-    int handledFileCount = recvJobRes ? fileNum + 1 : fileNum;
-    if (handledFileCount >= fileCount) {
-      handledFileCount = fileCount;
-    }
-    if (state == JobState.done) {
-      handledFileCount = fileCount;
-      finishedSize = totalSize;
-    }
+    final complete = state == JobState.done && err.isEmpty;
+    final handledFileCount = complete
+        ? fileCount
+        : (recvJobRes ? fileNum + 1 : fileNum).clamp(0, fileCount);
     final filesStr = "$handledFileCount/$fileCount files";
     final sizeStr = totalSize > 0 ? readableFileSize(totalSize.toDouble()) : "";
-    final sizePercentStr = totalSize > 0 && finishedSize > 0
-        ? "${readableFileSize(finishedSize.toDouble())} / ${readableFileSize(totalSize.toDouble())}"
-        : "";
     if (type == JobType.deleteFile) {
       return display();
     } else if (type == JobType.deleteDir) {
@@ -1929,29 +1971,22 @@ class JobProgress {
       }
       return res;
     } else if (type == JobType.transfer) {
-      var res = "";
-      if (state != JobState.inProgress && state != JobState.none) {
-        res += display();
+      final parts = <String>[];
+      if (state.isTerminal) parts.add(display());
+      // An error's file_num is the failing index, not a count of copied files.
+      if (fileCount > 0 && (!state.isTerminal || complete)) {
+        parts.add("$handledFileCount/$fileCount ${translate('files')}");
       }
-      if (filesStr.isNotEmpty) {
-        if (res.isNotEmpty) {
-          res += ", ";
-        }
-        res += filesStr;
+      if (totalSize > 0) {
+        parts.add('${readableFileSize(finishedSize.toDouble())} / $sizeStr');
+      } else if (finishedSize > 0 || (complete && fileCount > 0)) {
+        parts.add(readableFileSize(finishedSize.toDouble()));
       }
-      if (sizeStr.isNotEmpty && state != JobState.inProgress) {
-        if (res.isNotEmpty) {
-          res += ", ";
-        }
-        res += sizeStr;
+      final status = parts.join(', ');
+      if (state == JobState.error && err.isNotEmpty) {
+        return '$status\n${fileTransferFailure(err)}';
       }
-      if (sizePercentStr.isNotEmpty && state == JobState.inProgress) {
-        if (res.isNotEmpty) {
-          res += ", ";
-        }
-        res += sizePercentStr;
-      }
-      return res;
+      return status;
     }
     return '';
   }

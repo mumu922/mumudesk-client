@@ -13,7 +13,6 @@ class CmFileModel {
   final currentJobTable = RxList<CmFileLog>();
   final _jobTables = HashMap<int, RxList<CmFileLog>>.fromEntries([]);
   Stopwatch stopwatch = Stopwatch();
-  int _lastElapsed = 0;
 
   CmFileModel(this.parent);
 
@@ -42,16 +41,13 @@ class CmFileModel {
     try {
       dynamic d = jsonDecode(log);
       if (!stopwatch.isRunning) stopwatch.start();
-      bool calcSpeed = stopwatch.elapsedMilliseconds - _lastElapsed >= 1000;
-      if (calcSpeed) {
-        _lastElapsed = stopwatch.elapsedMilliseconds;
-      }
+      final now = stopwatch.elapsedMilliseconds;
       if (d is List<dynamic>) {
         for (var l in d) {
-          _dealOneJob(l, calcSpeed);
+          _dealOneJob(l, now);
         }
       } else {
-        _dealOneJob(d, calcSpeed);
+        _dealOneJob(d, now);
       }
       currentJobTable.refresh();
     } catch (e) {
@@ -59,48 +55,45 @@ class CmFileModel {
     }
   }
 
-  _dealOneJob(dynamic l, bool calcSpeed) {
+  void _dealOneJob(dynamic l, int now) {
     final data = TransferJobSerdeData.fromJson(l);
-    var jobTable = _jobTables[data.connId];
-    if (jobTable == null) {
-      debugPrint("jobTable should not be null");
-      return;
-    }
-    CmFileLog? job = jobTable.firstWhereOrNull((e) => e.id == data.id);
-    if (job == null) {
-      job = CmFileLog();
-      jobTable.add(job);
-      _addUnread(data.connId);
-    }
-    job.id = data.id;
-    job.action =
+    // A background connection can finish a short transfer before its tab opens.
+    final jobTable =
+        _jobTables.putIfAbsent(data.connId, () => RxList<CmFileLog>());
+    final action =
         data.isRemote ? CmFileAction.remoteToLocal : CmFileAction.localToRemote;
+    final existing =
+        jobTable.firstWhereOrNull((e) => e.id == data.id && e.action == action);
+    if (existing != null && existing.state.isTerminal) return;
+    final job = existing ??
+        (CmFileLog()
+          ..id = data.id
+          ..action = action);
     job.fileName = data.path;
     job.totalSize = data.totalSize;
     job.finishedSize = data.finishedSize;
-    if (job.finishedSize > data.totalSize) {
-      job.finishedSize = data.totalSize;
-    }
-
-    if (job.finishedSize > 0) {
-      if (job.finishedSize < job.totalSize) {
-        job.state = JobState.inProgress;
-      } else {
-        job.state = JobState.done;
-      }
-    }
-    if (data.done) {
+    // Receiving the final block says nothing about the result of the rename.
+    if (data.cancel || data.error == 'cancel' || data.error == 'skipped') {
       job.state = JobState.done;
-    } else if (data.cancel || data.error == 'skipped') {
-      job.state = JobState.done;
-      job.err = 'skipped';
+      job.err = data.cancel ? 'cancel' : data.error;
     } else if (data.error.isNotEmpty) {
       job.state = JobState.error;
       job.err = data.error;
+    } else {
+      job.state = data.done ? JobState.done : JobState.inProgress;
     }
-    if (calcSpeed) {
-      job.speed = (data.transferred - job.lastTransferredSize) * 1.0;
+    final elapsed = now - (job.lastSample ?? now);
+    if (job.state.isTerminal) {
+      job.speed = 0;
+    } else if (job.lastSample == null || elapsed >= 1000) {
+      final delta = data.transferred - job.lastTransferredSize;
+      job.speed = elapsed > 0 && delta > 0 ? delta * 1000 / elapsed : 0;
       job.lastTransferredSize = data.transferred;
+      job.lastSample = now;
+    }
+    if (existing == null) {
+      jobTable.add(job);
+      _addUnread(data.connId);
     }
     jobTable.refresh();
   }
@@ -204,11 +197,13 @@ class CmFileModel {
   _addUnread(int connId) {
     Client? client =
         gFFI.serverModel.clients.firstWhereOrNull((e) => e.id == connId);
-    final currentSelectedTab =
-        gFFI.serverModel.tabController.state.value.selectedTabInfo;
+    if (client == null) return;
+    final tabs = gFFI.serverModel.tabController.state.value;
     if (!(gFFI.chatModel.isShowCMSidePage &&
-        currentSelectedTab.key == connId.toString())) {
-      client?.unreadChatMessageCount.value += 1;
+        tabs.selected >= 0 &&
+        tabs.selected < tabs.tabs.length &&
+        tabs.selectedTabInfo.key == connId.toString())) {
+      client.unreadChatMessageCount.value += 1;
     }
   }
 }
@@ -232,10 +227,28 @@ class CmFileLog {
   var fileName = "";
   var err = "";
   int lastTransferredSize = 0;
+  int? lastSample;
+
+  double get percent =>
+      totalSize > 0 ? (finishedSize / totalSize).clamp(0.0, 1.0) : 0.0;
 
   String display() {
-    if (state == JobState.done && err == "skipped") {
-      return translate("Skipped");
+    if (state == JobState.error && err.isNotEmpty) {
+      return '${state.display()}\n${fileTransferFailure(err)}';
+    }
+    if (state == JobState.done) {
+      if (err == "cancel") {
+        return useChineseTransferText ? "已取消" : translate("Cancel");
+      }
+      if (err == "skipped") {
+        if (finishedSize > 0 && useChineseTransferText) return "部分跳过";
+        return translate("Skipped");
+      }
+      if (action == CmFileAction.remoteToLocal) {
+        return useChineseTransferText
+            ? "本机读取完成，未确认对端保存"
+            : "Local read complete. Remote save unconfirmed.";
+      }
     }
     return state.display();
   }

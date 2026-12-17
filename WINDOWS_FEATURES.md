@@ -7,7 +7,7 @@
 | Windows 功能 | 代码状态 | 入口或实现依据 | Windows 验收要点 |
 | --- | --- | --- | --- |
 | 远程桌面 | 已实现 | `desktop/mumudesk/mumudesk_connect.dart`、`desktop/pages/remote_page.dart` | 两机授权、画面、键鼠、断线恢复 |
-| 双向文件传输 | 接收端校验已接入，界面终态保护待补 | `client/io_loop.rs`、`ui_cm_interface.rs`、仓库根目录 `libs/base/src/fs/download.rs`、`models/file_model.dart`、`desktop/pages/file_manager_page.dart` | 上传与下载逐文件 SHA-256，空文件、同名冲突、跳过、取消、续传、落盘失败及迟到消息 |
+| 双向文件传输 | 收发检查、终态保护和被控端会话内记录已接入，双机待验 | `client/io_loop.rs`、`server/connection.rs`、`ui_cm_interface.rs`、仓库根目录 `libs/base/src/fs.rs` 及 `fs/download.rs`、`models/file_model.dart`、`models/cm_file_model.dart`、`desktop/pages/file_manager_page.dart` 和 `server_page.dart` | 上传与下载逐文件 SHA-256，空文件、同名冲突、跳过、取消、续传、落盘失败及迟到消息 |
 | 剪贴板同步 | 已实现 | `common/widgets/toolbar.dart`、`clipboard.rs` | 双向文字、图片和文件，关闭及撤权 |
 | 远程 CMD | 已实现 | `models/terminal_model.dart`、`server/terminal_helper.rs` | 授权后打开 CMD，旧端兼容和退出 |
 | SSH | 已实现 | `desktop/mumudesk/mumudesk_tunnels.dart` | 调用 Windows OpenSSH，需对端服务和登录授权 |

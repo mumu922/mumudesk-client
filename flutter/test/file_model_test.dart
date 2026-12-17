@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_hbb/common.dart' show gFFI, initGlobalFFI, isTest;
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/file_model.dart';
 import 'package:flutter_hbb/models/model.dart';
@@ -51,6 +52,21 @@ class _SentRead {
 }
 
 class _FileBinding extends Fake implements RustdeskImpl {
+  @override
+  String mainGetLocalOption({required String key, dynamic hint}) =>
+      key == 'lang' ? 'zh-cn' : '';
+  @override
+  String getLocalFlutterOption({required String k, dynamic hint}) => '';
+  @override
+  bool isDisableAb({dynamic hint}) => false;
+  @override
+  bool isDisableAccount({dynamic hint}) => false;
+  @override
+  bool isDisableGroupPanel({dynamic hint}) => false;
+  @override
+  Future<void> sessionCancelJob(
+      {required UuidValue sessionId, required int actId, dynamic hint}) async {}
+
   int _jobId = 0;
   final emptyDirsDispatch = Completer<void>();
 
@@ -108,6 +124,132 @@ class _DeletingController extends FileController {
 }
 
 void main() {
+  test('transfer terminal events keep the recorded outcome in both directions',
+      () async {
+    platformFFI.setBindingForTesting(_FileBinding());
+    for (final download in [false, true]) {
+      for (final result in ['ok', 'skipped', 'cancel', 'disk full']) {
+        final model = JobController(() => _sessionId, () => null);
+        final job = JobProgress()
+          ..type = JobType.transfer
+          ..id = 5
+          ..state = JobState.inProgress
+          ..isRemoteToLocal = download
+          ..fileCount = 3
+          ..totalSize = 100;
+        model.jobTable.add(job);
+        model.registerTransferConflictBatch([5]);
+        const event = {'id': '5', 'file_num': '0'};
+        model.tryUpdateJobProgress(
+            {...event, 'speed': '8', 'finished_size': '7'});
+        if (result == 'ok') {
+          await model.jobDone(event);
+        } else if (result == 'cancel') {
+          await model.cancelTransferConflictBatch(5);
+        } else {
+          model.jobError({...event, 'err': result});
+        }
+        final status = job.getStatus();
+        expect(job.finishedSize, 7);
+        expect(status, contains('7.00 B / 100.00 B'));
+        if (result == 'disk full') expect(status, contains(result));
+        if (result != 'ok') expect(status, isNot(contains('3/3')));
+        model.tryUpdateJobProgress(
+            {...event, 'speed': '90', 'finished_size': '100'});
+        model.updateFolderFiles(
+            {'info': '{"id":5,"num_entries":7,"total_size":400}'});
+        model.jobError({...event, 'err': 'late error'});
+        await model.jobDone(event);
+        model.updateJobStatus(5, state: JobState.inProgress);
+        expect(job.getStatus(), status);
+        expect(job.finishedSize, 7);
+        expect(job.speed, 0);
+        expect(job.err, result == 'ok' ? '' : result);
+        expect(
+            job.state, result == 'disk full' ? JobState.error : JobState.done);
+      }
+    }
+  });
+
+  test('an empty file needs a result and is distinct from an explicit skip',
+      () async {
+    platformFFI.setBindingForTesting(_FileBinding());
+    final model = JobController(() => _sessionId, () => null);
+    final empty = JobProgress()
+      ..type = JobType.transfer
+      ..id = 4
+      ..fileCount = 1
+      ..state = JobState.inProgress;
+    model.jobTable.add(empty);
+    const event = {'id': '4', 'file_num': '0'};
+    model.tryUpdateJobProgress({...event, 'speed': '0', 'finished_size': '0'});
+    expect(empty.state, JobState.inProgress);
+    await model.jobDone(event);
+    expect(empty.getStatus(), contains('Finished'));
+    expect(empty.getStatus(), contains('0.00 B'));
+    expect(empty.getStatus(), isNot(contains('Skipped')));
+    expect(fileTransferFailure('Failed to rename received file: error 32'),
+        contains('error 32'));
+    expect(
+        fileTransferFailure(
+            'Resume offset must be less than 4 GiB. Restart the transfer'),
+        contains('4 GiB'));
+  });
+
+  testWidgets(
+      'host logs wait for the result and isolate sessions and directions',
+      (tester) async {
+    final previous = isTest;
+    addTearDown(() => isTest = previous);
+    isTest = true;
+    platformFFI.setBindingForTesting(_FileBinding());
+    await initGlobalFFI();
+    final model = gFFI.cmFileModel;
+    void record(int connection,
+        {bool send = false,
+        int bytes = 8,
+        bool done = false,
+        bool cancel = false,
+        String error = ''}) {
+      model.onFileTransferLog({
+        'transfer': jsonEncode([
+          {
+            'id': 1,
+            'connId': connection,
+            'dataSource': 'sample',
+            'isRemote': send,
+            'totalSize': 8,
+            'finishedSize': bytes,
+            'done': done,
+            'cancel': cancel,
+            'error': error,
+          }
+        ])
+      });
+    }
+
+    record(1);
+    record(2, cancel: true, bytes: 2);
+    model.updateCurrentClientId(1);
+    await tester.pump();
+    expect(model.currentJobTable.single.state, JobState.inProgress);
+    record(1, error: 'Failed to rename received file: error 32');
+    record(1, bytes: 3);
+    record(1, done: true);
+    expect(model.currentJobTable.single.display(), contains('error 32'));
+    expect(model.currentJobTable.single.finishedSize, 8);
+    record(1, send: true, error: 'skipped', bytes: 0);
+    record(1, send: true, done: true);
+    expect(model.currentJobTable, hasLength(2));
+    expect(model.currentJobTable.last.display(), 'Skipped');
+    expect(model.currentJobTable.last.finishedSize, 0);
+    model.updateCurrentClientId(2);
+    await tester.pump();
+    record(2, done: true);
+    expect(model.currentJobTable.single.err, 'cancel');
+    expect(model.currentJobTable.single.finishedSize, 2);
+  });
+
   for (final scenario in ['completion', 'reconnect', 'dispatch reconnect']) {
     testWidgets('SAF retry after $scenario', (tester) async {
       const path = '/@rustdesk/tree/grant/root';

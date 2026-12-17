@@ -239,6 +239,9 @@ class _FileManagerPageState extends State<FileManagerPage>
           itemBuilder: (BuildContext context, int index) {
             final item = jobs[index];
             final status = item.getStatus();
+            final active = item.type == JobType.transfer &&
+                item.state == JobState.inProgress;
+            final awaitingResult = active && item.percent == 1;
             return Padding(
               padding: const EdgeInsets.only(bottom: 5),
               child: generateCard(
@@ -270,15 +273,21 @@ class _FileManagerPageState extends State<FileManagerPage>
                               Tooltip(
                                 waitDuration: Duration(milliseconds: 500),
                                 message: status,
-                                child: Text(status,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: MyTheme.darkGray,
-                                    )).marginOnly(top: 6),
+                                child: Text(
+                                  status,
+                                  maxLines:
+                                      item.state == JobState.error ? 5 : 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: item.state == JobState.error
+                                        ? Theme.of(context).colorScheme.error
+                                        : MyTheme.darkGray,
+                                  ),
+                                ).marginOnly(top: 6),
                               ),
                               Offstage(
-                                offstage: item.type != JobType.transfer ||
-                                    item.state != JobState.inProgress,
+                                offstage: !active,
                                 child: LinearPercentIndicator(
                                   animateFromLastPercent: true,
                                   center: SizedBox.expand(
@@ -296,9 +305,12 @@ class _FileManagerPageState extends State<FileManagerPage>
                                         fit: BoxFit.scaleDown,
                                         child: Text.rich(
                                           TextSpan(
-                                            text: item.percentText,
+                                            text: awaitingResult
+                                                ? translate('Waiting')
+                                                : item.percentText,
                                             children: [
-                                              if (item.recvJobRes)
+                                              if (item.recvJobRes &&
+                                                  !awaitingResult)
                                                 TextSpan(
                                                   text:
                                                       ' ${readableFileSize(item.speed)}/s',
@@ -343,14 +355,18 @@ class _FileManagerPageState extends State<FileManagerPage>
                               ),
                             ),
                             MenuButton(
-                              tooltip: translate("Delete"),
+                              tooltip: translate(active ? "Cancel" : "Delete"),
                               child: SvgPicture.asset(
                                 "assets/close.svg",
                                 colorFilter: svgColor(Colors.white),
                               ),
                               onPressed: () {
-                                jobController.jobTable.removeAt(index);
-                                jobController.cancelJob(item.id);
+                                if (!active) {
+                                  jobController.jobTable.remove(item);
+                                }
+                                if (!item.isTerminalTransfer) {
+                                  jobController.cancelJob(item.id);
+                                }
                               },
                               color: MyTheme.accent,
                               hoverColor: MyTheme.accent80,
