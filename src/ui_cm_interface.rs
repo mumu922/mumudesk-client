@@ -547,7 +547,10 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
 
         #[cfg(target_os = "windows")]
         {
-            if ContextSend::is_enabled() {
+            if ContextSend::is_enabled()
+                && (!crate::mumudesk::is_windows_client()
+                    || (is_authorized && self.file_transfer_enabled && self.file_transfer_enabled_peer))
+            {
                 log::debug!("Clipboard is enabled");
                 allow_err!(
                     self.stream
@@ -644,6 +647,11 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                                 }
                                 #[cfg(target_os = "windows")]
                                 Data::ClipboardFile(_clip) => {
+                                    if crate::mumudesk::is_windows_client()
+                                        && !(self.file_transfer_enabled && self.file_transfer_enabled_peer)
+                                    {
+                                        continue;
+                                    }
                                     let is_stopping_allowed = _clip.is_beginning_message();
                                     let is_clipboard_enabled = ContextSend::is_enabled();
                                     let file_transfer_enabled = self.file_transfer_enabled;
@@ -668,6 +676,19 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                                 Data::ClipboardFileEnabled(_enabled) => {
                                     #[cfg(target_os = "windows")]
                                     {
+                                        if !_enabled && self.file_transfer_enabled_peer
+                                            && self.conn_id > 0 && crate::mumudesk::is_windows_client()
+                                        {
+                                            crate::clipboard::try_empty_clipboard_files(ClipboardSide::Host, self.conn_id);
+                                        }
+                                        if _enabled && !self.file_transfer_enabled_peer
+                                            && is_authorized && self.file_transfer_enabled
+                                            && crate::mumudesk::is_windows_client() && ContextSend::is_enabled()
+                                        {
+                                            allow_err!(self.stream.send(
+                                                &Data::ClipboardFile(clipboard::ClipboardFile::MonitorReady)
+                                            ).await);
+                                        }
                                         self.file_transfer_enabled_peer = _enabled;
                                     }
                                 }
@@ -792,6 +813,11 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                             let is_clipboard_enabled = ContextSend::is_enabled();
                             let file_transfer_enabled = self.file_transfer_enabled;
                             let file_transfer_enabled_peer = self.file_transfer_enabled_peer;
+                            if crate::mumudesk::is_windows_client()
+                                && !(file_transfer_enabled && file_transfer_enabled_peer)
+                            {
+                                continue;
+                            }
                             let stop = is_stopping_allowed && !(is_clipboard_enabled && file_transfer_enabled && file_transfer_enabled_peer);
                             log::debug!(
                                 "Process clipboard message from clip, stop: {}, is_stopping_allowed: {}, is_clipboard_enabled: {}, file_transfer_enabled: {}, file_transfer_enabled_peer: {}",

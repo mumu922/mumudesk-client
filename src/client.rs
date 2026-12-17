@@ -5339,6 +5339,7 @@ lazy_static::lazy_static! {
 pub fn check_if_retry(msgtype: &str, title: &str, text: &str, retry_for_relay: bool) -> bool {
     msgtype == "error"
         && title == "Connection Error"
+        && !(crate::mumudesk::is_windows_client() && text == "No permission of file transfer")
         && ((text.contains("10054") || text.contains("104")) && retry_for_relay
             || (!text.to_lowercase().contains("offline")
                 && !text.to_lowercase().contains("not exist")
@@ -5424,6 +5425,43 @@ mod mumudesk_cursor_tests {
 #[cfg(test)]
 mod retry_tests {
     use super::check_if_retry;
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn clipboard_snapshot_obeys_each_live_permission_and_view_only() {
+        use super::*;
+        let mut login = LoginConfigHandler::default();
+        login.config.disable_clipboard.v = false;
+        login.config.enable_file_copy_paste.v = true;
+        login.config.view_only.v = false;
+        let permissions = crate::ui_session_interface::SessionPermissionConfig {
+            lc: Arc::new(RwLock::new(login)),
+            server_keyboard_enabled: Arc::new(RwLock::new(true)),
+            server_file_transfer_enabled: Arc::new(RwLock::new(true)),
+            server_clipboard_enabled: Arc::new(RwLock::new(true)),
+        };
+        let allowed = || {
+            (
+                permissions.is_text_clipboard_required(),
+                permissions.is_file_clipboard_required(),
+            )
+        };
+        assert_eq!(allowed(), (true, true));
+        *permissions.server_clipboard_enabled.write().unwrap() = false;
+        assert_eq!(allowed(), (false, true));
+        *permissions.server_clipboard_enabled.write().unwrap() = true;
+        *permissions.server_file_transfer_enabled.write().unwrap() = false;
+        assert_eq!(allowed(), (true, false));
+        *permissions.server_file_transfer_enabled.write().unwrap() = true;
+        *permissions.server_keyboard_enabled.write().unwrap() = false;
+        assert_eq!(allowed(), (false, false));
+        *permissions.server_keyboard_enabled.write().unwrap() = true;
+        permissions.lc.write().unwrap().config.view_only.v = true;
+        assert_eq!(allowed(), (false, false));
+        permissions.lc.write().unwrap().config.view_only.v = false;
+        permissions.lc.write().unwrap().config.disable_clipboard.v = true;
+        assert_eq!(allowed(), (false, true));
+    }
 
     #[test]
     fn account_credential_does_not_overwrite_a_native_remembered_password() {

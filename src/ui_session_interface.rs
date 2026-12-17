@@ -185,13 +185,14 @@ impl ChangeDisplayRecord {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl SessionPermissionConfig {
     pub fn is_text_clipboard_required(&self) -> bool {
+        let lc = self.lc.read().unwrap();
         *self.server_clipboard_enabled.read().unwrap()
             && *self.server_keyboard_enabled.read().unwrap()
-            && !self.lc.read().unwrap().disable_clipboard.v
-            && !self.lc.read().unwrap().view_only.v
+            && !lc.disable_clipboard.v
+            && !lc.view_only.v
     }
 
-    #[cfg(feature = "unix-file-copy-paste")]
+    #[cfg(any(feature = "unix-file-copy-paste", test))]
     pub fn is_file_clipboard_required(&self) -> bool {
         let lc = self.lc.read().unwrap();
         *self.server_keyboard_enabled.read().unwrap()
@@ -424,10 +425,11 @@ impl<T: InvokeUiSession> Session<T> {
 
     #[cfg(not(target_os = "ios"))]
     pub fn is_text_clipboard_required(&self) -> bool {
+        let lc = self.lc.read().unwrap();
         *self.server_clipboard_enabled.read().unwrap()
             && *self.server_keyboard_enabled.read().unwrap()
-            && !self.lc.read().unwrap().disable_clipboard.v
-            && !self.lc.read().unwrap().view_only.v
+            && !lc.disable_clipboard.v
+            && !lc.view_only.v
     }
 
     #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]

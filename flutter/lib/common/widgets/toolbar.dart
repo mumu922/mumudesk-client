@@ -1080,6 +1080,33 @@ Future<List<TToggleMenu>> toolbarDisplayToggle(
   final sessionId = ffi.sessionId;
   final isDefaultConn = ffi.connType == ConnType.defaultConn;
 
+  Future<void> toggleClipboard(String option) async {
+    if (!isWindows || appName != 'MuMuDesk') {
+      await bind.sessionToggleOption(sessionId: sessionId, value: option);
+      return;
+    }
+    final file = option == kOptionEnableFileCopyPaste;
+    try {
+      final before =
+          await bind.sessionGetToggleOption(sessionId: sessionId, arg: option);
+      if (before == null ||
+          !ffiModel.keyboard ||
+          ffiModel.viewOnly ||
+          ffiModel.permissions[file ? 'file' : 'clipboard'] == false) {
+        showToast('会话已关闭或当前权限不允许修改剪贴板设置');
+        return;
+      }
+      await bind.sessionToggleOption(sessionId: sessionId, value: option);
+      final after =
+          await bind.sessionGetToggleOption(sessionId: sessionId, arg: option);
+      if (after == null || after == before) {
+        showToast('本次会话的剪贴板设置未生效');
+      }
+    } catch (_) {
+      showToast('无法读取或修改本次会话的剪贴板设置');
+    }
+  }
+
   // show quality monitor
   final option = 'show-quality-monitor';
   v.add(TToggleMenu(
@@ -1122,13 +1149,12 @@ Future<List<TToggleMenu>> toolbarDisplayToggle(
     final value = bind.sessionGetToggleOptionSync(
         sessionId: sessionId, arg: kOptionEnableFileCopyPaste);
     v.add(TToggleMenu(
-        value: value,
+        value: isWindows && appName == 'MuMuDesk' && !enabled ? false : value,
         actionId: kShortcutActionToggleEnableFileCopyPaste,
         onChanged: enabled
             ? (value) {
                 if (value == null) return;
-                bind.sessionToggleOption(
-                    sessionId: sessionId, value: kOptionEnableFileCopyPaste);
+                toggleClipboard(kOptionEnableFileCopyPaste);
               }
             : null,
         child: Text(translate('Enable file copy and paste'))));
@@ -1146,7 +1172,7 @@ Future<List<TToggleMenu>> toolbarDisplayToggle(
         onChanged: enabled
             ? (value) {
                 if (value == null) return;
-                bind.sessionToggleOption(sessionId: sessionId, value: option);
+                toggleClipboard(option);
               }
             : null,
         child: Text(translate('Disable clipboard'))));

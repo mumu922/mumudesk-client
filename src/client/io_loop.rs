@@ -95,6 +95,8 @@ pub struct Remote<T: InvokeUiSession> {
     first_frame: bool,
     #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
     client_conn_id: i32, // used for file clipboard
+    #[cfg(all(windows, feature = "flutter"))]
+    file_clipboard_error_shown: bool,
     data_count: Arc<AtomicUsize>,
     video_format: CodecFormat,
     elevation_requested: bool,
@@ -149,6 +151,8 @@ impl<T: InvokeUiSession> Remote<T> {
             first_frame: false,
             #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
             client_conn_id: 0,
+            #[cfg(all(windows, feature = "flutter"))]
+            file_clipboard_error_shown: false,
             data_count: Arc::new(AtomicUsize::new(0)),
             video_format: CodecFormat::Unknown,
             stop_voice_call_sender: None,
@@ -494,6 +498,46 @@ impl<T: InvokeUiSession> Remote<T> {
         }
     }
 
+    fn can_receive_text_clipboard(&self) -> bool {
+        #[cfg(all(windows, feature = "flutter"))]
+        if crate::mumudesk::is_windows_client() {
+            return self.is_connected
+                && self.handler.is_default()
+                && self.handler.is_text_clipboard_required();
+        }
+        let lc = self.handler.lc.read().unwrap();
+        !lc.disable_clipboard.v && !lc.view_only.v
+    }
+
+    #[cfg(all(windows, feature = "flutter"))]
+    fn file_clipboard_blocked(&self) -> bool {
+        crate::mumudesk::is_windows_client()
+            && (!self.is_connected
+                || !self.handler.is_default()
+                || !self.handler.is_file_clipboard_required())
+    }
+
+    #[cfg(all(windows, feature = "flutter"))]
+    fn report_file_clipboard_error(&mut self) {
+        if !self.file_clipboard_error_shown {
+            self.file_clipboard_error_shown = true;
+            self.handler.msgbox(
+                "custom-error",
+                "Enable file copy and paste",
+                "无法访问 Windows 文件剪贴板，请检查系统剪贴板后重试，或使用文件传输窗口。",
+                "",
+            );
+        }
+    }
+
+    #[cfg(all(windows, feature = "flutter"))]
+    fn clear_file_clipboard(&self) {
+        // Clipboard contexts are process-wide. Only invalidate this peer's file list.
+        if self.client_conn_id > 0 && self.handler.is_default() {
+            crate::clipboard::try_empty_clipboard_files(ClipboardSide::Client, self.client_conn_id);
+        }
+    }
+
     #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
     async fn handle_local_clipboard_msg(
         &mut self,
@@ -513,6 +557,8 @@ impl<T: InvokeUiSession> Remote<T> {
                 _ if !self.is_connected => {
                     log::debug!("Discarding local file clipboard message before login");
                 }
+                #[cfg(all(windows, feature = "flutter"))]
+                _ if self.file_clipboard_blocked() => {}
                 _ => {
                     let is_stopping_allowed = clip.is_stopping_allowed();
                     let server_file_transfer_enabled =
@@ -535,7 +581,11 @@ impl<T: InvokeUiSession> Remote<T> {
                         #[cfg(target_os = "windows")]
                         if let Err(e) = ContextSend::make_sure_enabled() {
                             log::error!("failed to restart clipboard context: {}", e);
-                            // to-do: Show msgbox with "Don't show again" option
+                            #[cfg(feature = "flutter")]
+                            if crate::mumudesk::is_windows_client() {
+                                self.report_file_clipboard_error();
+                                return;
+                            }
                         };
                         log::debug!("Send system clipboard message to remote");
                         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -837,6 +887,10 @@ impl<T: InvokeUiSession> Remote<T> {
                     return true;
                 }
                 match &msg.union {
+                    #[cfg(all(windows, feature = "flutter"))]
+                    Some(message::Union::Cliprdr(_)) if self.file_clipboard_blocked() => {
+                        return true;
+                    }
                     Some(message::Union::Cliprdr(_)) if !self.is_connected => {
                         log::debug!("Discarding outgoing file clipboard message before login");
                         return true;
@@ -844,6 +898,12 @@ impl<T: InvokeUiSession> Remote<T> {
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(message::Union::Clipboard(_)) | Some(message::Union::MultiClipboards(_)) => {
                         self.initial_clipboard_pending = false;
+                        // Recheck the current round. The message may have been queued
+                        // immediately before the host revoked this session's permission.
+                        #[cfg(all(windows, feature = "flutter"))]
+                        if crate::mumudesk::is_windows_client() && !self.can_receive_text_clipboard() {
+                            return true;
+                        }
                     }
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(message::Union::Cliprdr(clip))
@@ -853,6 +913,17 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                     Some(message::Union::Misc(misc)) => match misc.union {
                         Some(misc::Union::Option(ref option)) => {
+                            #[cfg(all(windows, feature = "flutter"))]
+                            if crate::mumudesk::is_windows_client() {
+                                use base::message_proto::option_message::BoolOption;
+                                let view_only = option.disable_keyboard.enum_value() == Ok(BoolOption::Yes);
+                                if view_only || option.disable_clipboard.enum_value() == Ok(BoolOption::Yes) {
+                                    self.initial_clipboard_pending = false;
+                                }
+                                if view_only || option.enable_file_transfer.enum_value() == Ok(BoolOption::No) {
+                                    self.clear_file_clipboard();
+                                }
+                            }
                             if option.custom_fps > 0 {
                                 self.last_auto_fps = None;
                             }
@@ -1903,11 +1974,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     self.handler.set_cursor_position(cp);
                 }
                 Some(message::Union::Clipboard(cb)) => {
-                    let clipboard_allowed = {
-                        let lc = self.handler.lc.read().unwrap();
-                        !lc.disable_clipboard.v && !lc.view_only.v
-                    };
-                    if clipboard_allowed {
+                    if self.can_receive_text_clipboard() {
                         #[cfg(all(
                             feature = "flutter",
                             not(any(target_os = "android", target_os = "ios"))
@@ -1941,11 +2008,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
                 Some(message::Union::MultiClipboards(_mcb)) => {
-                    let clipboard_allowed = {
-                        let lc = self.handler.lc.read().unwrap();
-                        !lc.disable_clipboard.v && !lc.view_only.v
-                    };
-                    if clipboard_allowed {
+                    if self.can_receive_text_clipboard() {
                         #[cfg(all(
                             feature = "flutter",
                             not(any(target_os = "android", target_os = "ios"))
@@ -2332,6 +2395,18 @@ impl<T: InvokeUiSession> Remote<T> {
                     Some(misc::Union::PermissionInfo(p)) => {
                         log::info!("Change permission {:?} -> {}", p.permission, p.enabled);
                         // https://github.com/rustdesk/rustdesk/issues/3703#issuecomment-1474734754
+                        #[cfg(all(windows, feature = "flutter"))]
+                        if !p.enabled && crate::mumudesk::is_windows_client() {
+                            match p.permission.enum_value() {
+                                Ok(Permission::Keyboard) => {
+                                    self.initial_clipboard_pending = false;
+                                    self.clear_file_clipboard();
+                                }
+                                Ok(Permission::Clipboard) => self.initial_clipboard_pending = false,
+                                Ok(Permission::File) => self.clear_file_clipboard(),
+                                _ => {}
+                            }
+                        }
                         match p.permission.enum_value() {
                             Ok(Permission::Keyboard) => {
                                 *self.handler.server_keyboard_enabled.write().unwrap() = p.enabled;
@@ -2356,6 +2431,16 @@ impl<T: InvokeUiSession> Remote<T> {
                                 *self.handler.server_file_transfer_enabled.write().unwrap() =
                                     p.enabled;
                                 if !p.enabled && self.handler.is_file_transfer() {
+                                    // During login the peer sends a separate LoginError.
+                                    // Once logged in, stop the job loop even on older hosts.
+                                    #[cfg(all(windows, feature = "flutter"))]
+                                    if self.is_connected && crate::mumudesk::is_windows_client() {
+                                        self.handler.set_permission("file", false);
+                                        self.handler.msgbox(
+                                            "error", "Connection Error", "No permission of file transfer", "",
+                                        );
+                                        return false;
+                                    }
                                     return true;
                                 }
                                 #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
@@ -2869,6 +2954,10 @@ impl<T: InvokeUiSession> Remote<T> {
             log::debug!("Discarding incoming file clipboard message before login");
             return;
         }
+        #[cfg(all(windows, feature = "flutter"))]
+        if self.file_clipboard_blocked() {
+            return;
+        }
         log::debug!("handling cliprdr msg from server peer");
         #[cfg(feature = "flutter")]
         if let Some(base::message_proto::cliprdr::Union::FormatList(_)) = &clip.union {
@@ -2897,17 +2986,30 @@ impl<T: InvokeUiSession> Remote<T> {
             ))]
             if let Err(e) = ContextSend::make_sure_enabled() {
                 log::error!("failed to restart clipboard context: {}", e);
+                #[cfg(all(windows, feature = "flutter"))]
+                if crate::mumudesk::is_windows_client() {
+                    self.report_file_clipboard_error();
+                    return;
+                }
             };
             #[cfg(target_os = "windows")]
             {
                 if matches!(&clip, clipboard::ClipboardFile::FormatList { .. }) {
                     self.initial_clipboard_pending = false;
                 }
-                let _ = ContextSend::proc(|context| -> ResultType<()> {
+                let _result = ContextSend::proc(|context| -> ResultType<()> {
                     context
                         .server_clip_file(self.client_conn_id, clip)
                         .map_err(|e| e.into())
                 });
+                #[cfg(feature = "flutter")]
+                if crate::mumudesk::is_windows_client() {
+                    if _result.is_err() {
+                        self.report_file_clipboard_error();
+                    } else {
+                        self.file_clipboard_error_shown = false;
+                    }
+                }
             }
             #[cfg(feature = "unix-file-copy-paste")]
             if crate::is_support_file_copy_paste_num(self.handler.lc.read().unwrap().version) {

@@ -953,6 +953,10 @@ impl Connection<'_> {
                                     clear_wallpaper_preference(conn.inner.id());
                                 }
                                 conn.keyboard = enabled;
+                                #[cfg(all(windows, feature = "flutter"))]
+                                if crate::mumudesk::is_windows_client() {
+                                    conn.update_windows_file_clipboard();
+                                }
                                 conn.send_permission(Permission::Keyboard, enabled).await;
                                 // Until authorized, only record the value; try_sub_monitor_services subscribes from it.
                                 if let Some(s) = conn.server.upgrade().filter(|_| conn.authorized) {
@@ -997,6 +1001,18 @@ impl Connection<'_> {
                                 }
                             } else if &name == "file" {
                                 conn.file = enabled;
+                                #[cfg(all(windows, feature = "flutter"))]
+                                if crate::mumudesk::is_windows_client() {
+                                    if !enabled && conn.file_transfer.is_some() {
+                                        // Stop reads, writes and queued directory operations together.
+                                        manual_disconnect = true;
+                                        let reason = "No permission of file transfer";
+                                        conn.send_close_reason_no_retry(reason).await;
+                                        conn.on_close(reason, true).await;
+                                        break;
+                                    }
+                                    conn.update_windows_file_clipboard();
+                                }
                                 conn.send_permission(Permission::File, enabled).await;
                                 #[cfg(feature = "unix-file-copy-paste")]
                                 if !enabled {
@@ -1071,6 +1087,10 @@ impl Connection<'_> {
                         #[cfg(target_os = "windows")]
                         ipc::Data::ClipboardFile(clip) => {
                             if !conn.is_remote() {
+                                continue;
+                            }
+                            #[cfg(feature = "flutter")]
+                            if crate::mumudesk::is_windows_client() && !conn.windows_file_clipboard_enabled() {
                                 continue;
                             }
                             // The CM can send MonitorReady before this connection is authorized.
@@ -1248,6 +1268,14 @@ impl Connection<'_> {
                     let latency = instant.elapsed().as_millis() as i64;
                     #[allow(unused_mut)]
                     let mut msg = value;
+
+                    #[cfg(all(windows, feature = "flutter"))]
+                    if matches!(&msg.union, Some(message::Union::Clipboard(_) | message::Union::MultiClipboards(_)))
+                        && crate::mumudesk::is_windows_client()
+                        && (!conn.should_handle_text_clipboard_message() || !conn.can_sub_clipboard_service())
+                    {
+                        continue;
+                    }
 
                     if latency > 1000 {
                         match &msg.union {
@@ -2428,6 +2456,14 @@ impl Connection<'_> {
         if !self.enroll_trusted_device(&mut res).await {
             return false;
         }
+        // Reconnects reuse the client's permission state. Send the final snapshot,
+        // including grants, before PeerInfo can trigger initial clipboard sync.
+        #[cfg(all(windows, feature = "flutter"))]
+        if self.is_remote() && sub_service && crate::mumudesk::is_windows_client() {
+            self.send_permission(Permission::Keyboard, self.keyboard).await;
+            self.send_permission(Permission::Clipboard, self.clipboard).await;
+            self.send_permission(Permission::File, self.file).await;
+        }
         let mut msg_out = Message::new();
         msg_out.set_login_response(res);
         self.send(msg_out).await;
@@ -2603,6 +2639,18 @@ impl Connection<'_> {
     #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
     fn file_transfer_enabled(&self) -> bool {
         self.file && self.enable_file_transfer
+    }
+
+    #[cfg(all(windows, feature = "flutter"))]
+    fn windows_file_clipboard_enabled(&self) -> bool {
+        self.is_remote() && self.peer_keyboard_enabled() && self.file_transfer_enabled()
+    }
+
+    #[cfg(all(windows, feature = "flutter"))]
+    fn update_windows_file_clipboard(&mut self) {
+        if self.is_remote() {
+            self.send_to_cm(ipc::Data::ClipboardFileEnabled(self.windows_file_clipboard_enabled()));
+        }
     }
 
     #[cfg(feature = "unix-file-copy-paste")]
@@ -3738,6 +3786,10 @@ impl Connection<'_> {
                 }
                 #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
                 Some(message::Union::Cliprdr(clip)) => {
+                    #[cfg(all(windows, feature = "flutter"))]
+                    if crate::mumudesk::is_windows_client() && !self.windows_file_clipboard_enabled() {
+                        return true;
+                    }
                     if let Some(cliprdr::Union::Files(files)) = &clip.union {
                         self.post_file_audit(
                             FileAuditType::RemoteReceive,
@@ -5370,9 +5422,9 @@ impl Connection<'_> {
             if q != BoolOption::NotSet {
                 self.enable_file_transfer = q == BoolOption::Yes;
                 #[cfg(target_os = "windows")]
-                self.send_to_cm(ipc::Data::ClipboardFileEnabled(
-                    self.file_transfer_enabled(),
-                ));
+                if !crate::mumudesk::is_windows_client() {
+                    self.send_to_cm(ipc::Data::ClipboardFileEnabled(self.file_transfer_enabled()));
+                }
                 #[cfg(feature = "unix-file-copy-paste")]
                 if !self.enable_file_transfer {
                     self.try_empty_file_clipboard();
@@ -5426,6 +5478,14 @@ impl Connection<'_> {
                     );
                 }
             }
+        }
+        // Apply the keyboard and file options together when toggling view-only.
+        #[cfg(all(windows, feature = "flutter"))]
+        if crate::mumudesk::is_windows_client()
+            && (!Self::is_bool_option_not_set(o.disable_keyboard)
+                || !Self::is_bool_option_not_set(o.enable_file_transfer))
+        {
+            self.update_windows_file_clipboard();
         }
         // For compatibility with old versions ( < 1.2.4 ).
         if hbb_common::get_version_number(&self.lr.version)
@@ -6266,6 +6326,7 @@ impl Connection<'_> {
 
     fn should_handle_text_clipboard_message(&self) -> bool {
         matches!(self.authed_conn_type(), Some(AuthConnType::Remote))
+            && (!crate::mumudesk::is_windows_client() || self.peer_keyboard_enabled())
     }
 
     fn scoped_update_option_message(&self, option: &OptionMessage) -> Option<OptionMessage> {
