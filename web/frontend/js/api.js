@@ -44,6 +44,7 @@ export function clearToken() {
 export async function api(method, path, body, options = {}) {
   const { auth = true, timeout = 20000, skipUnauthorized = false } = options;
   const headers = { Accept: 'application/json' };
+  if (options.ifMatch) headers['If-Match'] = options.ifMatch;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (auth && session.token) headers.Authorization = `Bearer ${session.token}`;
 
@@ -86,5 +87,6 @@ export async function api(method, path, body, options = {}) {
         : `请求失败（HTTP ${response.status}）`;
     throw new ApiError(response.status, message);
   }
+  if (options.withETag) return { data, etag: response.headers.get('ETag') };
   return data;
 }

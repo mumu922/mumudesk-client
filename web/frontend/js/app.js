@@ -1094,6 +1094,9 @@ function peerName(peer) {
 }
 
 function parseAbResponse(resp) {
+  if (resp !== null && (typeof resp !== 'object' || resp.data === undefined)) {
+    throw new Error('地址簿数据格式错误');
+  }
   let obj = null;
   if (resp && typeof resp === 'object' && resp.data !== undefined && resp.data !== null) {
     obj = typeof resp.data === 'string' ? JSON.parse(resp.data) : resp.data;
@@ -1123,6 +1126,8 @@ async function renderAddressBook(root) {
   content.appendChild(body);
 
   let ab = { tags: [], peers: [], tag_colors: '{}' };
+  let bookTag = null;
+  const strongTag = /^"[^"\r\n]+"$/;
   let loaded = false;
   let cancelled = false;
   addCleanup(() => {
@@ -1151,9 +1156,10 @@ async function renderAddressBook(root) {
   async function load() {
     body.replaceChildren(loadingBlock('正在加载地址簿…'));
     try {
-      const resp = await api('POST', '/api/ab/get', {});
+      const { data, etag } = await api('POST', '/api/ab/get', {}, { withETag: true });
       if (cancelled) return;
-      ab = parseAbResponse(resp);
+      ab = parseAbResponse(data);
+      bookTag = etag;
       loaded = true;
       renderList();
     } catch (err) {
@@ -1164,7 +1170,17 @@ async function renderAddressBook(root) {
   }
 
   async function saveAb(nextAb, okMessage) {
-    await api('POST', '/api/ab', { data: JSON.stringify(nextAb) });
+    if (cancelled || !strongTag.test(bookTag)) {
+      throw new Error('无法确认地址簿版本，请刷新后重试');
+    }
+    const { data, etag } = await api('POST', '/api/ab', { data: JSON.stringify(nextAb) }, {
+      withETag: true, ifMatch: bookTag,
+    });
+    if (cancelled) return;
+    if (data?.ok !== true || !strongTag.test(etag) || etag === bookTag) {
+      throw new Error('无法确认地址簿保存结果，请刷新后核对');
+    }
+    bookTag = etag;
     ab = nextAb;
     renderList();
     if (okMessage) toast(okMessage);

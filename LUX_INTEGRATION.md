@@ -1,0 +1,39 @@
+# 沐木远控 Windows · Lux 联调单
+
+本单按仓库源码核对。Lux 负责隔离服务部署、联调与回滚。本轮不访问生产、不发真实邮件。实际部署版本、数据库结构、hbbs 和 hbbr 版本均待 Lux 回填。仓库包含控制台和账号服务，hbbs、hbbr 需另行提供。
+
+## 交付与隔离
+
+- 交付同一提交的 [Web 前端](web/frontend)、[账号后端](web/backend) 和 [回环测试](web/backend/tests/test_api.py)。在 `web/backend` 执行 `python -B -m unittest discover -s tests -v`。测试使用回环、临时 SQLite 和邮件替身。部署参数见 [Web 说明](web/README.md) 和 [config.py](web/backend/mumudesk/config.py)。
+- Windows 的注册服务器、中转、公钥和 HTTPS 地址由 [src/mumudesk.rs](src/mumudesk.rs) 固定。双机联调前先封禁生产出口。使用隔离测试构建与匹配的测试密钥、有效证书和测试路由。若更换域名，须同步核对 [HTTP 校验](flutter/lib/utils/http_service.dart)、[地址簿模式](flutter/lib/models/ab_model.dart) 和 [冒烟脚本](scripts/mumudesk-smoke.ps1) 中的部署判断。禁止关闭证书校验、复制生产私钥或将测试构建用于发布。
+- Web 和 API 同源，由 HTTPS 反代到本机服务。覆盖外部传入的 `X-Forwarded-For`，后端读取首段 IP 限流。透传 `Authorization`、`If-Match`、`ETag`、原状态码和响应体。禁缓存账号数据。隔离库只放合成账号，SMTP 仅投递至本地捕获器，禁用外发。关闭开发模式，密钥和凭据留在部署环境。
+
+## 已有 HTTP 契约
+
+以 [API 路由及处理器](web/backend/mumudesk/api.py)、[控制台请求](web/frontend/js/app.js) 和 [请求封装](web/frontend/js/api.js) 为准。下表路径均以 `/api/` 开头。登录后使用 Bearer，管理员接口另验角色。
+
+| 功能 | 方法与路径 | 联调验收 |
+| --- | --- | --- |
+| 基线 | GET `health`、`config` | 健康检查返回 `ok=true`。核对域名白名单 Gmail、QQ、验证码 TTL 600 秒、开发模式关闭及 Web 验证配置。 |
+| Windows 注册 | POST `client/register/send_code`、`client/register` | 前者仅传 `email`，200 返回 `ok=true, expires_in=600`。后者严格传 `email, code, password, invite_code`，201 返回 `ok=true, user`。失败读 `error`。核对 [注册页](flutter/lib/desktop/mumudesk/mumudesk_account.dart)。 |
+| Web 注册 | POST `register/send_code`、`register` | Web 保留可配置 Turnstile 分支。与原生端共用冷却，验证码按用途隔离。验过期、次数上限及并发使用最后一份邀请额度。 |
+| 会话 | POST `login-options`、`login`、`currentUser`、`logout` | 选项为 `[]`。账号登录 `type=account`，成功返回 `type=access_token, access_token, user`。当前用户直接返回用户对象。验退出、失效 401、禁用 403 和普通拒绝，网络错误不等同退登。见 [user_model.dart](flutter/lib/models/user_model.dart)。 |
+| 设备 | POST `sysinfo`、`heartbeat`、`devices/deploy`，GET `console/devices` | [Windows 上报](flutter/lib/utils/mumudesk_account_reporter.dart) 带登录态和 `id, uuid`，系统信息回纯文本 `SYSINFO_UPDATED`，心跳回 JSON 对象。核对改 ID 后重新上报。部署兼容接口的 `result=OK` 不能证明设备已归属，须用账号列表回读。Web 在线状态默认看最近 60 秒上报，远控可达性另测。 |
+| 地址簿 | POST `ab/get`、`ab` | 空簿返回 JSON null，也须带 ETag。非空 `data` 为 JSON 字符串，只保存设备 ID、备注。读后用原 ETag 作 If-Match 写入。Web 和 Windows 各读一次，再先后改同条，后写收到 412，应刷新再操作。旧端省略 If-Match 仍可覆盖，需同步更新前端。 |
+| 密码库 | POST `ab/vault/get`、`ab/vault` | [同步实现](flutter/lib/models/mumudesk_password_sync.dart) 独立解锁。空库 `revision, vault` 均为 null。写入携带原 revision 及密文库 `version=1, salt, check, entries`。回读新版本，旧版本冲突 409。跨账号不可见，移除地址簿设备同时清密文。不得记录解锁口令和明文密码。 |
+| 个人与管理 | POST `account/profile`、`account/password`，GET `account/invite_codes`。管理员 GET/POST `admin/users`、`admin/invite_codes`，GET `admin/devices` | 管理员 POST `admin/users/{id}/{status,password,admin}`、`admin/invite_codes/{code}/disable`，DELETE `admin/invite_codes/{code}`。验普通用户被拒、账号禁用后旧会话失效。 |
+
+## 注册、中转与缺口
+
+| 组件 | 需 Lux 确认 |
+| --- | --- |
+| hbbs | 用 [协议定义](libs/hbb_common/protos/rendezvous.proto) 对照版本。默认 TCP 21115 供 NAT 辅助和 OnlineRequest，TCP/UDP 21116 注册与打洞。验 RegisterPeer、RegisterPk 改名、ID 冲突、限频、不支持、服务回读。改 ID 无需新增 HTTP 路由。见 [ui_interface.rs](src/ui_interface.rs)、[device_id.rs](src/mumudesk/device_id.rs)。 |
+| hbbr | 默认 TCP 21117，按需核对 WebSocket 21118/21119。两端使用同一预设部署，验证 TCP、UDP、IPv6 直连、直连失败中转、设备强制中转及 `/r`。每次记录实际传输路径与双方会话结果。拒绝跨服 ID 和未授权中转。见 [主控](src/client.rs)、[被控](src/rendezvous_mediator.rs) 和 [端口定义](libs/hbb_common/src/config.rs)。 |
+| 分组与共享 | 仓库无 GET `device-group/accessible`、`users`、`peers`，也无共享地址簿 `ab/personal`、`ab/settings`、`ab/shared/profiles` 等。Windows 已关闭原生群组面板，个人分组按账号[保存在本机](flutter/lib/models/mumudesk_groups.dart)。跨机、Web 分组同步缺少接口和持久化契约。 |
+| 账号扩展 | 仓库登录仅支持账号密码。无账号登录二次验证挑战、OIDC auth/auth-query。注册验证码与远控会话的二次验证需分别验收。无 `sysinfo_ver` 及 `switch-grant`。Windows 已停用[旧匿名心跳](src/hbbs_http/sync.rs)，切换控制权的服务端授权需与 Lux 单独确认。 |
+
+## 回滚与回执
+
+1. Lux 在隔离环境记录 Web、数据库、hbbs、hbbr 与客户端版本，保存服务配置和数据库一致性备份，先演练恢复。逐项核对 [迁移脚本](web/backend/migrate.py) 和 [密码校验](web/backend/mumudesk/security.py)。已有用户转换逻辑由 Lux 保留，用旧格式合成账号验证登录，勿整目录覆盖现有部署。
+2. 联调失败先停写，保留失败现场，恢复对应版本和配置。涉及数据回退时先核对新增记录并确认恢复点，再恢复配套数据库。复查登录、地址簿版本、密文库和注册中转。
+3. 交回提交号、服务版本、隔离环境、每项通过或失败、脱敏响应码和客户端回读。不要附完整 ID、令牌、验证码、密钥、密码或真实用户数据。双机和外设结果逐项登记在 [Windows 真机验收单](WINDOWS_ACCEPTANCE.md)。
