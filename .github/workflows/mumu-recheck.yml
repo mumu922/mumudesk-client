@@ -83,6 +83,13 @@ jobs:
           Set-TestOption 'approve-mode' 'password'
           function Show-ConnectionCounts($stage) {
             $files = Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log'
+            foreach ($match in ($files | Select-String -SimpleMatch 'failed to connect')) {
+              $line = $match.Line
+              $location = [regex]::Match($line,'[A-Za-z_]+\.rs:\d+').Value
+              $errorCode = [regex]::Match($line,'(?i)(os error |code: )\d{1,5}\b').Value
+              $kind = @('ipc','pipe','proxy','signal','server','service','tcp','udp','socket','rendezvous','relay','KCP','http','timeout','localhost','127.0.0.1','21116','21117','21118','denied','refused','forbidden','unreachable','DNS','WebRTC') | Where-Object { $line.Contains($_,[StringComparison]::OrdinalIgnoreCase) }
+              Write-Host "Sample failure location=$location code=$errorCode categories=$($kind -join ',')"
+            }
             foreach ($term in 'failed to connect','failed to connect to ipc_service','Failed to connect to rendezvous server','Failed to connect to server','Failed to connect to connection manager','Failed to connect to relay server') {
               $count = @($files | Select-String -SimpleMatch $term).Count
               Write-Host "Sample $stage $term = $count"
@@ -159,6 +166,7 @@ jobs:
             try {
               if ($form.Right -ge $rect.Left -or $rect.Left -lt 100) {throw 'Overlapping source and viewer'}
               $transitions = 0
+              $measurements = @()
               $x = $null
               $bitmap = [Drawing.Bitmap]::new($w,$height)
               $graphics = [Drawing.Graphics]::FromImage($bitmap)
@@ -202,9 +210,11 @@ jobs:
                 } until (($n -ge 50 -and $other -lt 20) -or (Get-Date) -gt $until)
                 Write-Host "Color pink=$pink matches=$n opposite=$other"
                 if ($n -lt 50 -or $other -ge 20) {throw 'Viewer did not reproduce the new color'}
+                $measurements += @{color=($(if ($pink) {'pink'} else {'green'}));matches=$n;opposite=$other}
                 $transitions++
               }
               $report.rendered = $transitions -eq 3
+              @{appCommit='ce13dd38c';viewerWidth=$w;viewerHeight=$height;sampleX=$x;sampleY=$y;sampleSize=96;step=8;measurements=$measurements} | ConvertTo-Json -Depth 4 | Set-Content test-evidence/render.json
             } finally { if ($graphics) { $graphics.Dispose() }; if ($bitmap) { $bitmap.Dispose() }; $form.Dispose() }
           } finally {
             Show-ConnectionCounts 'after connection'
