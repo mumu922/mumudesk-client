@@ -106,6 +106,7 @@ class CachedPeerData {
 }
 
 class FfiModel with ChangeNotifier {
+  final inkPresented = 0.obs;
   CachedPeerData cachedPeerData = CachedPeerData();
   PeerInfo _pi = PeerInfo();
   int? lastUserDisplay;
@@ -339,6 +340,9 @@ class FfiModel with ChangeNotifier {
         closeConnection(id: peerId);
       } else if (name == 'toast') {
         handleToast(evt, sessionId, peerId);
+      } else if (name == 'mumudesk_ink') {
+        final revision = int.tryParse(evt['state'] ?? '');
+        if (revision != null && revision > 0) inkPresented.value = revision;
       } else if (name == 'mumudesk_gamepad') {
         final pad = parent.target?.inputModel.game;
         if (pad != null && pad.native) {
@@ -3956,6 +3960,22 @@ class QualityMonitorModel with ChangeNotifier {
   QualityMonitorModel(this.parent);
   var _show = false;
   final _data = QualityMonitorData();
+  Timer? _frameExpiry;
+  int? _sampledDisplay;
+
+  String? get currentDecodedFps {
+    final ffi = parent.target;
+    if (!isWindows) return _data.fps;
+    if (ffi == null || ffi.closed || ffi.ffiModel.waitForFirstImage.value ||
+        ffi.ffiModel.pi.currentDisplay != _sampledDisplay) return null;
+    return _data.fps;
+  }
+
+  void clearFrameSample() {
+    _frameExpiry?.cancel();
+    _sampledDisplay = null;
+    _data.fps = null;
+  }
 
   bool get show => _show;
   QualityMonitorData get data => _data;
@@ -3990,6 +4010,14 @@ class QualityMonitorModel with ChangeNotifier {
       if (evt.containsKey('fps') && (evt['fps'] as String).isNotEmpty) {
         final fps = jsonDecode(evt['fps']) as Map<String, dynamic>;
         final pi = parent.target?.ffiModel.pi;
+        if (isWindows && appName == 'MuMuDesk' && evt['speed'] != '') {
+          clearFrameSample();
+          _sampledDisplay = pi?.currentDisplay;
+          _frameExpiry = Timer(const Duration(seconds: 4), () {
+            clearFrameSample();
+            if (parent.target?.closed == false) notifyListeners();
+          });
+        }
         if (pi != null) {
           final currentDisplay = pi.currentDisplay;
           if (currentDisplay != kAllDisplayValue) {
@@ -4000,7 +4028,7 @@ class QualityMonitorModel with ChangeNotifier {
           } else if (fps.isNotEmpty) {
             final fpsList = [];
             for (var i = 0; i < pi.displays.length; i++) {
-              fpsList.add((fps[i.toString()] ?? 0).toString());
+              fpsList.add((fps[i.toString()] ?? (isWindows ? '—' : 0)).toString());
             }
             _data.fps = fpsList.join(' ');
           }
@@ -4442,6 +4470,7 @@ class FFI {
   /// Close the remote session.
   Future<void> close({bool closeSession = true}) async {
     inputModel.stopDeviceInput();
+    qualityMonitorModel.clearFrameSample();
     closed = true;
     if (isWeb) {
       platformFFI.clearVideoFrameCallback();

@@ -45,9 +45,6 @@ pub fn get_key_cursor(conn_id: i32) -> String {
 }
 
 pub fn register_whiteboard(k: String) {
-    std::thread::spawn(|| {
-        allow_err!(start_whiteboard_());
-    });
     let mut conns = CONNS.write().unwrap();
     if !conns.contains_key(&k) {
         conns.insert(
@@ -62,6 +59,10 @@ pub fn register_whiteboard(k: String) {
             },
         );
     }
+    drop(conns);
+    std::thread::spawn(|| {
+        allow_err!(start_whiteboard_());
+    });
 }
 
 pub fn unregister_whiteboard(k: String) {
@@ -75,7 +76,13 @@ pub fn unregister_whiteboard(k: String) {
     });
     if is_conns_empty {
         std::thread::spawn(|| {
+            // A new session may have registered while the clear was queued.
+            let conns = CONNS.read().unwrap();
+            if !conns.is_empty() {
+                return;
+            }
             let mut whiteboard = TX_WHITEBOARD.write().unwrap();
+            drop(conns);
             whiteboard.as_ref().map(|tx| {
                 allow_err!(tx.send(("".to_string(), CustomEvent::Exit)));
                 // Simple sleep to wait the whiteboard process exiting.
@@ -212,12 +219,15 @@ async fn start_whiteboard_() -> ResultType<()> {
 
     let mut stream = stream.ok_or(anyhow!("none stream"))?;
     let (tx, mut rx) = unbounded_channel();
-    tx_whiteboard.replace(tx);
+    tx_whiteboard.replace(tx.clone());
     drop(tx_whiteboard);
     let _call_on_ret = crate::common::SimpleCallOnReturn {
         b: true,
         f: Box::new(move || {
-            let _ = TX_WHITEBOARD.write().unwrap().take();
+            let mut active = TX_WHITEBOARD.write().unwrap();
+            if active.as_ref().is_some_and(|current| current.same_channel(&tx)) {
+                active.take();
+            }
         }),
     };
 
@@ -232,6 +242,24 @@ async fn start_whiteboard_() -> ResultType<()> {
                         if matches!(data.1, CustomEvent::Exit) {
                             break;
                         } else {
+                            #[cfg(windows)]
+                            if let CustomEvent::TrackedInk { revision, presented, .. } = &data.1 {
+                                if presented.as_ref().is_some_and(|tx| tx.is_closed()) {
+                                    continue;
+                                }
+                                let expected = *revision;
+                                let key = data.0.clone();
+                                let receipt = presented.clone();
+                                stream.send(&Data::Whiteboard(data)).await?;
+                                let ok = matches!(stream.next_timeout(3500).await,
+                                    Ok(Some(Data::Whiteboard((layer, CustomEvent::Presented(id)))))
+                                        if layer == key && id == expected && id != 0);
+                                if let Some(tx) = receipt {
+                                    tx.send_replace(ok);
+                                }
+                                timer.reset();
+                                continue;
+                            }
                             allow_err!(stream.send(&Data::Whiteboard(data)).await);
                             timer.reset();
                         }

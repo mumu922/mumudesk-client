@@ -566,7 +566,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Text(
                             '请求上限 $_fps FPS · 回执目标 ${_encoderTarget ?? '未知'}'
-                            ' · 实测 ${ffi.qualityMonitorModel.data.fps ?? '暂无'} FPS'),
+                            ' · 解码 ${ffi.qualityMonitorModel.currentDecodedFps ?? '暂无'} FPS'),
                       ),
                     ]),
                     _section('桌面算法', [

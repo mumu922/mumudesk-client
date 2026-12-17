@@ -72,6 +72,7 @@ pub(super) fn create_event_loop() -> ResultType<()> {
     let mut ripples: Vec<Ripple> = Vec::new();
     let mut last_cursors: HashMap<String, Cursor> = HashMap::new();
     let mut drawings: HashMap<String, super::ink::Drawing> = HashMap::new();
+    let mut receipts = HashMap::<String, hbb_common::tokio::sync::watch::Sender<bool>>::new();
     let mut resized = final_size.is_none();
 
     event_loop.run(move |event, _, control_flow| {
@@ -126,11 +127,13 @@ pub(super) fn create_event_loop() -> ResultType<()> {
                 };
                 pixmap.fill(Color::TRANSPARENT);
 
+                let mut painted = false;
                 if !drawings.is_empty() {
                     if let Ok(origin) = window.inner_position() {
                         for drawing in drawings.values() {
                             drawing.paint(&mut pixmap, (origin.x, origin.y));
                         }
+                        painted = true;
                     }
                 }
 
@@ -215,16 +218,31 @@ pub(super) fn create_event_loop() -> ResultType<()> {
                     log::error!("Failed to present surface: {}", e);
                     return;
                 }
+                if painted {
+                    for (_, receipt) in receipts.drain() {
+                        receipt.send_replace(true);
+                    }
+                }
             }
             Event::MainEventsCleared if !static_drawing => {
                 window.request_redraw();
             }
             Event::UserEvent((k, evt)) => match evt {
                 CustomEvent::Ink(drawing) => {
+                    receipts.remove(&k);
                     drawings.insert(k, drawing);
                     window.request_redraw();
                 }
+                CustomEvent::TrackedInk { drawing, presented, .. } => {
+                    if let Some(receipt) = presented {
+                        receipts.insert(k.clone(), receipt);
+                    }
+                    drawings.insert(k, drawing);
+                    window.request_redraw();
+                }
+                CustomEvent::Presented(_) => {}
                 CustomEvent::Clear => {
+                    receipts.remove(&k);
                     drawings.remove(&k);
                     last_cursors.remove(&k);
                     window.request_redraw();

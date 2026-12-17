@@ -92,7 +92,7 @@ async fn handle_new_stream(mut conn: Connection) {
                                     break;
                                 } else {
                                     #[cfg(windows)]
-                                    if matches!(&evt, CustomEvent::Ink(_)) {
+                                    if matches!(&evt, CustomEvent::Ink(_) | CustomEvent::TrackedInk { .. }) {
                                         // IPC can accept the first drawing before the window exists.
                                         for _ in 0..40 {
                                             if EVENT_PROXY.read().unwrap().is_some() {
@@ -100,6 +100,24 @@ async fn handle_new_stream(mut conn: Connection) {
                                             }
                                             tokio::time::sleep(Duration::from_millis(50)).await;
                                         }
+                                    }
+                                    #[cfg(windows)]
+                                    if let CustomEvent::TrackedInk { drawing, revision, .. } = evt {
+                                        let (tx, mut rx) = tokio::sync::watch::channel(false);
+                                        let evt = CustomEvent::TrackedInk {
+                                            drawing, revision, presented: Some(tx),
+                                        };
+                                        if let Some(ep) = EVENT_PROXY.read().unwrap().as_ref() {
+                                            allow_err!(ep.send_event((k.clone(), evt)));
+                                        }
+                                        let ok = matches!(tokio::time::timeout(
+                                            Duration::from_millis(750), rx.changed()
+                                        ).await, Ok(Ok(()))) && *rx.borrow();
+                                        let receipt = CustomEvent::Presented(if ok { revision } else { 0 });
+                                        if conn.send(&Data::Whiteboard((k, receipt))).await.is_err() {
+                                            break;
+                                        }
+                                        continue;
                                     }
                                     EVENT_PROXY.read().unwrap().as_ref().map(|ep| {
                                         allow_err!(ep.send_event((k, evt)));

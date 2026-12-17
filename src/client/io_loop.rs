@@ -404,12 +404,11 @@ impl<T: InvokeUiSession> Remote<T> {
                             let speed = format!("{:.2}kB/s", speed as f32 / 1024 as f32);
 
                             let fps = self.video_threads.iter().map(|(k, v)| {
-                                // Correcting the inaccuracy of status_timer
-                                (k.clone(), (*v.frame_count.read().unwrap() as i32) * 1000 / elapsed as i32)
+                                // Take and reset together so a decoded frame cannot land
+                                // between the read and the subsequent counter reset.
+                                let count = std::mem::take(&mut *v.frame_count.write().unwrap());
+                                (*k, (count as i32) * 1000 / elapsed as i32)
                             }).collect::<HashMap<usize, i32>>();
-                            self.video_threads.iter().for_each(|(_, v)| {
-                                *v.frame_count.write().unwrap() = 0;
-                            });
                             self.fps_control(direct, fps.clone(), &mut peer).await;
                             let chroma = self.chroma.read().unwrap().clone();
                             let chroma = match chroma {
@@ -2778,9 +2777,13 @@ impl<T: InvokeUiSession> Remote<T> {
     async fn handle_back_notification(&mut self, notification: BackNotification) -> bool {
         match notification.union {
             #[cfg(all(windows, feature = "flutter"))]
+            Some(back_notification::Union::InkPresented(revision)) => {
+                self.handler.device_status("mumudesk_ink", &revision.to_string());
+            }
+            #[cfg(all(windows, feature = "flutter"))]
             Some(back_notification::Union::GamepadReady(ready)) => {
-                self.handler.msgbox(
-                    "mumudesk-gamepad", "", if ready { "ready" } else { "failed" }, "",
+                self.handler.device_status(
+                    "mumudesk_gamepad", if ready { "ready" } else { "failed" },
                 );
             }
             Some(back_notification::Union::BlockInputState(state)) => {

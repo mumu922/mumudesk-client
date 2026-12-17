@@ -1,6 +1,6 @@
 # 沐木远控交接记录
 
-更新于 2026-12-17 13:52 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
+更新于 2026-12-17 13:59 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
 
 ## 当前交接与问题卡（优先于下文历史记录）
 
@@ -18,6 +18,12 @@
 - **HDR 范围。** 同面板增加独立只读 HDR 预览，最高 1280×720、10 帧/秒，带宽消耗较大。Windows 采集端仅从已授权的普通横屏 DXGI 桌面帧取线性 scRGB 半浮点数据，按请求发送。主控检查输出位深与色彩空间，通过 D3D11 浮点交换链显示。主控窗口、录制和输入保留原有 SDR 路径。全帧率可交互 HDR 主画面尚未实现，不能据此宣称已支持原生 HDR 游戏串流。
 - **涉及路径。** `libs/base/protos/message.proto`、`src/client{.rs,/{game_mode,io_loop,hdr}.rs}`、`src/server/{connection,connection/game,video_qos,video_service}.rs` 处理兼容、回执、编码和订阅。采集在 `libs/scrap/src/{common/{mod,dxgi},dxgi/{mod,hdr}}.rs`，窗口在 `src/platform/windows_hdr.cc` 和 `build.rs`。面板在 `flutter/lib/desktop/mumudesk/mumudesk_game_{mode,feedback}.dart`。
 - **证据边界。** 这批代码完成过 Windows x64 GNU Rust 1.75 库编译检查、MinGW C++ 语法检查、Dart 定向分析。后续补了等待超时与最小化提示。未执行统一测试或打包。需 Windows 两端核对实际帧率与目标值、切换/恢复、色度、第二会话、HDR/SDR 混合、多屏变更、窗口退出及驱动。正式 MSVC、hwcodec、vram 未验证。
+
+### 白板和屏幕墙（接 `517c4e210`）
+
+- `libs/base/protos/message.proto`、`src/whiteboard/{mod,client,client/annotations,server,windows}.rs`、`src/server/connection.rs` 增加笔迹版本及窗口绘制回执。仅在被控端对应图层提交成功后回复，撤权或断开时取消等待并移除本会话图层。旧端只能显示发送状态。仍需双机验证多会话叠加、撤权、移动/切换屏幕、UAC、图层透明合成及清屏。
+- `src/{client/io_loop,ui_session_interface,flutter}.rs` 与 `flutter/lib/models/model.dart` 将设备回执独立于普通弹窗，采集每屏解码计数时同时清零。Windows 沐木版采样失效后隐藏旧画面。界面见 `flutter/lib/desktop/mumudesk/mumudesk_{whiteboard,screen_wall,game_mode}.dart`，屏幕墙复用本窗口已连接标签并跟踪重新挂接，不新建连接。静止桌面可为零帧，仍需双机实测多屏、断线、重连和后台标签渲染。
+- 已完成本批 Dart 定向分析（原生页面保留提示）和 Windows x64 GNU 库编译检查。暂未运行统一测试或打包。
 
 ### 2026-12-17 12:16 历史存档
 

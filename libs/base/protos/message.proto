@@ -230,6 +230,7 @@ message PointerDeviceEvent {
     // Optional Windows annotation snapshot. Empty string ends the overlay.
     string whiteboard = 5;
   }
+  uint64 ink_revision = 6;
   repeated ControlKey modifiers = 2;
 }
 
@@ -893,6 +894,7 @@ message BackNotification {
     PrivacyModeState privacy_mode_state = 1;
     BlockInputState block_input_state = 2;
     bool gamepad_ready = 5;
+    uint64 ink_presented = 6;
   }
   // Supplementary message, for "PrvOnFailed" and "PrvOffFailed"
   string details = 3;

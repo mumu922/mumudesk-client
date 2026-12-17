@@ -2208,6 +2208,7 @@ impl Connection<'_> {
                 platform_additions.insert("mumudesk_gamepad".into(), json!(true));
                 if crate::platform::windows::is_win_10_or_greater() && !crate::platform::is_prelogin() {
                     platform_additions.insert("mumudesk_ink".into(), json!(true));
+                    platform_additions.insert("mumudesk_ink_receipt".into(), json!(true));
                 }
             }
             if self.is_remote() && supports_pen() {
@@ -3576,7 +3577,8 @@ impl Connection<'_> {
                             && crate::platform::windows::is_win_10_or_greater()
                         {
                             let mut pde = pde;
-                            self.annotations.update(self.inner.id(), pde.take_whiteboard());
+                            self.annotations.update(self.inner.id(), pde.ink_revision,
+                                pde.take_whiteboard(), &self.inner.tx);
                             self.update_auto_disconnect_timer();
                         }
                         return true;

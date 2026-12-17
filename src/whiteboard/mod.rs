@@ -30,6 +30,15 @@ pub enum CustomEvent {
     Cursor(Cursor),
     #[cfg(windows)]
     Ink(ink::Drawing),
+    #[cfg(windows)]
+    TrackedInk {
+        drawing: ink::Drawing,
+        revision: u64,
+        #[serde(skip)]
+        presented: Option<hbb_common::tokio::sync::watch::Sender<bool>>,
+    },
+    #[cfg(windows)]
+    Presented(u64),
     Clear,
     Exit,
 }

@@ -68,6 +68,21 @@ class _WhiteboardState extends State<_Whiteboard> {
   bool _sending = false;
   String? _pending;
   Timer? _timer;
+  Timer? _ackTimer;
+  int _revision = 0;
+  bool _timedOut = false;
+
+  bool get _receipts =>
+      peer.pi.platformAdditions['mumudesk_ink_receipt'] == true;
+
+  String get _shareStatus {
+    if (!_receipts) return '正在发送标注 · 当前被控端无法确认绘制';
+    if (_revision == 0) return '共享已打开，请在画面上标注';
+    if (peer.inkPresented.value == _revision) {
+      return _drawing.isEmpty ? '被控端已清除笔迹' : '被控端已绘制当前标注 · 退出白板将清除笔迹';
+    }
+    return _timedOut ? '未收到绘制回执，请检查被控端桌面或重新共享' : '正在等待被控端绘制标注';
+  }
 
   bool get _ready =>
       peer.pi.isSet.value &&
@@ -94,15 +109,48 @@ class _WhiteboardState extends State<_Whiteboard> {
         final value = _pending!;
         _pending = null;
         if (value.isNotEmpty && (!mounted || !_sharing || !_canShare)) continue;
+        _ackTimer?.cancel();
+        final revision =
+            value.isEmpty || !_receipts || (value == '[]' && _revision == 0)
+                ? 0
+                : DateTime.now().microsecondsSinceEpoch;
+        if (revision != 0) {
+          setState(() {
+            _revision = revision;
+            _timedOut = false;
+          });
+          _ackTimer = Timer(const Duration(seconds: 6), () {
+            if (mounted &&
+                _sharing &&
+                _revision == revision &&
+                peer.inkPresented.value != revision) {
+              setState(() => _timedOut = true);
+            }
+          });
+        }
         await bind.sessionSendPointer(
           sessionId: ffi.sessionId,
-          msg: jsonEncode({'k': 'whiteboard', 'v': value}),
+          msg:
+              jsonEncode({'k': 'whiteboard', 'v': value, 'revision': revision}),
         );
       }
     } catch (_) {
+      _ackTimer?.cancel();
+      _pending = null;
+      _revision = 0;
       if (mounted) {
         setState(() => _sharing = false);
-        showToast('发送标注失败，已切换为本机标注');
+        showToast('标注发送失败，已停止共享。请确认对端笔迹已清除');
+      }
+      if (!ffi.closed) {
+        try {
+          await bind.sessionSendPointer(
+            sessionId: ffi.sessionId,
+            msg: jsonEncode({'k': 'whiteboard', 'v': '', 'revision': 0}),
+          );
+        } catch (_) {
+          // The peer also releases the layer on session close.
+        }
       }
     } finally {
       _sending = false;
@@ -117,6 +165,8 @@ class _WhiteboardState extends State<_Whiteboard> {
 
   void _stopSharing() {
     _timer?.cancel();
+    _ackTimer?.cancel();
+    _revision = 0;
     _timer = null;
     if (_sharing) {
       _sharing = false;
@@ -301,7 +351,7 @@ class _WhiteboardState extends State<_Whiteboard> {
                           : !canShare
                               ? '仅本机标注 · 共享需要新版 Windows 被控端和控制权限'
                               : _sharing
-                                  ? '正在向被控端发送标注 · 退出白板将清除笔迹'
+                                  ? _shareStatus
                                   : '仅本机标注 · 点击共享标注可将当前笔迹发送至被控端',
                       style:
                           const TextStyle(color: Colors.white, fontSize: 12)),

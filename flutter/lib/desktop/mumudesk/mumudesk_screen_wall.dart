@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -45,6 +47,30 @@ class MuMuScreenWall extends StatefulWidget {
 
 class _MuMuScreenWallState extends State<MuMuScreenWall> {
   int _columns = 0;
+  late final Timer _attachments;
+
+  List<FFI?> _sessions() => widget.controller.state.value.tabs
+      .map((tab) => tab.page)
+      .whereType<RemotePage>()
+      .map((page) => page.attachedSession)
+      .toList();
+
+  @override
+  void initState() {
+    super.initState();
+    // A tab can outlive its page's session or mount after the wall opens.
+    var sessions = _sessions();
+    _attachments = Timer.periodic(const Duration(seconds: 1), (_) {
+      final current = _sessions();
+      if (!listEquals(current, sessions)) setState(() => sessions = current);
+    });
+  }
+
+  @override
+  void dispose() {
+    _attachments.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => CallbackShortcuts(
@@ -192,15 +218,25 @@ class _WallTile extends StatelessWidget {
                   child: ffi == null
                       ? _waiting()
                       : AnimatedBuilder(
-                          animation:
-                              Listenable.merge([ffi.ffiModel, ffi.imageModel]),
+                          animation: Listenable.merge([
+                            ffi.ffiModel,
+                            ffi.imageModel,
+                            ffi.qualityMonitorModel
+                          ]),
                           builder: (_, __) => Obx(() {
                             final peer = ffi.ffiModel;
                             if (!peer.pi.isSet.value ||
+                                page.attachedSession != ffi ||
                                 peer.waitForFirstImage.value ||
                                 page.previewBlocked ||
                                 ffi.closed) {
                               return _waiting();
+                            }
+                            if (ffi.qualityMonitorModel.currentDecodedFps ==
+                                null) {
+                              return const Text('等待画面状态更新',
+                                  style: TextStyle(
+                                      fontSize: 12, color: Colors.white70));
                             }
                             final image = ffi.imageModel;
                             if (image.useTextureRender ||
@@ -233,6 +269,29 @@ class _WallTile extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: muMuText(fontSize: 13, color: Colors.white))),
+                if (ffi != null)
+                  AnimatedBuilder(
+                    animation: ffi.qualityMonitorModel,
+                    builder: (_, __) {
+                      final fps = ffi.qualityMonitorModel.currentDecodedFps;
+                      final label = fps == null
+                          ? ''
+                          : fps == '0'
+                              ? '本秒无新帧'
+                              : '$fps FPS';
+                      return ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 86),
+                        child: Tooltip(
+                          message: label,
+                          child: Text('$label  ',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 11, color: Colors.white70)),
+                        ),
+                      );
+                    },
+                  ),
                 const Icon(Icons.open_in_full_rounded,
                     size: 14, color: Colors.white70),
               ]),
@@ -251,32 +310,30 @@ class _WallTile extends StatelessWidget {
 }
 
 Widget muMuDisplayTextures(FFI ffi, Widget Function() waiting) {
-    final peer = ffi.ffiModel;
-    final rect = peer.rect;
-    if (rect == null || rect.isEmpty) return waiting();
-    final displays = peer.pi.getCurDisplays();
-    final layers = <Widget>[];
-    for (final (index, display) in displays.indexed) {
-      final current = peer.pi.currentDisplay;
-      final id = ffi.textureModel
-          .getTextureId(current == kAllDisplayValue ? index : current)
-          .value;
-      if (id < 0) continue;
-      final scale = peer.isPeerLinux && display.scale > 0 ? display.scale : 1.0;
-      layers.add(Positioned(
-        left: display.x - rect.left,
-        top: display.y - rect.top,
-        width: display.width / scale,
-        height: display.height / scale,
-        child: Texture(textureId: id, filterQuality: FilterQuality.low),
-      ));
-    }
-    if (layers.isEmpty) return waiting();
-    return FittedBox(
-      fit: BoxFit.contain,
-      child: SizedBox(
-          width: rect.width,
-          height: rect.height,
-          child: Stack(children: layers)),
-    );
+  final peer = ffi.ffiModel;
+  final rect = peer.rect;
+  if (rect == null || rect.isEmpty) return waiting();
+  final displays = peer.pi.getCurDisplays();
+  final layers = <Widget>[];
+  for (final (index, display) in displays.indexed) {
+    final current = peer.pi.currentDisplay;
+    final id = ffi.textureModel
+        .getTextureId(current == kAllDisplayValue ? index : current)
+        .value;
+    if (id < 0) continue;
+    final scale = peer.isPeerLinux && display.scale > 0 ? display.scale : 1.0;
+    layers.add(Positioned(
+      left: display.x - rect.left,
+      top: display.y - rect.top,
+      width: display.width / scale,
+      height: display.height / scale,
+      child: Texture(textureId: id, filterQuality: FilterQuality.low),
+    ));
+  }
+  if (layers.isEmpty) return waiting();
+  return FittedBox(
+    fit: BoxFit.contain,
+    child: SizedBox(
+        width: rect.width, height: rect.height, child: Stack(children: layers)),
+  );
 }

@@ -1000,11 +1000,11 @@ impl InvokeUiSession for FlutterHandler {
 
     fn on_connected(&self, _conn_type: ConnType) {}
 
+    fn device_status(&self, event: &'static str, state: &str) {
+        self.push_event(event, &[("state", state)], &[]);
+    }
+
     fn msgbox(&self, msgtype: &str, title: &str, text: &str, link: &str, retry: bool) {
-        if msgtype == "mumudesk-gamepad" {
-            self.push_event("mumudesk_gamepad", &[("state", text)], &[]);
-            return;
-        }
         if msgtype == "custom-error-trusted-device" {
             const ERROR_DURATION_MS: u32 = 10_000;
             self.push_event(
@@ -2023,6 +2023,7 @@ pub fn session_send_pointer(session_id: SessionID, msg: String) {
                         return;
                     }
                     let mut event = PointerDeviceEvent::new();
+                    event.ink_revision = m.get("revision").and_then(|v| v.as_u64()).unwrap_or(0);
                     event.set_whiteboard(raw.to_owned());
                     send_pointer_device_event(event, false, false, false, false, &*session);
                 }
