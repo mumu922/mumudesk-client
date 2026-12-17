@@ -5146,6 +5146,7 @@ impl Connection<'_> {
             ((display.width() as f64) / scale).round() as i32,
             ((display.height() as f64) / scale).round() as i32,
         );
+        drop(displays);
         let requested = (r.width, r.height);
         let mut applied = None;
         let mut last_error = None;
