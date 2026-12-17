@@ -226,6 +226,28 @@ void main() {
     expect(binding.resumed, [12, 11]);
   }, skip: !isWindows);
 
+  test('a final disconnect ends active jobs without rewriting past results',
+      () async {
+    platformFFI.setBindingForTesting(_FileBinding());
+    final model = JobController(() => _sessionId, () => null);
+    final upload = model.addTransferJob(Entry()..size = 7, false);
+    final download = model.addTransferJob(Entry()..size = 8, true);
+    model.registerTransferConflictBatch([upload, download]);
+    model.jobTable.first.finishedSize = 7;
+    model.endTransfers('Connection closed');
+    expect(model.jobTable.first.getStatus(), contains('未收到对端保存确认'));
+    expect(model.jobTable.last.state, JobState.error);
+    expect(model.hasTransferConflictJob(download), isFalse);
+    await model.jobDone({'id': '$download'});
+    expect(model.jobTable.last.state, JobState.error);
+
+    model.addTransferJob(Entry(), true);
+    model.endTransfers('No permission of file transfer');
+    expect(model.jobTable.first.finishedSize, 7);
+    expect(model.jobTable.first.getStatus(), contains('未收到对端保存确认'));
+    expect(model.jobTable.last.err, 'No permission of file transfer');
+  });
+
   test('an empty file needs a result and is distinct from an explicit skip',
       () async {
     platformFFI.setBindingForTesting(_FileBinding());

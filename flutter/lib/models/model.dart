@@ -1158,6 +1158,13 @@ class FfiModel with ChangeNotifier {
       if (!hasRetry) {
         hasRetry = shouldAutoRetryOnOffline(type, title, text);
       }
+      if (!hasRetry &&
+          title == 'Connection Error' &&
+          parent.target?.connType == ConnType.fileTransfer &&
+          isWindows &&
+          appName == 'MuMuDesk') {
+        parent.target?.fileModel.jobController.endTransfers(text);
+      }
       showMsgBox(sessionId, type, title, text, link, hasRetry, dialogManager);
     }
   }

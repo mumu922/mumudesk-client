@@ -99,6 +99,7 @@ class FileModel {
   }
 
   Future<void> close() async {
+    if (isWindows && appName == 'MuMuDesk') jobController.clear();
     await evtLoop.close();
     parent.target?.dialogManager.dismissAll();
     await localController.close();
@@ -1300,6 +1301,21 @@ class JobController {
       job.state = JobState.done;
     }
     jobTable.refresh();
+  }
+
+  void endTransfers(String reason) {
+    for (final job in jobTable) {
+      if (job.type != JobType.transfer || job.state != JobState.inProgress) {
+        continue;
+      }
+      final waiting = !job.isRemoteToLocal && job.percent == 1;
+      final error = reason == 'No permission of file transfer'
+          ? translate(reason)
+          : waiting
+              ? 'Connection closed before transfer confirmation'
+              : 'Connection closed';
+      jobError({'id': job.id, 'err': error});
+    }
   }
 
   Future<void> cancelJob(int id) async {

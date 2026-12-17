@@ -10,6 +10,15 @@
 
 **Windows 打包，待统一验证**　`.github/workflows/bridge.yml` 仅为本项目 x64 生成需要的桥接版本，非发布构建按固定版本缓存生成工具，仍从当前源码生成代码。`.github/workflows/mumudesk-windows.yml` 在生成期间准备 Windows 依赖，仅取本次运行的桥接产物。发布继续禁用缓存，需两项成功。`scripts/mumudesk-smoke.ps1` 读取部署选项时区分公钥大小写。#21 在 main 未命中原生依赖缓存，旧分支缓存不共享。20 分钟是目标，冷构建与热构建用时需分别核实。
 
+## 核心问题卡
+
+| 编号 | 问题和状态 | 验收依据 |
+| --- | --- | --- |
+| W-01 | 固定部署仍有旁路，待确认处理。连接 ID 可携带其他服务器和公钥，中转应答也可带其他地址。计划将 Windows 设备 ID 连接限定到预设部署，保留直接 IP、强制中转后缀以及代理和 WebSocket | 检查桌面、命令行和深链入口、回退中转和被控端应答。禁止访问业务服 |
+| W-02 | 改名后的设备上报受旧 ID 失败等待影响，跳过地址簿拉取仍可能提示成功。已改 `7476165b0`，待统一验证 | 旧请求、过期、禁用、普通拒绝、改 ID 和登录时刷新 |
+| W-03 | 重连误续、关远控窗口清除同设备续传记录、撤权后保留旧进度。恢复条件已改 `6a2ccbd53`，补充会话隔离和不可重试断线处理，待统一验证 | 只恢复当前活动任务，终态不被迟到事件覆盖，普通会话不得改文件任务列表 |
+| W-04 | 缺少两台获授权 Windows 设备、隔离账号服务及可控的打洞网络。真机验收仍阻塞 | 安装和便携版按 `WINDOWS_ACCEPTANCE.md` 分别记录，回环或单元用例不能替代 |
+
 ## 已实现、未实现、未验证总表
 
 “已实现”只表示仓库里有对应代码。“未实现”列同时列出范围限制、依赖和已知缺陷。“未验证”指当前版本仍缺的实际证据。可按 [功能与代码入口](WINDOWS_FEATURES.md) 定位源码，按 [Windows 真机验收单](WINDOWS_ACCEPTANCE.md) 记录结果。尚无依据宣称与 ToDesk、向日葵、UU 全功能或性能等同。
@@ -48,6 +57,7 @@
 - **被控端记录。** `src/server/connection.rs` 处理便携进程直接读取，`src/ui_cm_interface.rs` 处理安装服务委托的读取及接收写入。都通过已有传输日志回报，清单失败、读写失败及断开保留原因。B 发送时协议没有 A 的落盘回执，日志只能确认本机发送步骤。未新增历史库、协议、IPC 字段或 FFI。`libs/base/src/fs/download_tests.rs` 和连接管理器模块已加用例，Windows 工作流已单列 `base` 文件测试。
 - **主控界面。** `flutter/lib/models/file_model.dart` 保留最后一次实报字节数，完成、失败、取消或跳过后不再接受迟到的进度、目录、成功或错误事件。空文件要等结束回执，只有明确跳过才显示跳过。`flutter/lib/desktop/pages/file_manager_page.dart` 在收齐字节时等待结果，失败展示原因，取消保留记录，可再移除。
 - **断线重连，待统一测试。** `flutter/lib/models/file_model.dart` 只自动恢复当前窗口仍在传输且编号、方向和源路径匹配的任务。已暂停的继续暂停，缺少对应记录时按新会话恢复为暂停，已经完成、取消或失败的记录不再启动。异步注册期间再次检查取消和关闭，回归用例在 `flutter/test/file_model_test.dart`。
+- **多窗口和撤权。** `src/client/io_loop.rs` 只允许沐木 Windows 文件会话在退出时写回任务清单。`flutter/lib/models/model.dart`、`file_model.dart` 在不再重试的连接错误后结束进行中的任务，保留最后实报字节和缺回执提示。文件页退出时清理界面任务，避免异步恢复操作在退出后继续。
 - **被控界面。** `flutter/lib/models/cm_file_model.dart` 和 `flutter/lib/desktop/pages/server_page.dart` 按连接、方向及任务号匹配会话内记录。收到明确结果才结束。只读完源文件时不声称对端已保存。`flutter/test/file_model_test.dart` 覆盖终态后迟到的消息、空文件和会话隔离。
 - **验证边界。** 两页均使用真实 Flutter 组件注入离线事件渲染。截图确认只覆盖显示效果。隔离回环、Windows 单机冒烟和双机验收分别记录。未改录像、HDR、服务端或协议。
 
@@ -60,7 +70,7 @@
 ## 已有实现与兼容边界
 
 - **网络。** 新配置默认启用 TCP、UDP 打洞和 IPv6 P2P，失败回退中转。保留网络设置页。地址簿与工具栏共用按设备配置，切换前提示短暂断连。直接 IP 访问是独立选项。固定服务器及公钥保持不变。
-- **账号。** 按 Lux 提供的部署版契约离线核对。`POST /api/client/register/send_code` 只传 `email`，成功为 200、`ok=true`、`expires_in=600`。`POST /api/client/register` 传 `email/code/password/invite_code`，成功为 201、`ok=true` 且含 `user`。失败读取 `error`。客户端不嵌网页和 Turnstile，网页注册保留 Turnstile。旧用户已由 Lux 转换，`web/backend/migrate.py` 仍将旧 `salt$digest` 归为 legacy，`security.py` 旧格式分支缺少按 16 字节十六进制盐解码后执行 200000 轮 PBKDF2-SHA256 的逻辑，勿整目录覆盖线上版本。
+- **账号。** 按 Lux 提供的部署版契约离线核对。`POST /api/client/register/send_code` 只传 `email`，成功为 200、`ok=true`、`expires_in=600`。`POST /api/client/register` 传 `email/code/password/invite_code`，成功为 201、`ok=true` 且含 `user`。失败读取 `error`。客户端不嵌网页和 Turnstile，用户反馈线上网页已移除 Turnstile，仓库网页后端仍有按配置启用的兼容分支。旧用户已由 Lux 转换，`web/backend/migrate.py` 仍将旧 `salt$digest` 归为 legacy，`security.py` 旧格式分支缺少按 16 字节十六进制盐解码后执行 200000 轮 PBKDF2-SHA256 的逻辑，勿整目录覆盖线上版本。
 - **地址簿。** `POST /api/ab/get` 与 `/api/ab` 只同步 ID、备注，优先 ETag 与 If-Match，旧端读写对比不保证原子性。连接密码默认按账号和设备存入当前用户的 Windows 凭据管理器。自愿启用同步后，以独立口令经 Argon2id 派生密钥，用 XChaCha20-Poly1305 加密，通过 `/api/ab/vault/get` 和 `/api/ab/vault` 按 revision 写入。已有库首次解锁只下载，409 或 412 先刷新。`f651766aa` 仅在本次刷新、解密、写入与回读成功后确认，同账号重登也作废旧弹窗。
 - **截图。** `aa6089f9f`、`4a4992f7d` 在入队与发送前核对会话、屏幕或摄像头订阅。最多 16 屏，单边 32768 像素，总计 33554432 像素，输入 PNG 合计 128 MiB。按远端坐标拼接，空隙填黑，30 秒超时或缺图不保存残图。Windows 复制保留归属标记并返回写入结果。
 - **屏幕墙。** `a038d57c3` 按窗口、屏幕判断画面是否送达，采样超过 4 秒或布局改变即失效。静止画面允许零帧。仅打开时向已授权且未遮挡的缺图标签每屏最多每 5 秒请求一次刷新，关闭即停。白板等画面齐全再标注。

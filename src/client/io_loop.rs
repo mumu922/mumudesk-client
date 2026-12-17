@@ -1634,6 +1634,11 @@ impl<T: InvokeUiSession> Remote<T> {
         if !self.is_connected {
             return false;
         }
+        // All windows for a peer share its config. An empty desktop session
+        // must not erase the file window's saved jobs on disconnect.
+        if crate::mumudesk::is_windows_client() && !self.handler.is_file_transfer() {
+            return false;
+        }
         let mut config: PeerConfig = self.handler.load_config();
         let mut transfer_metas = TransferSerde::default();
         for job in self.read_jobs.iter() {
@@ -3528,6 +3533,32 @@ mod tests {
         let (sender, receiver) = mpsc::unbounded_channel::<Data>();
         let remote = Remote::new(Session::<FlutterHandler>::default(), receiver, sender);
         (remote, peer.unwrap(), far)
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn mumudesk_only_the_file_window_replaces_saved_transfers() {
+        let (mut remote, ..) = remote_and_peer().await;
+        let id = format!("transfer-test-{}", uuid::Uuid::new_v4());
+        let original = std::mem::replace(
+            &mut *config::APP_NAME.write().unwrap(),
+            crate::mumudesk::NAME.to_owned(),
+        );
+        remote.is_connected = true;
+        remote.handler.lc.write().unwrap().id = id.clone();
+        let mut saved = PeerConfig::default();
+        saved.transfer.read_jobs.push("upload".into());
+        saved.transfer.write_jobs.push("download".into());
+        saved.store(&id);
+        remote.sync_jobs_status_to_local().await;
+        let after_desktop = PeerConfig::load(&id).transfer;
+        remote.handler.lc.write().unwrap().conn_type = ConnType::FILE_TRANSFER;
+        remote.sync_jobs_status_to_local().await;
+        let after_files = PeerConfig::load(&id).transfer;
+        PeerConfig::remove(&id);
+        *config::APP_NAME.write().unwrap() = original;
+        assert_eq!(after_desktop, saved.transfer);
+        assert_eq!(after_files, TransferSerde::default());
     }
 
     async fn arrives(far: &mut Stream) -> bool {
