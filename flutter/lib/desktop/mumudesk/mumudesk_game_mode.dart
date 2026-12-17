@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common.dart' hide Dialog;
 import 'package:flutter_hbb/common/widgets/toolbar.dart'
     show getVirtualDisplayMenuChildren;
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/model.dart' show FFI;
+import 'package:flutter_hbb/models/platform_model.dart' show bind;
 
 import 'mumudesk_relay_switch.dart';
 
@@ -29,7 +30,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
   Object? _loadError;
 
   FFI get ffi => widget.ffi;
-  int get sessionId => ffi.sessionId;
+  SessionID get sessionId => ffi.sessionId;
 
   @override
   void initState() {
