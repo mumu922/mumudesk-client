@@ -57,7 +57,8 @@ jobs:
             }
             foreach ($kind in 'desktop','file') {
               $mode = if ($kind -eq 'desktop') { '--connect' } else { '--file-transfer' }
-              Start-Process -FilePath $app -WindowStyle Hidden -ArgumentList $mode,'127.0.0.1:21118','--password',$secret
+              $verb = $mode.Substring(2)
+              Start-Process -FilePath $app -WindowStyle Hidden -ArgumentList "mumudesk://$verb/127.0.0.1:21118?password=$secret"
               $deadline = (Get-Date).AddSeconds(22)
               do {
                 Start-Sleep -Seconds 2
@@ -66,12 +67,12 @@ jobs:
                   Write-Host "History dir=$($item.Directory.Parent.Name) type=$($row.kind) incoming=$($row.incoming) direct=$($row.direct) open=$($item.Extension -eq '.open')"
                   if (!$row.incoming -and $row.kind -eq $kind -and $row.direct -eq $true -and $item.Extension -eq '.open') { $report[$kind] = $true }
                 }
-                $lines = Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch 'Received first video frame' -Quiet
-                if ($lines) { $report.firstFrame = $true }
+                $lines = @(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch 'Received first video frame')
+                if ($lines.Count -gt 0) { $report.firstFrame = $true }
               } until (($report[$kind] -and ($kind -eq 'file' -or $report.firstFrame)) -or (Get-Date) -gt $deadline)
             }
           } finally {
-            foreach ($pattern in 'Cannot save local session history','direct access from','peer info supported_encoding','Received first video frame','decode first frame failed','Wrong Password') {
+            foreach ($pattern in 'Cannot save local session history','direct access from','peer info supported_encoding','Received first video frame','decode first frame failed','Wrong Password','no such window','Failed to connect','Connection Error','blocked by the peer') {
               $n = @(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch $pattern).Count
               Write-Host "Sample $pattern = $n"
             }
