@@ -295,13 +295,7 @@ fn can_restore_display_resolution_on_game_mode_exit(remote_connection_count: usi
 }
 
 #[cfg(windows)]
-fn display_name_and_original_resolution(display_idx: usize) -> Option<(String, (i32, i32))> {
-    let displays = display_service::try_get_displays().ok()?;
-    let display = displays.get(display_idx)?;
-    let name = display.name();
-    let original = (display.width() as i32, display.height() as i32);
-    Some((name, original))
-}
+mod game;
 
 #[cfg(windows)]
 fn apply_wallpaper_preferences() {
@@ -315,10 +309,18 @@ fn apply_wallpaper_preferences() {
     if remove && wallpaper.is_none() {
         match WallPaperRemover::new() {
             Ok(remover) => *wallpaper = Some(remover),
-            Err(e) => log::info!("create wallpaper remover failed: {:?}", e),
+            Err(e) => log::trace!("Cannot hide wallpaper: {e}"),
         }
     } else if !remove {
         *wallpaper = None;
+    }
+}
+
+#[cfg(windows)]
+fn clear_wallpaper_preference(conn_id: i32) {
+    let changed = WALLPAPER_SESSION_SETTINGS.lock().unwrap().remove(&conn_id).is_some();
+    if changed {
+        apply_wallpaper_preferences();
     }
 }
 
@@ -454,6 +456,8 @@ impl TerminalUserToken {
 pub struct Connection<'a> {
     inner: ConnInner,
     display_idx: usize,
+    #[cfg(windows)]
+    game_displays: game::DisplayChanges,
     stream: &'a mut Stream,
     server: super::ServerPtrWeak,
     hash: Hash,
@@ -703,6 +707,8 @@ impl Connection<'_> {
             // Defer display enumeration until login succeeds. Monitor login replaces this
             // with the primary index returned with the refreshed display snapshot.
             display_idx: 0,
+            #[cfg(windows)]
+            game_displays: Default::default(),
             stream,
             server,
             hash,
@@ -942,7 +948,10 @@ impl Connection<'_> {
                             }
                             if &name == "keyboard" {
                                 #[cfg(windows)]
-                                if !enabled { conn.release_input_devices(); }
+                                if !enabled {
+                                    conn.release_input_devices();
+                                    clear_wallpaper_preference(conn.inner.id());
+                                }
                                 conn.keyboard = enabled;
                                 conn.send_permission(Permission::Keyboard, enabled).await;
                                 // Until authorized, only record the value; try_sub_monitor_services subscribes from it.
@@ -2297,6 +2306,7 @@ impl Connection<'_> {
         pi.features = Some(Features {
             privacy_mode: privacy_mode::is_privacy_mode_supported(),
             max_fps: if cfg!(windows) && self.is_remote() { video_qos::MAX_FPS } else { 0 },
+            game_feedback: cfg!(windows) && self.is_remote(),
             lock_fps: cfg!(windows) && self.is_remote(),
             show_desktop_background,
             custom_resolution: cfg!(windows) && self.is_remote(),
@@ -4202,7 +4212,7 @@ impl Connection<'_> {
                     }
                     #[cfg(windows)]
                     Some(misc::Union::ToggleVirtualDisplay(t)) => {
-                        if !self.view_camera {
+                        if self.authorized && self.is_remote() && self.peer_keyboard_enabled() {
                             self.toggle_virtual_display(t).await;
                         }
                     }
@@ -4308,30 +4318,24 @@ impl Connection<'_> {
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(misc::Union::ChangeResolution(r)) => {
                         if !self.view_camera {
-                            self.change_resolution(None, &r).await;
+                            self.change_resolution(None, &r);
                         }
                     }
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(misc::Union::ChangeDisplayResolution(dr)) => {
                         if !self.view_camera {
-                            self.change_resolution(Some(dr.display as _), &dr.resolution)
-                                .await;
+                            self.change_resolution(Some(dr.display as _), &dr.resolution);
                         }
                     }
                     #[cfg(windows)]
+                    Some(misc::Union::GameRequest(request)) => {
+                        self.handle_game_request(request).await;
+                    }
+                    #[cfg(windows)]
                     Some(misc::Union::RestoreDisplayResolution(_)) => {
+                        // Older game panels have no request id. Never reset unrelated displays.
                         if self.authorized && self.is_remote() && self.peer_keyboard_enabled() {
-                            let remote_connection_count = AUTHED_CONNS
-                                .lock()
-                                .unwrap()
-                                .iter()
-                                .filter(|conn| conn.conn_type == AuthConnType::Remote)
-                                .count();
-                            if can_restore_display_resolution_on_game_mode_exit(
-                                remote_connection_count,
-                            ) {
-                                display_service::restore_resolutions();
-                            }
+                            self.restore_game_displays().await;
                         }
                     }
                     Some(misc::Union::AutoAdjustFps(fps)) => video_service::VIDEO_QOS
@@ -4943,8 +4947,7 @@ impl Connection<'_> {
                             height: s.height,
                             ..Default::default()
                         },
-                    )
-                    .await;
+                    );
                 }
             }
 
@@ -5150,13 +5153,15 @@ impl Connection<'_> {
         }
     }
 
-    #[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
-    async fn change_resolution(&mut self, d: Option<usize>, r: &Resolution) {
-        if self.keyboard {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn change_resolution(&mut self, d: Option<usize>, r: &Resolution) {
+        if self.keyboard && (!cfg!(windows) || self.peer_keyboard_enabled()) {
             if let Ok(displays) = display_service::try_get_displays() {
                 let display_idx = d.unwrap_or(self.display_idx);
                 if let Some(display) = displays.get(display_idx) {
                     let name = display.name();
+                    #[cfg(windows)]
+                    self.game_displays.remove(&name);
                     #[cfg(windows)]
                     if let Some(_ok) =
                         virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(
@@ -5202,121 +5207,6 @@ impl Connection<'_> {
                 }
             }
         }
-    }
-
-    #[cfg(windows)]
-    async fn change_resolution(&mut self, d: Option<usize>, r: &Resolution) {
-        if !self.keyboard {
-            return;
-        }
-        if r.width <= 0 || r.height <= 0 {
-            self.send_resolution_message(format!(
-                "Invalid resolution request: {} × {}.",
-                r.width, r.height
-            ))
-            .await;
-            return;
-        }
-        let display_idx = d.unwrap_or(self.display_idx);
-        let Some((name, original)) = display_name_and_original_resolution(display_idx) else {
-            return;
-        };
-        let requested = (r.width, r.height);
-        let mut applied = None;
-        let mut last_error = None;
-
-        #[cfg(windows)]
-        if virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(
-            &name,
-            r.width as _,
-            r.height as _,
-        ) == Some(true)
-        {
-            applied = Some(requested);
-        }
-
-        if applied.is_none() {
-            match crate::platform::change_resolution(&name, r.width as _, r.height as _) {
-                Ok(()) => applied = Some(requested),
-                Err(e) => last_error = Some(e.to_string()),
-            }
-        }
-
-        if applied.is_none() {
-            let supported = crate::platform::resolutions(&name);
-            if let Some(fallback) = closest_resolution(r, &supported)
-                .filter(|mode| (mode.width, mode.height) != requested)
-            {
-                #[cfg(windows)]
-                let virtual_result =
-                    virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(
-                        &name,
-                        fallback.width as _,
-                        fallback.height as _,
-                    );
-                #[cfg(not(windows))]
-                let virtual_result: Option<bool> = None;
-
-                let fallback_applied = virtual_result == Some(true)
-                    || (virtual_result != Some(true)
-                        && crate::platform::change_resolution(
-                            &name,
-                            fallback.width as _,
-                            fallback.height as _,
-                        )
-                        .is_ok());
-                if fallback_applied {
-                    applied = Some((fallback.width, fallback.height));
-                }
-            }
-        }
-
-        #[allow(unused_mut)]
-        let mut record_changed = true;
-        #[cfg(windows)]
-        if virtual_display_manager::amyuni_idd::is_my_display(&name) {
-            record_changed = false;
-        }
-        if let Some((width, height)) = applied {
-            if record_changed && !name.is_empty() {
-                display_service::set_last_changed_resolution(&name, original, (width, height));
-            }
-            if (width, height) != requested {
-                self.send_resolution_message(format!(
-                    "Requested {} × {} is unavailable. Switched to the nearest available resolution, {} × {}.",
-                    requested.0, requested.1, width, height
-                ))
-                .await;
-            }
-        } else {
-            log::error!(
-                "Failed to change resolution '{}' to ({},{}): {}",
-                name,
-                requested.0,
-                requested.1,
-                last_error
-                    .as_deref()
-                    .unwrap_or("no supported fallback mode")
-            );
-            self.send_resolution_message(format!(
-                "Could not set {} × {}. No supported fallback resolution could be applied.",
-                requested.0, requested.1
-            ))
-            .await;
-        }
-    }
-
-    #[cfg(windows)]
-    async fn send_resolution_message(&mut self, text: String) {
-        let mut message = Message::new();
-        message.set_message_box(MessageBox {
-            msgtype: "nook-nocancel-hasclose".to_owned(),
-            title: "Resolution".to_owned(),
-            text,
-            link: "".to_owned(),
-            ..Default::default()
-        });
-        self.send(message).await;
     }
 
     pub async fn handle_voice_call(&mut self, accepted: bool) {
@@ -5400,7 +5290,11 @@ impl Connection<'_> {
             if self.peer_keyboard_enabled() && o.disable_keyboard.enum_value() != Ok(BoolOption::Yes) {
                 if let Ok(q) = o.show_desktop_background.enum_value() {
                     if q != BoolOption::NotSet {
-                        set_wallpaper_preference(self.inner.id(), q == BoolOption::Yes);
+                        let id = self.inner.id();
+                        let show = q == BoolOption::Yes;
+                        if let Err(e) = tokio::task::spawn_blocking(move || game::set_background(id, show)).await {
+                            log::trace!("Background request stopped: {e}");
+                        }
                     }
                 }
             }
@@ -5511,6 +5405,7 @@ impl Connection<'_> {
                 #[cfg(windows)]
                 if self.disable_keyboard {
                     self.release_input_devices();
+                    clear_wallpaper_preference(self.inner.id());
                 }
                 if let Some(s) = self.server.upgrade() {
                     s.write().unwrap().subscribe(
@@ -6763,6 +6658,8 @@ impl Connection<'_> {
             Some(misc::Union::ChangeResolution(_)) => "misc.change_resolution",
             Some(misc::Union::ChangeDisplayResolution(_)) => "misc.change_display_resolution",
             Some(misc::Union::RestoreDisplayResolution(_)) => "misc.restore_display_resolution",
+            Some(misc::Union::GameRequest(_)) => "misc.game_request",
+            Some(misc::Union::GameResult(_)) => "misc.game_result",
             Some(misc::Union::MessageQuery(_)) => "misc.message_query",
             Some(misc::Union::FollowCurrentDisplay(_)) => "misc.follow_current_display",
             Some(misc::Union::SwitchSidesRequest(_)) => "misc.switch_sides_request",

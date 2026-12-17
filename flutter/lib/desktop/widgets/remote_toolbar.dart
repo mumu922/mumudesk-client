@@ -2034,6 +2034,7 @@ class _DisplayMenuState extends State<_DisplayMenu> {
       2 => '游戏模式 · 均衡',
       3 => '游戏模式 · 画质',
       4 => '游戏模式 · 高性能',
+      60 || 90 || 120 => '游戏模式 · $current FPS',
       _ => '游戏模式',
     };
     return MenuButton(

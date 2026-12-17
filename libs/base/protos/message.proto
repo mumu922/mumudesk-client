@@ -108,6 +108,7 @@ message Features {
   bool lock_fps = 5;
   bool show_desktop_background = 6;
   bool custom_resolution = 7;
+  bool game_feedback = 8;
 }
 
 message CodecAbility {
@@ -640,6 +641,48 @@ message DisplayResolution {
 
 message RestoreDisplayResolution {}
 
+// These requests cannot carry unrelated session options or permissions.
+message GameVideo {
+  ImageQuality quality = 1;
+  int32 custom_quality = 2;
+  uint32 fps = 3;
+  bool lock_fps = 4;
+}
+
+message GameRequest {
+  uint64 id = 1;
+  oneof action {
+    bool query = 2;
+    GameVideo video = 3;
+    DisplayResolution resolution = 4;
+    bool restore = 5;
+    bool show_background = 6;
+  }
+}
+
+message GameResult {
+  enum Status {
+    Unknown = 0;
+    Applied = 1;
+    Denied = 2;
+    Invalid = 3;
+    Unavailable = 4;
+    Busy = 5;
+    ChangedElsewhere = 6;
+    Fallback = 7;
+  }
+  uint64 id = 1;
+  Status status = 2;
+  // The viewer's requested limit and the current shared encoder target.
+  // Neither is a measurement of frames received by the viewer.
+  uint32 fps = 3;
+  uint32 encoder_target = 4;
+  bool lock_fps = 5;
+  OptionMessage.BoolOption background_visible = 6;
+  Resolution resolution = 7;
+  bool can_restore = 8;
+}
+
 message SupportedResolutions { repeated Resolution resolutions = 1; }
 
 message SwitchDisplay {
@@ -916,6 +959,8 @@ message Misc {
     // by id again, so the shape just selected is always there to give.
     uint64 request_cursor_data = 39;
     RestoreDisplayResolution restore_display_resolution = 40;
+    GameRequest game_request = 41;
+    GameResult game_result = 42;
   }
 }
 

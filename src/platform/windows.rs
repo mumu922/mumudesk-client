@@ -4323,11 +4323,12 @@ impl WallPaperRemover {
         Ok(explorer_key.get_value("BackgroundHistoryPath0")?)
     }
 
+    pub(crate) fn visible() -> Option<bool> {
+        wallpaper::get().ok().map(|path| !path.is_empty())
+    }
+
     fn need_remove() -> bool {
-        if let Ok(wallpaper) = wallpaper::get() {
-            return !wallpaper.is_empty();
-        }
-        false
+        Self::visible() == Some(true)
     }
 
     fn set_wallpaper(path: Option<String>) -> ResultType<()> {

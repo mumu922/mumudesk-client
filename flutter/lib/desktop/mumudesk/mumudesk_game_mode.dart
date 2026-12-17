@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart' hide Dialog;
 import 'package:flutter_hbb/common/widgets/toolbar.dart'
@@ -6,6 +8,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/model.dart' show FFI;
 import 'package:flutter_hbb/models/platform_model.dart' show bind;
 
+import 'mumudesk_game_feedback.dart';
 import 'mumudesk_relay_switch.dart';
 
 class MuMuGameModePanel extends StatefulWidget {
@@ -25,7 +28,12 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
   double _bitrate = kDefaultQuality;
   int _fps = kDefaultFps.toInt();
   bool _lockFps = false;
-  bool _showDesktopBackground = true;
+  bool? _showDesktopBackground;
+  bool _waiting = false;
+  bool _canRestore = false;
+  int? _encoderTarget;
+  String _feedback = '';
+  bool _failed = false;
   bool _loading = true;
   Object? _loadError;
 
@@ -38,207 +46,127 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<MuMuGameFeedback> _request(Map<String, Object> edit) async {
+    Future<String?> call(String key, String param) => bind
+        .sessionGetCommon(sessionId: sessionId, key: key, param: param)
+        .timeout(const Duration(seconds: 10));
+    var reply = MuMuGameFeedback.parse(
+        await call('mumudesk-game-request', jsonEncode(edit)));
+    final timer = Stopwatch()..start();
+    while (reply.status == 'pending') {
+      if (timer.elapsed.inSeconds >= 10) {
+        throw StateError('远端未及时确认，请刷新');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (!mounted) throw StateError('面板已关闭');
+      reply = MuMuGameFeedback.parse(
+          await call('mumudesk-game-result', '${reply.requestId}'));
+    }
+    return reply;
+  }
+
+  Future<void> _load() => _change('query');
+
+  Future<void> _change(String action,
+      [Map<String, Object> args = const {}]) async {
+    if (_waiting || !mounted) return;
+    setState(() {
+      _waiting = true;
+      _loadError = null;
+    });
     try {
-      final profile = int.tryParse(bind.sessionGetCommonSync(
-                  sessionId: sessionId,
-                  key: 'mumudesk-game-fps',
-                  param: '') ??
-              '') ??
-          0;
-      final quality =
-          await bind.sessionGetImageQuality(sessionId: sessionId) ??
-              'balanced';
-      final fps =
-          await bind.sessionGetOption(sessionId: sessionId, arg: 'custom-fps');
-      final lockFps =
-          await bind.sessionGetOption(sessionId: sessionId, arg: 'lock-fps');
-      final showBackground = await bind.sessionGetOption(
-          sessionId: sessionId, arg: 'show-desktop-background');
-      final presetQuality = switch (profile) {
-        1 || 4 => 'low',
-        2 => 'balanced',
-        3 => 'best',
-        _ => quality,
-      };
-      final presetFps = switch (profile) {
-        1 || 2 || 3 => 30,
-        4 => 144,
-        _ => int.tryParse(fps ?? '') ?? kDefaultFps.toInt(),
-      };
+      final reply = await _request({'action': action, ...args});
+      if (!mounted) return;
+      if (!reply.hasSettings) {
+        if (action == 'query') throw StateError(reply.description);
+        setState(() {
+          _feedback = reply.description;
+          _failed = true;
+          if (reply.status == 'changed' || reply.status == 'unavailable') {
+            _canRestore = reply.canRestore ?? _canRestore;
+          }
+          if (reply.status == 'timeout') _encoderTarget = null;
+        });
+        return;
+      }
+      final quality = await bind.sessionGetImageQuality(sessionId: sessionId);
       final bitrate =
           await bind.sessionGetCustomImageQuality(sessionId: sessionId);
-      final viewStyle =
-          await bind.sessionGetViewStyle(sessionId: sessionId) ??
-              kRemoteViewStyleAdaptive;
+      final viewStyle = await bind.sessionGetViewStyle(sessionId: sessionId);
+      if (quality == null || bitrate == null || viewStyle == null) {
+        throw StateError('会话已关闭，无法读取本机偏好');
+      }
       if (!mounted) return;
       setState(() {
-        _profile = profile;
-        _quality = presetQuality;
-        _fps = presetFps;
-        _lockFps = lockFps == 'Y';
-        _showDesktopBackground = showBackground != 'N';
-        _bitrate = bitrate?.isNotEmpty == true
-            ? bitrate!.first
-                .toDouble()
-                .clamp(kMinQuality, kMaxQuality)
-                .toDouble()
-            : kDefaultQuality;
+        _profile = reply.profile!;
+        _quality = switch (_profile) {
+          1 || 4 => 'low',
+          2 => 'balanced',
+          3 => 'best',
+          60 || 90 || 120 => 'custom',
+          _ => quality,
+        };
+        _fps = reply.fps!;
+        _lockFps = reply.locked!;
+        _encoderTarget = reply.encoderTarget;
+        _showDesktopBackground = reply.background;
+        _canRestore = reply.canRestore!;
+        _bitrate = _profile >= 60 || bitrate.isEmpty
+            ? kDefaultQuality
+            : bitrate.first.clamp(kMinQuality, kMaxQuality).toDouble();
         _viewStyle = viewStyle;
-        _loading = false;
+        _failed = reply.status.endsWith('save_failed');
+        _feedback = action == 'query' && reply.status == 'applied'
+            ? '已读取远端状态'
+            : reply.description;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _loadError = error;
-        _loading = false;
+        if (action == 'query') _loadError = error;
+        _failed = true;
+        _feedback = '未能核实设置，$error';
       });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _waiting = false;
+          _draftBitrate = null;
+        });
+      }
     }
   }
+
+  double? _draftBitrate;
 
   void _reportError(String action, Object error) {
-    showToast('$action失败：$error');
+    if (!mounted) return;
+    setState(() {
+      _failed = true;
+      _feedback = '$action失败，$error';
+    });
   }
 
-  void _setProfile(int value) {
-    try {
-      final result = bind.sessionGetCommonSync(
-          sessionId: sessionId, key: 'mumudesk-game-fps', param: '$value');
-      if (result == null) {
-        showToast('当前会话不支持游戏预设');
-        return;
-      }
-      if (mounted) {
-        setState(() {
-          _profile = value;
-          _quality = switch (value) {
-            1 || 4 => 'low',
-            2 => 'balanced',
-            3 => 'best',
-            _ => _quality,
-          };
-          _fps = switch (value) {
-            1 || 2 || 3 => 30,
-            4 => 144,
-            _ => _fps,
-          };
-        });
-      }
-      if (value == 0) _load();
-    } catch (error) {
-      _reportError('应用游戏预设', error);
+  Future<void> _setProfile(int value) async {
+    await _change('preset', {'value': value});
+    if (mounted && value == 0 && !_failed && _canRestore) {
+      await _change('restore');
     }
   }
 
-  Future<bool> _resetProfile() async {
-    if (_profile == 0) return true;
-    try {
-      final result = bind.sessionGetCommonSync(
-          sessionId: sessionId, key: 'mumudesk-game-fps', param: '0');
-      if (result == null) {
-        showToast('无法恢复会话画质设置');
-        return false;
-      }
-      if (mounted) setState(() => _profile = 0);
-      await _load();
-      return true;
-    } catch (error) {
-      _reportError('恢复用户画质设置', error);
-      return false;
-    }
-  }
+  Future<void> _setQuality(String value) =>
+      _change('quality', {'value': value});
 
-  Future<void> _setQuality(String value) async {
-    try {
-      if (!await _resetProfile()) return;
-      await bind.sessionSetImageQuality(sessionId: sessionId, value: value);
-      if (mounted) {
-        setState(() {
-          _quality = value;
-          if (value != 'custom') _fps = 30;
-          _profile = 0;
-        });
-      }
-    } catch (error) {
-      _reportError('设置画质', error);
-    }
-  }
+  Future<void> _setFps(int value) => _change('fps', {'value': value});
 
-  Future<void> _setFps(int value) async {
-    try {
-      if (!await _resetProfile()) return;
-      await bind.sessionSetCustomFps(sessionId: sessionId, fps: value);
-      if (mounted) {
-        setState(() {
-          _fps = value;
-          _profile = 0;
-        });
-      }
-    } catch (error) {
-      _reportError('设置帧率', error);
-    }
-  }
+  Future<void> _setBitrate(double value) =>
+      _change('custom', {'value': value.round()});
 
-  Future<void> _setBitrate(double value) async {
-    try {
-      if (!await _resetProfile()) return;
-      await bind.sessionSetCustomImageQuality(
-          sessionId: sessionId, value: value.round());
-      if (mounted) {
-        setState(() {
-          _bitrate = value;
-          _quality = 'custom';
-          _profile = 0;
-        });
-      }
-    } catch (error) {
-      _reportError('设置码率', error);
-    }
-  }
+  Future<void> _setLockFps(bool value) => _change('lock', {'enabled': value});
 
-  Future<void> _setLockFps(bool value) async {
-    try {
-      if (!await _resetProfile()) return;
-      final result = bind.sessionGetCommonSync(
-          sessionId: sessionId,
-          key: 'mumudesk-game-lock-fps',
-          param: value ? 'Y' : 'N');
-      if (result == null) {
-        showToast('当前会话不支持锁定帧率');
-        return;
-      }
-      if (mounted) {
-        setState(() {
-          _lockFps = value;
-          _profile = 0;
-        });
-      }
-    } catch (error) {
-      _reportError('设置锁定帧率', error);
-    }
-  }
-
-  Future<void> _setShowDesktopBackground(bool value) async {
-    try {
-      if (!await _resetProfile()) return;
-      final result = bind.sessionGetCommonSync(
-          sessionId: sessionId,
-          key: 'mumudesk-game-background',
-          param: value ? 'Y' : 'N');
-      if (result == null) {
-        showToast('当前会话不支持切换桌面背景');
-        return;
-      }
-      if (mounted) {
-        setState(() {
-          _showDesktopBackground = value;
-          _profile = 0;
-        });
-      }
-    } catch (error) {
-      _reportError('设置桌面背景', error);
-    }
-  }
+  Future<void> _setShowDesktopBackground(bool value) =>
+      _change('background', {'enabled': value});
 
   Future<void> _setRenderer(String mode) async {
     final hardwareAvailable = bind.mainHasHwcodec() || bind.mainHasVram();
@@ -301,24 +229,21 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
       showToast('需要可控的单个远端显示器');
       return;
     }
-    try {
-      if (!await _resetProfile()) return;
-      await bind.sessionChangeResolution(
-        sessionId: sessionId,
-        display: display,
-        width: width,
-        height: height,
-      );
-    } catch (error) {
-      _reportError('切换远端分辨率', error);
-    }
+    await _change('resolution', {
+      'display': display,
+      'width': width,
+      'height': height,
+    });
   }
 
   Future<void> _setViewStyle(String value) async {
     try {
-      if (!await _resetProfile()) return;
+      if (isOptionFixed(kOptionViewStyle)) throw StateError('本机策略限制');
       await bind.sessionSetViewStyle(sessionId: sessionId, value: value);
-      ffi.canvasModel.updateViewStyle();
+      if (await bind.sessionGetViewStyle(sessionId: sessionId) != value) {
+        throw StateError('缩放设置未保存');
+      }
+      await ffi.canvasModel.updateViewStyle();
       if (mounted) setState(() => _viewStyle = value);
     } catch (error) {
       _reportError('设置屏幕比例', error);
@@ -330,9 +255,20 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
       final current =
           bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: 'i444');
       if (current == enabled) return;
-      if (!await _resetProfile()) return;
-      await bind.sessionToggleOption(sessionId: sessionId, value: 'i444');
+      if (isOptionFixed(kOptionI444)) throw StateError('本机策略限制');
+      await bind.sessionToggleOption(sessionId: sessionId, value: kOptionI444);
+      if (bind.sessionGetToggleOptionSync(
+              sessionId: sessionId, arg: kOptionI444) !=
+          enabled) {
+        throw StateError('真彩偏好未保存');
+      }
       await bind.sessionChangePreferCodec(sessionId: sessionId);
+      if (mounted) {
+        setState(() {
+          _feedback = '已请求重新协商编码，请查看实际色度采样';
+          _failed = false;
+        });
+      }
     } catch (error) {
       _reportError('切换真彩模式', error);
     }
@@ -382,7 +318,10 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('读取游戏设置失败：$_loadError'),
+                Text('读取游戏设置失败，$_loadError'),
+                TextButton(
+                    onPressed: _waiting ? null : _load,
+                    child: const Text('重试')),
                 TextButton(
                     onPressed: () => Navigator.of(context).pop(),
                     child: const Text('关闭')),
@@ -393,6 +332,13 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
       );
     }
 
+    return AnimatedBuilder(
+      animation: Listenable.merge([ffi.ffiModel, ffi.qualityMonitorModel]),
+      builder: (context, _) => _panel(context),
+    );
+  }
+
+  Widget _panel(BuildContext context) {
     final pi = ffi.ffiModel.pi;
     final input = ffi.inputModel;
     final codec = ffi.qualityMonitorModel.data.codecFormat;
@@ -400,10 +346,8 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
         (codec == 'AV1' || codec == 'VP9');
     final trueColor =
         bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: 'i444');
-    final hardwareCodecAvailable =
-        bind.mainHasHwcodec() || bind.mainHasVram();
-    final hardwareCodecEnabled =
-        mainGetBoolOptionSync(kOptionEnableHwcodec);
+    final hardwareCodecAvailable = bind.mainHasHwcodec() || bind.mainHasVram();
+    final hardwareCodecEnabled = mainGetBoolOptionSync(kOptionEnableHwcodec);
     final useD3d = mainGetLocalBoolOptionSync(kOptionD3DRender);
     final useTextureRender = bind.mainGetUseTextureRender();
     final renderMode = useD3d && hardwareCodecAvailable && hardwareCodecEnabled
@@ -412,8 +356,16 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
             ? 'software'
             : 'smart';
     final canRequest144 = pi.features.maxFps >= 144;
+    final hasFeedback = pi.features.gameFeedback;
+    final canControl = ffi.ffiModel.keyboard && !ffi.ffiModel.viewOnly;
+    final canLock = hasFeedback && pi.features.lockFps;
+    final canSetBackground = hasFeedback &&
+        canControl &&
+        pi.features.showDesktopBackground &&
+        _showDesktopBackground != null;
+    final activeBitrate = _draftBitrate ?? _bitrate;
     final canChangeResolution =
-        ffi.ffiModel.keyboard && !ffi.ffiModel.viewOnly;
+        canControl && hasFeedback && pi.features.customResolution;
     final supportedResolutions = const <(String, int, int)>[
       ('1080P', 1920, 1080),
       ('2K', 2560, 1440),
@@ -421,9 +373,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
       ('8K', 7680, 4320),
     ];
     final resolutionItems = supportedResolutions.map((entry) {
-      final advertised = pi.resolutions
-          .any((r) => r.width == entry.$2 && r.height == entry.$3);
-      final canRequest = advertised || pi.features.customResolution;
+      final canRequest = canChangeResolution && pi.currentDisplay >= 0;
       return ListTile(
         dense: true,
         enabled: canRequest &&
@@ -431,8 +381,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
             canChangeResolution,
         title: Text(entry.$1),
         subtitle: Text('${entry.$2} × ${entry.$3}'
-            '${!canRequest ? ' · 远端未公布该模式，且服务端不支持自定义分辨率' : ' · 不支持时回退到最接近的可用分辨率'}'
-            '${canChangeResolution ? '' : ' · 需要控制权限'}'),
+            '${!canControl ? ' · 需要控制权限' : !canChangeResolution ? ' · 旧端请使用原生分辨率菜单' : ' · 不支持时尝试最接近的可用模式'}'),
         onTap: canRequest &&
                 pi.currentDisplay != kAllDisplayValue &&
                 canChangeResolution
@@ -455,247 +404,275 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                 icon: const Icon(Icons.close),
               ),
             ),
-            const Divider(height: 1),
+            Row(children: [
+              const SizedBox(width: 16),
+              Expanded(
+                  child: Text(_waiting ? '正在等待远端回执…' : _feedback,
+                      style: TextStyle(
+                          color: _failed
+                              ? Theme.of(context).colorScheme.error
+                              : null))),
+              IconButton(
+                  tooltip: '刷新远端状态',
+                  onPressed: _waiting ? null : _load,
+                  icon: const Icon(Icons.refresh)),
+            ]),
+            if (_waiting)
+              const LinearProgressIndicator()
+            else
+              const Divider(height: 1),
             Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                children: [
-                  _section('性能模式（仅影响本次会话）', [
-                    for (final (value, title, summary) in const [
-                      (1, '流畅', '低画质 · 30 FPS'),
-                      (2, '均衡', '均衡画质 · 30 FPS'),
-                      (3, '画质', '高画质 · 30 FPS'),
-                      (4, '高性能', '低画质 · 144 FPS 上限'),
-                      (0, '自定义', '恢复并沿用当前用户保存的画质与帧率'),
-                    ])
-                      RadioListTile<int>(
-                        dense: true,
-                        value: value,
-                        groupValue: _profile,
-                        title: Text(title),
-                        subtitle: Text(value == 4 && !canRequest144
-                            ? '高性能需要支持 144 FPS 的远端；当前上限 ${pi.features.maxFps} FPS'
-                            : summary),
-                        onChanged: value == 4 && !canRequest144
-                            ? null
-                            : (next) {
-                                if (next != null) _setProfile(next);
-                              },
-                      ),
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: Text(
-                        '选择自定义可恢复保存的画质和帧率。渲染和解码偏好适用于本机。',
-                      ),
-                    ),
-                  ]),
-                  _section('画质与分辨率', [
-                    ...resolutionItems,
-                    if (pi.currentDisplay == kAllDisplayValue)
+              child: AbsorbPointer(
+                absorbing: _waiting,
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  children: [
+                    _section('性能模式（仅影响本次会话）', [
+                      for (final (value, title, summary) in const [
+                        (1, '流畅', '低画质 · 30 FPS'),
+                        (2, '均衡', '均衡画质 · 30 FPS'),
+                        (3, '画质', '高画质 · 30 FPS'),
+                        (4, '高性能', '低画质 · 144 FPS 上限'),
+                        (60, '临时 60 FPS', '自定义画质 50%'),
+                        (90, '临时 90 FPS', '自定义画质 50%'),
+                        (120, '临时 120 FPS', '自定义画质 50%'),
+                        (0, '退出预设', '恢复已保存的画质与帧率，并尝试还原本次调整的分辨率'),
+                      ])
+                        RadioListTile<int>(
+                          dense: true,
+                          value: value,
+                          groupValue: _profile,
+                          title: Text(title),
+                          subtitle: Text(value == 4 && !canRequest144
+                              ? '高性能需要支持 144 FPS 的远端；当前上限 ${pi.features.maxFps} FPS'
+                              : summary),
+                          onChanged: value == 4 && !canRequest144 ||
+                                  value > pi.features.maxFps
+                              ? null
+                              : (next) {
+                                  if (next != null) _setProfile(next);
+                                },
+                        ),
                       const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 16),
-                        child: Text('先在工具栏选择一个远端显示器。'),
-                      ),
-                  ]),
-                  _section('帧率', [
-                    for (final value in const [15, 30, 60, 90, 120, 144])
-                      RadioListTile<int>(
-                        dense: true,
-                        value: value,
-                        groupValue: _fps,
-                        title: Text('$value FPS'),
-                        subtitle: value == 144 && !canRequest144
-                            ? Text('远端上限为 ${pi.features.maxFps} FPS')
-                            : null,
-                        onChanged: value == 144 && !canRequest144
-                            ? null
-                            : (next) {
-                                if (next != null) _setFps(next);
-                              },
-                      ),
-                    SwitchListTile(
-                      dense: true,
-                      value: _lockFps,
-                      title: const Text('锁定帧率'),
-                      subtitle: Text(pi.features.lockFps
-                          ? '网络拥塞时优先降低码率；视频队列保持有界，持续停滞仍会丢弃过期帧'
-                          : '远端版本不支持锁定帧率'),
-                      onChanged: pi.features.lockFps ? _setLockFps : null,
-                    ),
-                    AnimatedBuilder(
-                      animation: ffi.qualityMonitorModel,
-                      builder: (context, _) => Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
                         child: Text(
-                            '请求上限 $_fps FPS · 当前实测 ${ffi.qualityMonitorModel.data.fps ?? '-'} FPS；实际值受显示器刷新率、网络和硬件能力影响。'),
-                      ),
-                    ),
-                  ]),
-                  _section('桌面算法', [
-                    for (final (value, title) in const [
-                      ('balanced', '智能动态'),
-                      ('low', '游戏优化'),
-                      ('best', '画质优化'),
-                    ])
-                      RadioListTile<String>(
-                        dense: true,
-                        value: value,
-                        groupValue: _quality == 'custom' ? '' : _quality,
-                        title: Text(title),
-                        subtitle: Text(value == 'balanced'
-                            ? '映射到协议的均衡画质档位'
-                            : value == 'low'
-                                ? '映射到协议的低延迟画质档位'
-                                : '映射到协议的高画质档位'),
-                        onChanged: (next) {
-                          if (next != null) _setQuality(next);
-                        },
-                      ),
-                    _unavailable(
-                      '黑白极速',
-                      '当前协议没有灰度编码算法选项。',
-                    ),
-                    SwitchListTile(
-                      dense: true,
-                      value: trueColor,
-                      title: const Text('真彩 4:4:4'),
-                      subtitle: Text(trueColorSupported
-                          ? '仅在当前 VP9/AV1 编码与对端版本支持时可用'
-                          : '当前编码或对端版本不支持 4:4:4'),
-                      onChanged: trueColorSupported
-                          ? (value) => _setTrueColor(value)
-                          : null,
-                    ),
-                  ]),
-                  _section('渲染与解码', [
-                    RadioListTile<String>(
-                      dense: true,
-                      value: 'smart',
-                      groupValue: renderMode,
-                      title: const Text('智能匹配 / 默认'),
-                      onChanged: (value) {
-                        if (value != null) _setRenderer(value);
-                      },
-                    ),
-                    RadioListTile<String>(
-                      dense: true,
-                      value: 'd3d',
-                      groupValue: renderMode,
-                      title: const Text('D3D'),
-                      subtitle: const Text('优先使用 D3D 硬件解码，需显卡和驱动支持'),
-                      onChanged: bind.mainHasVram() && bind.mainHasGpuTextureRender()
-                          ? (value) {
-                              if (value != null) _setRenderer(value);
-                            }
-                          : null,
-                    ),
-                    RadioListTile<String>(
-                      dense: true,
-                      value: 'software',
-                      groupValue: renderMode,
-                      title: const Text('软件解码'),
-                      subtitle: const Text(
-                          '关闭硬件解码与 GPU 纹理，使用软件解码和像素缓冲视频渲染'),
-                      onChanged: (value) {
-                        if (value != null) _setRenderer(value);
-                      },
-                    ),
-                    SwitchListTile(
-                      dense: true,
-                      value: hardwareCodecEnabled,
-                      title: const Text('优先使用硬件解码'),
-                      subtitle: Text(hardwareCodecAvailable
-                          ? '设置会保存，并在新会话中生效'
-                          : '未检测到硬件解码器或可用显存'),
-                      onChanged: hardwareCodecAvailable
-                          ? (value) => _setHardwareCodec(value)
-                          : null,
-                    ),
-                    _unavailable(
-                      'HDR',
-                      '当前客户端与会话协议没有 HDR 协商或传输支持。',
-                    ),
-                  ]),
-                  _section('码率', [
-                    ListTile(
-                      title: const Text('自定义画质比例'),
-                      subtitle: Text(_quality == 'custom'
-                          ? '当前 ${_bitrate.round()}% · 协议质量比例（不是 Mbps）'
-                          : '已保存 ${_bitrate.round()}% · 调整后将切换到自定义画质'),
-                    ),
-                    Slider(
-                      value:
-                          _bitrate.clamp(kMinQuality, kMaxQuality).toDouble(),
-                      min: kMinQuality,
-                      max: kMaxQuality,
-                      divisions: (kMaxQuality - kMinQuality).round(),
-                      label: '${_bitrate.round()}%',
-                      onChanged: (value) => setState(() => _bitrate = value),
-                      onChangeEnd: _setBitrate,
-                    ),
-                  ]),
-                  _section('桌面与连接', [
-                    SwitchListTile(
-                      dense: true,
-                      value: _showDesktopBackground,
-                      title: const Text('显示桌面背景'),
-                      subtitle: Text(pi.features.showDesktopBackground
-                          ? '关闭时在本次会话隐藏远端壁纸；退出会话时恢复被控端原壁纸'
-                          : '远端版本或当前桌面环境不支持壁纸控制'),
-                      onChanged: pi.features.showDesktopBackground
-                          ? _setShowDesktopBackground
-                          : null,
-                    ),
-                    MuMuRelaySwitch(widget.id, session: ffi),
-                    const Divider(),
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      child: Text('虚拟屏（需已安装并可用的 Windows 虚拟显示驱动）'),
-                    ),
-                    if (canChangeResolution && showVirtualDisplayMenu(ffi))
-                      ...getVirtualDisplayMenuChildren(ffi, widget.id, null)
-                    else
-                      _unavailable('虚拟显示器', '需要远端安装支持的显示驱动并授予控制权限'),
-                  ]),
-                  if (ffi.ffiModel.keyboard &&
-                      !ffi.ffiModel.viewOnly &&
-                      input.isRelativeMouseModeSupported &&
-                      !input.pen.enabled)
-                    _section('输入', [
-                      SwitchListTile(
-                        dense: true,
-                        value: input.relativeMouseMode.value,
-                        title: const Text('相对鼠标 · Ctrl+Alt 退出'),
-                        onChanged: (enabled) async {
-                          if (input.setRelativeMouseMode(enabled)) {
-                            await _resetProfile();
-                          } else {
-                            showToast('相对鼠标切换失败，请检查当前会话');
-                          }
-                        },
+                          '手动改画质或帧率将结束临时预设并保存为本设备偏好。锁帧仅本次有效。',
+                        ),
                       ),
                     ]),
-                  _section('屏幕比例 / 缩放', [
-                    for (final (value, title) in const [
-                      (kRemoteViewStyleAdaptive, '自适应'),
-                      (kRemoteViewStyleOriginal, '原始比例'),
-                      (kRemoteViewStyleCustom, '自定义缩放'),
-                    ])
+                    _section('画质与分辨率', [
+                      ...resolutionItems,
+                      if (_canRestore)
+                        ListTile(
+                          leading: const Icon(Icons.restore),
+                          title: const Text('恢复本次游戏调整前的分辨率'),
+                          onTap: canControl ? () => _change('restore') : null,
+                        ),
+                      if (pi.currentDisplay == kAllDisplayValue)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 16),
+                          child: Text('先在工具栏选择一个远端显示器。'),
+                        ),
+                    ]),
+                    _section('帧率', [
+                      for (final value in const [15, 30, 60, 90, 120, 144])
+                        RadioListTile<int>(
+                          dense: true,
+                          value: value,
+                          groupValue: _fps,
+                          title: Text('$value FPS'),
+                          subtitle: value > pi.features.maxFps
+                              ? Text('远端上限为 ${pi.features.maxFps} FPS')
+                              : null,
+                          onChanged: value > pi.features.maxFps
+                              ? null
+                              : (next) {
+                                  if (next != null) _setFps(next);
+                                },
+                        ),
+                      SwitchListTile(
+                        dense: true,
+                        value: _lockFps,
+                        title: const Text('锁定帧率'),
+                        subtitle: Text(canLock
+                            ? '本次会话停用自动降帧。共用编码器、硬件或网络仍会限制实际帧率'
+                            : '远端版本不支持锁定帧率'),
+                        onChanged: canLock ? _setLockFps : null,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Text(
+                            '请求上限 $_fps FPS · 回执目标 ${_encoderTarget ?? '未知'}'
+                            ' · 实测 ${ffi.qualityMonitorModel.data.fps ?? '暂无'} FPS'),
+                      ),
+                    ]),
+                    _section('桌面算法', [
+                      for (final (value, title) in const [
+                        ('balanced', '智能动态'),
+                        ('low', '游戏优化'),
+                        ('best', '画质优化'),
+                      ])
+                        RadioListTile<String>(
+                          dense: true,
+                          value: value,
+                          groupValue: _quality == 'custom' ? '' : _quality,
+                          title: Text(title),
+                          subtitle: Text(value == 'balanced'
+                              ? '映射到协议的均衡画质档位'
+                              : value == 'low'
+                                  ? '映射到协议的低延迟画质档位'
+                                  : '映射到协议的高画质档位'),
+                          onChanged: (next) {
+                            if (next != null) _setQuality(next);
+                          },
+                        ),
+                      _unavailable(
+                        '黑白极速',
+                        '当前协议没有灰度编码算法选项。',
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        value: trueColor,
+                        title: const Text('真彩 4:4:4'),
+                        subtitle: Text(trueColorSupported
+                            ? '偏好 4:4:4 · 实际采样 ${ffi.qualityMonitorModel.data.chroma ?? '等待协商'}'
+                            : '当前编码或对端版本不支持 4:4:4'),
+                        onChanged: trueColorSupported
+                            ? (value) => _setTrueColor(value)
+                            : null,
+                      ),
+                    ]),
+                    _section('渲染与解码', [
                       RadioListTile<String>(
                         dense: true,
-                        value: value,
-                        groupValue: _viewStyle,
-                        title: Text(title),
-                        onChanged: (next) {
-                          if (next != null) _setViewStyle(next);
+                        value: 'smart',
+                        groupValue: renderMode,
+                        title: const Text('智能匹配 / 默认'),
+                        onChanged: (value) {
+                          if (value != null) _setRenderer(value);
                         },
                       ),
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: Text('远端画面始终保持源宽高比；此处控制本地显示缩放，不提供裁切或强制拉伸。'),
-                    ),
-                  ]),
-                ],
+                      RadioListTile<String>(
+                        dense: true,
+                        value: 'd3d',
+                        groupValue: renderMode,
+                        title: const Text('D3D'),
+                        subtitle: const Text('优先使用 D3D 硬件解码，需显卡和驱动支持'),
+                        onChanged:
+                            bind.mainHasVram() && bind.mainHasGpuTextureRender()
+                                ? (value) {
+                                    if (value != null) _setRenderer(value);
+                                  }
+                                : null,
+                      ),
+                      RadioListTile<String>(
+                        dense: true,
+                        value: 'software',
+                        groupValue: renderMode,
+                        title: const Text('软件解码'),
+                        subtitle: const Text('关闭硬件解码与 GPU 纹理，使用软件解码和像素缓冲视频渲染'),
+                        onChanged: (value) {
+                          if (value != null) _setRenderer(value);
+                        },
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        value: hardwareCodecEnabled,
+                        title: const Text('优先使用硬件解码'),
+                        subtitle: Text(hardwareCodecAvailable
+                            ? '设置会保存，并在新会话中生效'
+                            : '未检测到硬件解码器或可用显存'),
+                        onChanged: hardwareCodecAvailable
+                            ? (value) => _setHardwareCodec(value)
+                            : null,
+                      ),
+                      _unavailable(
+                        'HDR',
+                        '当前客户端与会话协议没有 HDR 协商或传输支持。',
+                      ),
+                    ]),
+                    _section('码率', [
+                      ListTile(
+                        title: const Text('自定义画质比例'),
+                        subtitle: Text(_quality == 'custom'
+                            ? '当前 ${activeBitrate.round()}% · 协议质量比例（不是 Mbps）'
+                            : '已保存 ${activeBitrate.round()}% · 调整后将切换到自定义画质'),
+                      ),
+                      Slider(
+                        value: activeBitrate
+                            .clamp(kMinQuality, kMaxQuality)
+                            .toDouble(),
+                        min: kMinQuality,
+                        max: kMaxQuality,
+                        divisions: (kMaxQuality - kMinQuality).round(),
+                        label: '${activeBitrate.round()}%',
+                        onChanged: (value) =>
+                            setState(() => _draftBitrate = value),
+                        onChangeEnd: _setBitrate,
+                      ),
+                    ]),
+                    _section('桌面与连接', [
+                      SwitchListTile(
+                        dense: true,
+                        value: _showDesktopBackground == true,
+                        title: const Text('显示桌面背景'),
+                        subtitle: Text(canSetBackground
+                            ? '仅本次会话，其他控制者隐藏背景时无法恢复'
+                            : '需要控制权限和可读取壁纸状态的新版对端'),
+                        onChanged:
+                            canSetBackground ? _setShowDesktopBackground : null,
+                      ),
+                      MuMuRelaySwitch(widget.id, session: ffi),
+                      const Divider(),
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
+                        child: Text('虚拟屏（需已安装并可用的 Windows 虚拟显示驱动）'),
+                      ),
+                      if (canControl && showVirtualDisplayMenu(ffi))
+                        ...getVirtualDisplayMenuChildren(ffi, widget.id, null)
+                      else
+                        _unavailable('虚拟显示器', '需要远端安装支持的显示驱动并授予控制权限'),
+                    ]),
+                    if (ffi.ffiModel.keyboard &&
+                        !ffi.ffiModel.viewOnly &&
+                        input.isRelativeMouseModeSupported &&
+                        !input.pen.enabled)
+                      _section('输入', [
+                        SwitchListTile(
+                          dense: true,
+                          value: input.relativeMouseMode.value,
+                          title: const Text('相对鼠标 · Ctrl+Alt 退出'),
+                          onChanged: (enabled) async {
+                            if (input.setRelativeMouseMode(enabled)) {
+                              if (context.mounted) Navigator.of(context).pop();
+                            } else {
+                              showToast('相对鼠标切换失败，请检查当前会话');
+                            }
+                          },
+                        ),
+                      ]),
+                    _section('屏幕比例 / 缩放', [
+                      for (final (value, title) in const [
+                        (kRemoteViewStyleAdaptive, '自适应'),
+                        (kRemoteViewStyleOriginal, '原始比例'),
+                        (kRemoteViewStyleCustom, '自定义缩放'),
+                      ])
+                        RadioListTile<String>(
+                          dense: true,
+                          value: value,
+                          groupValue: _viewStyle,
+                          title: Text(title),
+                          onChanged: (next) {
+                            if (next != null) _setViewStyle(next);
+                          },
+                        ),
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: Text('远端画面始终保持源宽高比；此处控制本地显示缩放，不提供裁切或强制拉伸。'),
+                      ),
+                    ]),
+                  ],
+                ),
               ),
             ),
           ],

@@ -80,3 +80,29 @@ fn locked_fps_survives_bad_network_samples_and_probe_timeout() {
     qos.user_delay_response_elapsed(1, 4000);
     assert_eq!(qos.fps(), MAX_FPS);
 }
+
+#[test]
+fn game_limits_reject_bad_input_and_respect_other_viewers() {
+    let mut qos = session(60, Quality::Balanced);
+    let mut video = GameVideo {
+        fps: MAX_FPS + 1,
+        quality: ImageQuality::Low.into(),
+        lock_fps: true,
+        ..Default::default()
+    };
+    assert!(!qos.apply_game_video(1, &video));
+    assert_eq!(qos.game_limits(1), Some((60, false)));
+    video.fps = MAX_FPS;
+    assert!(!qos.apply_game_video(2, &video));
+    assert!(qos.apply_game_video(1, &video));
+    qos.user_auto_adjust_fps(1, 10);
+    assert_eq!(qos.fps(), MAX_FPS);
+    qos.users.insert(2, UserData::default());
+    qos.user_custom_fps(2, 30);
+    qos.user_lock_fps(2, true);
+    assert_eq!(qos.fps(), 30);
+    qos.on_connection_close(2);
+    assert_eq!(qos.fps(), MAX_FPS);
+    qos.user_lock_fps(1, false);
+    assert_eq!(qos.fps(), 10);
+}

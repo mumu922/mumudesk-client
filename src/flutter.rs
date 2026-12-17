@@ -905,6 +905,7 @@ impl InvokeUiSession for FlutterHandler {
             #[cfg(windows)]
             {
                 features.insert("max_fps", f.max_fps.into());
+                features.insert("game_feedback", f.game_feedback.into());
                 features.insert("lock_fps", f.lock_fps.into());
                 features.insert("show_desktop_background", f.show_desktop_background.into());
                 features.insert("custom_resolution", f.custom_resolution.into());

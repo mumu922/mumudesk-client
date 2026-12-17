@@ -591,6 +591,13 @@ pub fn set_last_changed_resolution(display_name: &str, original: (i32, i32), cha
 pub fn restore_resolutions() {
     for (name, res) in CHANGED_RESOLUTIONS.read().unwrap().iter() {
         let (w, h) = res.original;
+        #[cfg(windows)]
+        if let Ok(now) = crate::platform::current_resolution(name) {
+            // Do not undo a change made locally after the last remote request.
+            if (now.width, now.height) != res.changed {
+                continue;
+            }
+        }
         log::info!("Restore resolution of display '{}' to ({}, {})", name, w, h);
         #[cfg(windows)]
         let restore_result = match crate::virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(

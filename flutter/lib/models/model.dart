@@ -1492,6 +1492,7 @@ class FfiModel with ChangeNotifier {
       if (isWindows && appName == 'MuMuDesk') {
         final cap = (features['max_fps'] as num?)?.toInt() ?? 0;
         _pi.features.maxFps = cap > 0 ? cap.clamp(5, 144).toInt() : 120;
+        _pi.features.gameFeedback = features['game_feedback'] == true;
         _pi.features.lockFps = features['lock_fps'] == true;
         _pi.features.showDesktopBackground =
             features['show_desktop_background'] == true;
@@ -4557,6 +4558,7 @@ class Resolution {
 class Features {
   bool privacyMode = false;
   int maxFps = 120;
+  bool gameFeedback = false;
   bool lockFps = false;
   bool showDesktopBackground = false;
   bool customResolution = false;

@@ -423,6 +423,10 @@ impl VideoQoS {
         }
         if let Some(user) = self.users.get_mut(&id) {
             user.custom_fps = Some(fps);
+            #[cfg(windows)]
+            {
+                user.auto_adjust_fps = None;
+            }
             if user.lock_fps {
                 user.delay.fps = Some(user.fps_cap());
             }
@@ -449,6 +453,33 @@ impl VideoQoS {
         if let Some(user) = self.users.get_mut(&id) {
             user.auto_adjust_fps = Some(fps);
         }
+        #[cfg(windows)]
+        self.adjust_fps();
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn game_limits(&self, id: i32) -> Option<(u32, bool)> {
+        self.users
+            .get(&id)
+            .map(|u| (u.custom_fps.unwrap_or(FPS), u.lock_fps))
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn apply_game_video(&mut self, id: i32, video: &GameVideo) -> bool {
+        if !self.users.contains_key(&id) || !(5..=MAX_FPS).contains(&video.fps) {
+            return false;
+        }
+        let quality = match (video.quality.enum_value(), video.custom_quality) {
+            (Ok(ImageQuality::NotSet), q @ 10..=2000) => q << 8,
+            (Ok(ImageQuality::Low | ImageQuality::Balanced | ImageQuality::Best), 0) => {
+                video.quality.value()
+            }
+            _ => return false,
+        };
+        self.user_image_quality(id, quality);
+        self.user_custom_fps(id, video.fps);
+        self.user_lock_fps(id, video.lock_fps);
+        true
     }
 
     pub fn user_image_quality(&mut self, id: i32, image_quality: i32) {

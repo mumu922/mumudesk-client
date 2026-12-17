@@ -1585,12 +1585,12 @@ impl<T: InvokeUiSession> Remote<T> {
             custom_fps = 30;
         }
         #[cfg(all(windows, feature = "flutter"))]
-        let lock_fps = {
+        let (lock_fps, separate_auto_limit) = {
             let login = self.handler.lc.read().unwrap();
-            login.features.as_ref().is_some_and(|f| f.lock_fps) && login.get_option("lock-fps") == "Y"
+            (login.game.locked, login.supports_game_feedback())
         };
         #[cfg(not(all(windows, feature = "flutter")))]
-        let lock_fps = false;
+        let (lock_fps, separate_auto_limit) = (false, false);
         let inactive_threshold = 15;
         let max_queue_len = self
             .video_threads
@@ -1656,10 +1656,14 @@ impl<T: InvokeUiSession> Remote<T> {
             }
             if Some(auto_fps) != last_auto_fps {
                 let mut misc = Misc::new();
-                misc.set_option(OptionMessage {
-                    custom_fps: auto_fps as _,
-                    ..Default::default()
-                });
+                if separate_auto_limit {
+                    misc.set_auto_adjust_fps(auto_fps as _);
+                } else {
+                    misc.set_option(OptionMessage {
+                        custom_fps: auto_fps as _,
+                        ..Default::default()
+                    });
+                }
                 let mut msg = Message::new();
                 msg.set_misc(misc);
                 // Send inline so a queued manual FPS update is applied after this decision.
@@ -1802,6 +1806,13 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         self.handler.handle_peer_info(pi);
+                        #[cfg(all(windows, feature = "flutter"))]
+                        {
+                            let higher_cap = self.handler.lc.write().unwrap().negotiated_fps_update();
+                            if let Some(msg) = higher_cap {
+                                allow_err!(peer.send(&msg).await);
+                            }
+                        }
                         #[cfg(all(target_os = "windows", not(feature = "flutter")))]
                         self.check_clipboard_file_context();
                         if self.handler.is_default() {
@@ -2302,6 +2313,16 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
                 Some(message::Union::Misc(misc)) => match misc.union {
+                    #[cfg(all(windows, feature = "flutter"))]
+                    Some(misc::Union::GameResult(result)) => {
+                        let login = self.handler.lc.clone();
+                        // Persistence may touch disk. Keep it off the async worker.
+                        if tokio::task::spawn_blocking(move || {
+                            login.write().unwrap().finish_game_request(result)
+                        }).await.unwrap_or(false) {
+                            self.last_auto_fps = None;
+                        }
+                    }
                     Some(misc::Union::AudioFormat(f)) => {
                         self.audio_sender.send(MediaData::AudioFormat(f)).ok();
                     }

@@ -1,0 +1,35 @@
+import 'package:flutter_hbb/desktop/mumudesk/mumudesk_game_feedback.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('a queued request or a denied edit is not an applied preset', () {
+    final pending = MuMuGameFeedback.parse('{"status":"pending","id":3}');
+    expect(pending.hasSettings, isFalse);
+    expect(pending.requestId, 3);
+    final denied = MuMuGameFeedback.parse('{"status":"denied"}');
+    expect(denied.hasSettings, isFalse);
+    expect(denied.description, contains('权限'));
+    expect(() => MuMuGameFeedback.parse('{"status":"applied"}'),
+        throwsFormatException);
+    expect(() => MuMuGameFeedback.parse(null), throwsStateError);
+  });
+
+  test('the panel shows the actual fallback mode and the shared encoder target',
+      () {
+    final result = MuMuGameFeedback.parse(
+        '{"status":"fallback","fps":144,"target":30,"profile":4,"locked":true,'
+        '"background":false,"canRestore":true,"resolution":[1920,1080]}');
+    expect(result.fps, 144);
+    expect(result.encoderTarget, 30);
+    expect(result.description, contains('1920 × 1080'));
+    expect(result.canRestore, isTrue);
+  });
+
+  test('legacy peers do not imply measured settings or wallpaper state', () {
+    final legacy = MuMuGameFeedback.parse(
+        '{"status":"legacy","fps":90,"profile":90,"locked":false,"canRestore":false}');
+    expect(legacy.encoderTarget, isNull);
+    expect(legacy.background, isNull);
+    expect(legacy.description, contains('不提供回执'));
+  });
+}

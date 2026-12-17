@@ -1,4 +1,58 @@
-use super::{ImageQuality, LoginConfigHandler, OptionMessage};
+use super::{
+    game_request::Action, game_result::Status, BoolOption, ConnType, DisplayResolution,
+    GameRequest, GameResult, GameVideo, ImageQuality, LoginConfigHandler, OptionMessage,
+    Resolution,
+};
+use serde::Deserialize;
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+const TIMEOUT: Duration = Duration::from_secs(8);
+
+#[derive(Default)]
+pub(super) struct GameSession {
+    profile: i32,
+    pub(super) locked: bool,
+    pending: Option<Pending>,
+    last: Option<(u64, String)>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Edit {
+    Query,
+    Preset {
+        value: i32,
+    },
+    Fps {
+        value: i32,
+    },
+    Quality {
+        value: String,
+    },
+    Custom {
+        value: i32,
+    },
+    Lock {
+        enabled: bool,
+    },
+    Background {
+        enabled: bool,
+    },
+    Resolution {
+        display: i32,
+        width: i32,
+        height: i32,
+    },
+    Restore,
+}
+
+struct Pending {
+    id: u64,
+    started: Instant,
+    edit: Edit,
+    video: Option<GameVideo>,
+}
 
 impl LoginConfigHandler {
     // Only video fields belong in a live update. Reusing a login message would
@@ -29,156 +83,377 @@ impl LoginConfigHandler {
             0 if self.image_quality == "custom" => {
                 let quality = self.custom_image_quality.first().copied().unwrap_or(50);
                 options.custom_image_quality = quality.clamp(10, 2000) << 8;
-                options.custom_fps = self
-                    .options
-                    .get("custom-fps")
-                    .and_then(|value| value.parse().ok())
-                    .filter(|fps| (5..=144).contains(fps))
-                    .unwrap_or(30);
+                options.custom_fps = self.saved_game_fps();
             }
             0 => {
                 options.image_quality = self
                     .get_image_quality_enum(&self.image_quality, false)
                     .unwrap_or(ImageQuality::Balanced)
                     .into();
-                options.custom_fps = self
-                    .options
-                    .get("custom-fps")
-                    .and_then(|value| value.parse().ok())
-                    .filter(|fps| (5..=144).contains(fps))
-                    .unwrap_or(30);
+                options.custom_fps = if self.get_option("game-manual-fps") == "Y" {
+                    self.saved_game_fps()
+                } else {
+                    30
+                };
             }
             _ => return None,
         }
         Some(options)
     }
 
-    fn game_setting(&mut self, key: &str, value: bool) -> Option<OptionMessage> {
-        let mut options = OptionMessage::default();
-        let field = match key {
-            "lock-fps" => &mut options.lock_fps,
-            "show-desktop-background" => &mut options.show_desktop_background,
+    fn saved_game_fps(&self) -> i32 {
+        self.options
+            .get("custom-fps")
+            .and_then(|value| value.parse().ok())
+            .filter(|fps| (5..=144).contains(fps))
+            .unwrap_or(30)
+    }
+
+    pub(super) fn supports_game_feedback(&self) -> bool {
+        self.conn_type == ConnType::DEFAULT_CONN
+            && self.features.as_ref().is_some_and(|f| f.game_feedback)
+    }
+
+    fn game_cap(&self) -> i32 {
+        self.features
+            .as_ref()
+            .map(|f| f.max_fps)
+            .filter(|cap| *cap >= 5)
+            .unwrap_or(120)
+            .min(144) as i32
+    }
+
+    #[cfg(all(windows, feature = "flutter"))]
+    pub(super) fn negotiated_fps_update(&mut self) -> Option<super::Message> {
+        if self.conn_type != ConnType::DEFAULT_CONN
+            || self.game_cap() <= 120
+            || (crate::using_public_server() && self.direct != Some(true))
+            || (self.image_quality != "custom" && self.get_option("game-manual-fps") != "Y")
+        {
+            return None;
+        }
+        let fps = self.saved_game_fps().min(self.game_cap());
+        (fps > 120).then(|| self.set_custom_fps(fps, false))
+    }
+
+    fn game_action(&self, edit: &Edit) -> Option<Action> {
+        let mut options = self.game_options(0)?;
+        options.custom_fps = options.custom_fps.min(self.game_cap());
+        let mut locked = self.game.locked;
+        match edit {
+            Edit::Query => return Some(Action::Query(true)),
+            Edit::Background { enabled } => return Some(Action::ShowBackground(*enabled)),
+            Edit::Resolution {
+                display,
+                width,
+                height,
+            } if *display >= 0 && (320..=8192).contains(width) && (200..=8192).contains(height) => {
+                return Some(Action::Resolution(DisplayResolution {
+                    display: *display,
+                    resolution: Some(Resolution {
+                        width: *width,
+                        height: *height,
+                        ..Default::default()
+                    })
+                    .into(),
+                    ..Default::default()
+                }));
+            }
+            Edit::Restore => return Some(Action::Restore(true)),
+            Edit::Lock { enabled } => {
+                if self.game.profile != 0 {
+                    options = self.game_options(self.game.profile)?;
+                }
+                locked = *enabled;
+            }
+            Edit::Preset { value: 0 } => {}
+            Edit::Preset { value } if matches!(*value, 1..=4 | 60 | 90 | 120) => {
+                options = self.game_options(*value)?;
+            }
+            Edit::Fps { value } => options.custom_fps = *value,
+            Edit::Quality { value } => {
+                options.image_quality = self.get_image_quality_enum(value, false)?.into();
+                options.custom_image_quality = 0;
+                options.custom_fps = 30;
+            }
+            Edit::Custom { value } if (10..=2000).contains(value) => {
+                options.image_quality = ImageQuality::NotSet.into();
+                options.custom_image_quality = *value << 8;
+            }
             _ => return None,
-        };
-        *field = if value {
-            super::BoolOption::Yes.into()
-        } else {
-            super::BoolOption::No.into()
-        };
-        if key == "lock-fps" {
-            options.custom_fps = (*self.custom_fps.lock().unwrap()).unwrap_or(30) as i32;
         }
-        #[cfg(all(windows, feature = "flutter"))]
-        self.cancel_game_mode();
-        self.config
-            .options
-            .insert(key.to_owned(), if value { "Y" } else { "N" }.to_owned());
-        self.config.store(&self.id);
-        Some(options)
+        if !(5..=self.game_cap()).contains(&options.custom_fps) {
+            return None;
+        }
+        Some(Action::Video(GameVideo {
+            quality: options.image_quality,
+            custom_quality: options.custom_image_quality >> 8,
+            fps: options.custom_fps as u32,
+            lock_fps: locked,
+            ..Default::default()
+        }))
     }
 
-    #[cfg(all(windows, feature = "flutter"))]
     pub(crate) fn cancel_game_mode(&mut self) {
-        self.game_fps = 0;
+        self.game.profile = 0;
+        self.game.pending = None;
+        self.game.last = None;
     }
 
-    #[cfg(all(windows, feature = "flutter"))]
     pub(crate) fn reset_game_mode_on_reconnect(&mut self) {
-        if self.game_fps != 0 {
-            self.cancel_game_mode();
-            *self.custom_fps.lock().unwrap() = None;
+        self.game = GameSession::default();
+        *self.custom_fps.lock().unwrap() = None;
+    }
+
+    // Only local, validated edits can become preferences. Never persist fields
+    // copied out of a peer's response.
+    fn apply_game_edit(&mut self, edit: &Edit, video: &GameVideo) -> bool {
+        *self.custom_fps.lock().unwrap() = Some(video.fps as usize);
+        self.game.locked = video.lock_fps;
+        self.game.profile = match edit {
+            Edit::Preset { value } => *value,
+            Edit::Lock { .. } => self.game.profile,
+            _ => 0,
+        };
+        if !matches!(
+            edit,
+            Edit::Fps { .. } | Edit::Quality { .. } | Edit::Custom { .. }
+        ) {
+            return true;
         }
+        let mut config = self.load_config();
+        match edit {
+            Edit::Fps { value } => {
+                config
+                    .options
+                    .insert("custom-fps".to_owned(), value.to_string());
+                config
+                    .options
+                    .insert("game-manual-fps".to_owned(), "Y".to_owned());
+            }
+            Edit::Quality { value } => {
+                config.image_quality = value.clone();
+                config.options.remove("game-manual-fps");
+            }
+            Edit::Custom { value } => {
+                config.image_quality = "custom".to_owned();
+                config.custom_image_quality = vec![*value];
+                config
+                    .options
+                    .insert("custom-fps".to_owned(), video.fps.to_string());
+            }
+            _ => return false,
+        }
+        self.save_config(config);
+        let saved = self.load_config();
+        saved.image_quality == self.image_quality
+            && saved.custom_image_quality == self.custom_image_quality
+            && saved.options.get("custom-fps") == self.options.get("custom-fps")
+            && saved.options.get("game-manual-fps") == self.options.get("game-manual-fps")
+    }
+
+    fn game_snapshot(&self, status: &str, result: Option<&GameResult>) -> String {
+        let background = result.and_then(|r| match r.background_visible.enum_value() {
+            Ok(BoolOption::Yes) => Some(true),
+            Ok(BoolOption::No) => Some(false),
+            _ => None,
+        });
+        let fps = (*self.custom_fps.lock().unwrap()).unwrap_or(30);
+        let resolution = result
+            .and_then(|r| r.resolution.as_ref())
+            .map(|r| [r.width, r.height]);
+        json!({
+            "status": status,
+            "profile": self.game.profile,
+            "fps": result.map_or(fps as u32, |r| r.fps),
+            "locked": result.map_or(self.game.locked, |r| r.lock_fps),
+            "target": result.map(|r| r.encoder_target),
+            "background": background,
+            "resolution": resolution,
+            "canRestore": result.is_some_and(|r| r.can_restore),
+        })
+        .to_string()
+    }
+
+    pub(super) fn finish_game_request(&mut self, result: GameResult) -> bool {
+        if !self
+            .game
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.id == result.id)
+        {
+            return false;
+        }
+        let Some(pending) = self.game.pending.take() else {
+            return false;
+        };
+        if pending.started.elapsed() > TIMEOUT {
+            self.game.profile = 0;
+            self.game.last = Some((pending.id, self.game_snapshot("timeout", None)));
+            return false;
+        }
+        let mut status = match result.status.enum_value() {
+            Ok(Status::Applied) => "applied",
+            Ok(Status::Fallback) => "fallback",
+            Ok(Status::Denied) => "denied",
+            Ok(Status::Invalid) => "invalid",
+            Ok(Status::ChangedElsewhere) => "changed",
+            Ok(Status::Busy) => "busy",
+            _ => "unavailable",
+        };
+        let mut video_changed = false;
+        if status == "applied" {
+            if let Some(video) = &pending.video {
+                if result.fps != video.fps || result.lock_fps != video.lock_fps {
+                    status = "mismatch";
+                } else {
+                    video_changed = true;
+                    if !self.apply_game_edit(&pending.edit, video) {
+                        status = "save_failed";
+                    }
+                }
+            } else if matches!(pending.edit, Edit::Query)
+                && (5..=self.game_cap() as u32).contains(&result.fps)
+            {
+                if self
+                    .game_options(self.game.profile)
+                    .is_some_and(|o| o.custom_fps != result.fps as i32)
+                {
+                    self.game.profile = 0;
+                }
+                self.game.locked = result.lock_fps;
+                *self.custom_fps.lock().unwrap() = Some(result.fps as usize);
+            }
+        }
+        self.game.last = Some((pending.id, self.game_snapshot(status, Some(&result))));
+        video_changed
+    }
+
+    fn poll_game_request(&mut self, id: u64) -> Option<String> {
+        if let Some((last, result)) = &self.game.last {
+            if *last == id {
+                return Some(result.clone());
+            }
+        }
+        let pending = self.game.pending.as_ref().filter(|p| p.id == id)?;
+        if pending.started.elapsed() > TIMEOUT {
+            self.game.profile = 0;
+            self.game.pending = None;
+            return Some(self.game_snapshot("timeout", None));
+        }
+        Some(json!({"status": "pending", "id": id}).to_string())
     }
 }
 
 #[cfg(all(windows, feature = "flutter"))]
 impl<T: crate::ui_session_interface::InvokeUiSession> crate::ui_session_interface::Session<T> {
-    pub(crate) fn game_mode(&self, request: &str) -> Option<String> {
-        use super::{get_version_number, ConnType, Data, Message, Misc};
+    pub(crate) fn game_command(&self, key: &str, param: &str) -> Option<String> {
+        use super::{get_version_number, Data, Message, Misc};
         use crate::ui_interface::is_option_fixed;
+        use std::sync::atomic::{AtomicU64, Ordering};
 
+        static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
         let sender = self.sender.read().unwrap().clone()?;
+        let keyboard = *self.server_keyboard_enabled.read().unwrap();
         let mut login = self.lc.write().unwrap();
-        if login.conn_type != ConnType::DEFAULT_CONN
+        if sender.is_closed()
+            || login.conn_type != ConnType::DEFAULT_CONN
             || login.peer_info.is_none()
             || login.version < get_version_number("1.2.0")
-            || (crate::using_public_server() && login.direct != Some(true))
-            || is_option_fixed("image_quality")
-            || is_option_fixed("custom-fps")
         {
             return None;
         }
-        if request.is_empty() {
-            return Some(login.game_fps.to_string());
+        match key {
+            "mumudesk-game-fps" if param.is_empty() => return Some(login.game.profile.to_string()),
+            "mumudesk-game-result" => return login.poll_game_request(param.parse().ok()?),
+            "mumudesk-game-request" => {}
+            _ => return None,
         }
-        let target = request.parse::<i32>().ok()?;
-        let options = login.game_options(target)?;
-        let max_fps = login
-            .features
+        let edit: Edit = serde_json::from_str(param).ok()?;
+        if login
+            .game
+            .pending
             .as_ref()
-            .map(|features| {
-                if features.max_fps == 0 {
-                    120
-                } else {
-                    features.max_fps
-                }
-            })
-            .unwrap_or(120);
-        if matches!(target, 4 | 144) && max_fps < 144 {
-            return None;
+            .is_some_and(|p| p.started.elapsed() <= TIMEOUT)
+        {
+            return Some(login.game_snapshot("pending_other", None));
         }
-        let restore_resolution = target == 0
-            && login.game_fps != 0
-            && login
+        login.game.pending = None;
+        let Some(action) = login.game_action(&edit) else {
+            return Some(login.game_snapshot("invalid", None));
+        };
+        if matches!(action, Action::Video(_))
+            && ((crate::using_public_server() && login.direct != Some(true))
+                || is_option_fixed("image_quality")
+                || is_option_fixed("custom-fps"))
+        {
+            return Some(login.game_snapshot("policy", None));
+        }
+        if matches!(
+            action,
+            Action::ShowBackground(_) | Action::Resolution(_) | Action::Restore(_)
+        ) && (!keyboard || login.get_toggle_option("view-only"))
+        {
+            return Some(login.game_snapshot("denied", None));
+        }
+        let supported = match &edit {
+            Edit::Lock { .. } => login.features.as_ref().is_some_and(|f| f.lock_fps),
+            Edit::Background { .. } => login
                 .features
                 .as_ref()
-                .is_some_and(|features| features.custom_resolution);
-        if restore_resolution {
-            let mut misc = Misc::new();
-            misc.set_restore_display_resolution(super::RestoreDisplayResolution::new());
-            let mut message = Message::new();
-            message.set_misc(misc);
-            sender.send(Data::Message(message)).ok()?;
-        }
-        let fps = options.custom_fps;
-        let mut misc = Misc::new();
-        misc.set_option(options);
-        let mut message = Message::new();
-        message.set_misc(misc);
-        sender.send(Data::Message(message)).ok()?;
-        login.game_fps = target;
-        *login.custom_fps.lock().unwrap() = Some(fps as usize);
-        Some(target.to_string())
-    }
-
-    pub(crate) fn game_setting(&self, key: &str, request: &str) -> Option<String> {
-        use super::{ConnType, Data, Message, Misc};
-
-        let value = match request {
-            "Y" | "true" | "1" => true,
-            "N" | "false" | "0" => false,
-            _ => return None,
+                .is_some_and(|f| f.show_desktop_background),
+            Edit::Resolution { .. } | Edit::Restore => {
+                login.features.as_ref().is_some_and(|f| f.custom_resolution)
+            }
+            _ => true,
         };
-        let sender = self.sender.read().unwrap().clone()?;
-        let mut login = self.lc.write().unwrap();
-        if login.conn_type != ConnType::DEFAULT_CONN || login.peer_info.is_none() {
-            return None;
-        }
-        let supported = login.features.as_ref().is_some_and(|features| match key {
-            "lock-fps" => features.lock_fps,
-            "show-desktop-background" => features.show_desktop_background,
-            _ => false,
-        });
         if !supported {
-            return None;
+            return Some(login.game_snapshot("unsupported", None));
         }
-        let options = login.game_setting(key, value)?;
         let mut misc = Misc::new();
-        misc.set_option(options);
         let mut message = Message::new();
+        if !login.supports_game_feedback() {
+            // Legacy peers can consume standard video options only. A successful
+            // enqueue is intentionally not presented as an acknowledgement.
+            match &action {
+                Action::Query(true) => {}
+                Action::Video(video) if !matches!(edit, Edit::Lock { .. }) => {
+                    misc.set_option(OptionMessage {
+                        image_quality: video.quality,
+                        custom_image_quality: video.custom_quality << 8,
+                        custom_fps: video.fps as i32,
+                        ..Default::default()
+                    });
+                    message.set_misc(misc);
+                    sender.send(Data::Message(message)).ok()?;
+                    if !login.apply_game_edit(&edit, video) {
+                        return Some(login.game_snapshot("legacy_save_failed", None));
+                    }
+                }
+                _ => return Some(login.game_snapshot("unsupported", None)),
+            }
+            return Some(login.game_snapshot("legacy", None));
+        }
+        let id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+        let video = match &action {
+            Action::Video(video) => Some(video.clone()),
+            _ => None,
+        };
+        misc.set_game_request(GameRequest {
+            id,
+            action: Some(action),
+            ..Default::default()
+        });
         message.set_misc(misc);
         sender.send(Data::Message(message)).ok()?;
-        Some(if value { "Y" } else { "N" }.to_owned())
+        login.game.last = None;
+        login.game.pending = Some(Pending {
+            id,
+            started: Instant::now(),
+            edit,
+            video,
+        });
+        login.poll_game_request(id)
     }
 }
 
@@ -217,7 +492,12 @@ mod tests {
         let restored = login.game_options(0).unwrap();
         assert_eq!(restored.image_quality.enum_value(), Ok(ImageQuality::Best));
         assert_eq!(restored.custom_image_quality, 0);
-        assert_eq!(restored.custom_fps, 48);
+        assert_eq!(restored.custom_fps, 30);
+        login
+            .config
+            .options
+            .insert("game-manual-fps".to_owned(), "Y".to_owned());
+        assert_eq!(login.game_options(0).unwrap().custom_fps, 48);
     }
 
     #[cfg(all(windows, feature = "flutter"))]
@@ -226,6 +506,10 @@ mod tests {
         let mut login = LoginConfigHandler::default();
         login.config.image_quality = "best".to_owned();
         login.direct = Some(true);
+        login
+            .config
+            .options
+            .insert("game-manual-fps".to_owned(), "Y".to_owned());
         login
             .config
             .options
@@ -249,6 +533,62 @@ mod tests {
             assert_eq!(options.custom_fps, fps);
             assert_eq!(options.custom_image_quality, 0);
         }
+    }
+
+    #[test]
+    fn only_matching_confirmations_change_the_active_preset() {
+        let mut login = LoginConfigHandler::default();
+        let edit = Edit::Preset { value: 90 };
+        let Some(Action::Video(video)) = login.game_action(&edit) else {
+            panic!()
+        };
+        login.game.pending = Some(Pending {
+            id: 17,
+            started: Instant::now(),
+            edit,
+            video: Some(video),
+        });
+        let mut reply = GameResult {
+            id: 16,
+            fps: 90,
+            status: Status::Applied.into(),
+            ..Default::default()
+        };
+        assert!(!login.finish_game_request(reply.clone()));
+        assert!(login.poll_game_request(17).unwrap().contains("pending"));
+        reply.id = 17;
+        assert!(login.finish_game_request(reply.clone()));
+        assert!(login
+            .poll_game_request(17)
+            .unwrap()
+            .contains(r#""profile":90"#));
+        login.reset_game_mode_on_reconnect();
+        assert!(!login.finish_game_request(reply));
+        assert!(login.poll_game_request(17).is_none());
+    }
+
+    #[test]
+    fn unsupported_fps_and_rejected_edits_do_not_activate_a_profile() {
+        let mut login = LoginConfigHandler::default();
+        assert!(login.game_action(&Edit::Preset { value: 4 }).is_none());
+        let edit = Edit::Preset { value: 1 };
+        let Some(Action::Video(video)) = login.game_action(&edit) else {
+            panic!()
+        };
+        login.game.pending = Some(Pending {
+            id: 6,
+            started: Instant::now(),
+            edit,
+            video: Some(video),
+        });
+        assert!(!login.finish_game_request(GameResult {
+            id: 6,
+            status: Status::Denied.into(),
+            ..Default::default()
+        }));
+        let result = login.poll_game_request(6).unwrap();
+        assert!(result.contains("denied"));
+        assert!(result.contains(r#""profile":0"#));
     }
 
     #[test]
