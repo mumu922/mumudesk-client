@@ -14,6 +14,7 @@ import 'package:flutter_hbb/desktop/mumudesk/mumudesk_vault_dialog.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/model.dart' as model show Display;
+import 'package:flutter_hbb/models/mumudesk_password_sync.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/user_model.dart';
@@ -28,6 +29,7 @@ class _Binding extends Fake implements RustdeskImpl {
   final registrationRequests = <Map<String, dynamic>>[];
   (int, String)? registrationError;
   Map<String, dynamic>? addressBook;
+  int bookReadStatus = 200;
   String? localAccount;
   int session = 0;
   final peerOptions = <(String, String), String>{};
@@ -114,6 +116,21 @@ class _Binding extends Fake implements RustdeskImpl {
   }
 
   @override
+  Future<void> mainSetLocalOption(
+      {required String key, required String value, dynamic hint}) async {
+    if (key == 'access_token' && value.isEmpty) localAccount = null;
+  }
+
+  @override
+  Future<void> mainClearAb({dynamic hint}) async {}
+
+  @override
+  Future<void> mainSaveAb({required String json, dynamic hint}) async {}
+
+  @override
+  Future<void> mainClearGroup({dynamic hint}) async {}
+
+  @override
   String getLocalFlutterOption({required String k, dynamic hint}) => '';
 
   @override
@@ -147,7 +164,9 @@ class _Binding extends Fake implements RustdeskImpl {
       addressBook = jsonDecode(jsonDecode(body!)['data']);
       return;
     }
-    if (path == '/api/ab/get' || path == '/api/ab/vault/get') return;
+    if (path == '/api/ab/get' ||
+        path == '/api/ab/personal' ||
+        path == '/api/ab/vault/get') return;
     if (path.startsWith('/api/client/register')) {
       expectSync(jsonDecode(header)['Content-Type'], 'application/json');
       registrationRequests
@@ -159,7 +178,16 @@ class _Binding extends Fake implements RustdeskImpl {
 
   @override
   Future<String?> mainGetHttpStatus({required String url, dynamic hint}) async {
-    if (Uri.parse(url).path.startsWith('/api/ab')) {
+    final path = Uri.parse(url).path;
+    if (path == '/api/ab/personal' ||
+        (path.endsWith('/get') && bookReadStatus != 200)) {
+      return jsonEncode({
+        'body': '{}',
+        'headers': {},
+        'status_code': path == '/api/ab/personal' ? 404 : bookReadStatus,
+      });
+    }
+    if (path.startsWith('/api/ab')) {
       return jsonEncode({
         'body': jsonEncode(Uri.parse(url).path == '/api/ab/vault/get'
             ? {'revision': null, 'vault': null}
@@ -320,6 +348,55 @@ void main() {
     expect(monitor.currentDecodedFps, '0 —');
     await tester.pump(const Duration(seconds: 4));
     expect(monitor.currentDecodedFps, isNull);
+  }, skip: !isWindows);
+
+  test('Initial sync requires a fresh book even with password sync off',
+      () async {
+    final previous = desktopType;
+    desktopType = DesktopType.main;
+    binding.localAccount = 'tester';
+    gFFI.userModel.userName.value = 'tester';
+    binding.addressBook = {'peers': []};
+    addTearDown(() async {
+      binding.localAccount = null;
+      gFFI.userModel.userName.value = '';
+      desktopType = previous;
+      await gFFI.abModel.reset();
+    });
+    final book = gFFI.abModel;
+    final first = book.refreshForLogin();
+    expect(await book.refreshForLogin(), isFalse);
+    expect(await first, isTrue);
+    expect(await book.refreshMuMuPasswords(), isFalse);
+    binding.addressBook = {'peers': 'missing'};
+    expect(await book.refreshForLogin(), isFalse);
+  });
+
+  test('An expired book read-back or vault request clears the same login',
+      () async {
+    addTearDown(() {
+      binding.localAccount = null;
+      binding.bookReadStatus = 200;
+      gFFI.userModel.userName.value = '';
+    });
+    binding.localAccount = 'tester';
+    gFFI.userModel.userName.value = 'tester';
+    binding.addressBook = {'peers': []};
+    final book = LegacyAb();
+    expect(await book.pullAbImpl(quiet: true), isTrue);
+    binding.bookReadStatus = 401;
+    expect(await book.pushAb(), isFalse);
+    expect(gFFI.userModel.isLogin, isFalse);
+    expect(binding.localAccount, isNull);
+
+    binding.localAccount = 'second';
+    gFFI.userModel.userName.value = 'second';
+    await expectLater(
+        gFFI.abModel.passwordSync.cloudRevision(),
+        throwsA(isA<PasswordSyncError>()
+            .having((e) => e.message, 'message', contains('过期'))));
+    expect(gFFI.userModel.isLogin, isFalse);
+    expect(binding.localAccount, isNull);
   }, skip: !isWindows);
 
   test('A skipped address book pull does not confirm a password refresh',

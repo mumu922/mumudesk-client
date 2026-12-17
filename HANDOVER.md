@@ -4,7 +4,9 @@
 
 **接手重点**　从 `c0bd1ffb6` 接续。六项文件传输修复均已推送，`cb271d30f` 包含 Rust 收发、落盘和回执，`fdf9a4788` 包含两端界面与回归用例，`1683af2bd` 修正会话切换测试的零延时等待，原断言保留。主控文件传输页、被控端记录侧栏的离线截图均已获用户确认。**录像存在假状态，用户要求跳过，未修。HDR 仅保留原有只读预览。**
 
-**构建快照（2026-12-17 16:28 UTC）**　[Windows #21](https://github.com/mumu922/mumudesk-client/actions/runs/50096384991) 已手动启动，`main`、`publish=false`，构建提交 `1683af2bd84eb52a33bdadedfb78fe626cb85fd4`。两套桥接和窗口辅助程序通过，[Windows 任务](https://github.com/mumu922/mumudesk-client/actions/runs/50096384991/job/154466852909) 正在编译原生依赖。16:06:55 发起，含排队已超过 20 分钟。按用户要求先推交接，不等待构建结束。尚未确认 MSVC 测试、安装版、便携版、安装冒烟或包的 SHA-256。未发布，无双机通过结论。此交接提交只改文档，核对产物时请使用上述构建提交。
+**当前进度**　[Windows #21](https://github.com/mumu922/mumudesk-client/actions/runs/50096384991) 对应旧提交 `1683af2bd`。两套桥接和窗口辅助程序通过。按先补代码、后统一测试打包的新顺序已取消，未产出可交付的安装包、便携版或冒烟结论。后续代码提交带 `[skip ci]`，不发布。
+
+**账号与上报修复，待统一测试**　`flutter/lib/utils/mumudesk_api.dart` 统一判断登录过期和后端明确的账号禁用。`models/user_model.dart`、`ab_model.dart`、`group_model.dart`、`mumudesk_password_sync.dart` 和 `utils/mumudesk_account_reporter.dart` 对当前会话处理失效、回读与缓存，普通网络错误不清登录。改本机 ID 后下一次心跳重新上报设备信息，不受旧 ID 的失败等待影响。`desktop/mumudesk/mumudesk_account.dart` 根据本次同步结果提示，跳过拉取不报同步成功。未更改接口或密码存储方式。
 
 ## 已实现、未实现、未验证总表
 
@@ -31,7 +33,7 @@
 | 打印与虚拟显示器 | 虚拟队列、XPS 任务回执、虚拟屏增减和显示枚举 | 需对应驱动。打印任务完成不能证明出纸，Amyuni 仅按数量增减 | 签名、安装、指定打印机失效、出纸、隐私互斥和最后一屏保护 |
 | USB/IP | 共享、临时通道、接入、端口核对和分离 | 需 usbipd-win、usbip-win2 和驱动。关闭隧道后仍需手动停止系统共享 | 热插拔、占用、设备实例和实际释放 |
 | 游戏输入与数位板 | XInput 按键映射、虚拟手柄、Windows 触屏游戏键盘、Windows Ink | 透传需 ViGEmBus。移动端游戏键盘不在本轮 Windows 交付范围 | 真手柄摇杆与扳机、笔压、跨屏、断线释放 |
-| 构建与交付 | Windows #21 的正式桥接和窗口辅助程序通过 | 构建尚在运行，未核验安装包、便携版与哈希 | MSVC、驱动、离线冒烟、安装版和便携版双机验收 |
+| 构建与交付 | Windows #21 的正式桥接和窗口辅助程序通过 | 旧构建已取消，未核验安装包、便携版与哈希 | MSVC、驱动、离线冒烟、安装版和便携版双机验收 |
 
 ## 双向文件传输
 
@@ -69,12 +71,12 @@
 | Windows GNU 兼容环境 | 隔离 Wine 运行 `base` 23 通过，3 个符号链接权限用例忽略。另以共享锁与稀疏文件验证改名失败保留原件、4 GiB 减 1 字节允许、4 GiB 及以上拒绝 | 不能代替原生 Windows MSVC、NTFS 或双机传输 |
 | Windows GNU 双向回环 | 在断外网的 Wine 环境中用实际 `TransferJob`、TCP 和文件协议传输。双向各 4 份文件的 SHA-256 一致，含空文件、中文嵌套目录、多块数据、覆盖和续传。两次跳过均保留原件。另在 262144 字节处断开并重建两端任务，双向续传后哈希一致 | 临时测试模拟上传 IPC 清单，未经过完整桌面会话。仅验证文件层续传 |
 | 大文件与写满 | 4295098405 字节稀疏源文件，双向从头各传一次、再分别从偏移 4294967295 续传，四份均与源文件 SHA-256 一致。独立 2 MiB 临时卷双向写满均返回系统错误 112，原件未替换 | 此处哈希只用于核对测试数据。临时回环用例在仓库外，未加入 CI |
-| 待核实 | [#20](https://github.com/mumu922/mumudesk-client/actions/runs/50094251035) 使用修正测试前的提交，已被 #21 取代并取消。先查看 #21 最新结果，勿重复发起构建 | 当前 Linux 无 Windows 双机、HDR 显示器或实物外设 |
+| 待核实 | [#20](https://github.com/mumu922/mumudesk-client/actions/runs/50094251035) 使用修正测试前的提交，已被 #21 取代并取消。本轮 #21 也已取消，需对最终代码重新打包 | 当前 Linux 无 Windows 双机、HDR 显示器或实物外设 |
 | 历史结果 | `ac229fd8c` 阶段 Flutter 定向 50 通过、4 跳过，隔离后端 13 通过。附加回归 141 通过、1 跳过、2 项鼠标重放超时，`03f7c5b0f` 修等待后整组复跑中断。旧 [Windows #19](https://github.com/mumu922/mumudesk-client/actions/runs/50076594201) 已取消 | 历史数字不覆盖本轮改动，当前结果见上方 |
 
 ## 接手顺序与工作约束
 
-1. 先用 `gh run view 50096384991 -R mumu922/mumudesk-client` 查看 #21。成功后下载 `mumudesk-windows-evidence` 和 `mumudesk-windows-x86_64`，按第 4 项核对。失败时先查看失败步骤日志，记录首个错误，再按需修复。保留原生能力。新增核心、协议、游戏模式或接口变更先列方案、风险和验证办法，等用户确认。UI 仍逐页截图确认。
-2. 开发期间只做必要的编译和静态检查。功能补齐后统一跑 Rust、Flutter、隔离后端回归，单列 `base` 的文件用例。保留 [真机验收单](WINDOWS_ACCEPTANCE.md) 全部待验项，模拟、编译和真机结果分开记录。
+1. 先补齐 Windows 核心功能。保留原生能力。新增核心、协议、游戏模式或接口变更先列方案、风险和验证办法，等用户确认。UI 仍逐页截图确认。
+2. 开发期间只做静态检查，不跑长构建。功能补齐后统一跑 Rust、Flutter、隔离后端回归，单列 `base` 的文件用例。保留 [真机验收单](WINDOWS_ACCEPTANCE.md) 全部待验项，模拟、编译和真机结果分开记录。
 3. 只推 `main`，提交带 `[skip ci]`。低额度先更新本文件、自查 diff、推送并核对远端提交。不建测试分支，不连业务服务器、不发送真实邮件、不发布。服务端部署和回滚归 Lux。
 4. 统一打包时对最终提交手动运行 [Windows 工作流](.github/workflows/mumudesk-windows.yml)，选 `main`、`publish=false`。核对构建 SHA、[离线冒烟](scripts/mumudesk-smoke.ps1)、`windows-smoke.json`、安装版与便携版和 `SHA256SUMS.txt`。两种包可按文件名切换行为，哈希可能相同。另用两台获授权的隔离 Windows 设备完成真实验收。

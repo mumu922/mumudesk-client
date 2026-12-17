@@ -4,12 +4,12 @@ import 'dart:convert';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/hbbs/hbbs.dart';
-import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:get/get.dart';
 
 import '../common.dart';
 import '../utils/http_service.dart' as http;
 import '../utils/mumudesk_account_reporter.dart';
+import '../utils/mumudesk_api.dart';
 import 'model.dart';
 import 'platform_model.dart';
 
@@ -97,7 +97,9 @@ class UserModel {
       refreshingUser = false;
       if (bind.mainGetLocalOption(key: 'access_token') != token) return;
       final status = response.statusCode;
-      if (status == 401 || status == 400) {
+      if (_windowsAccount
+          ? muMuSessionError(status, response.bodyBytes) != null
+          : status == 401 || status == 400) {
         await reset(resetOther: _windowsAccount || status == 401);
         return;
       }
@@ -234,19 +236,20 @@ class UserModel {
   }
 
   // update ab and group status
-  static Future<void> updateOtherModels() async {
-    await Future.wait([
-      gFFI.abModel.pullAb(force: ForcePullAb.listAndCurrent, quiet: false),
-      gFFI.groupModel.pull()
-    ]);
+  static Future<bool> updateOtherModels() async {
+    final book = gFFI.abModel;
+    final pulled = book.refreshForLogin();
+    await Future.wait<void>([pulled, gFFI.groupModel.pull()]);
+    if (isWindows && appName == 'MuMuDesk') return pulled;
+    return book.abPullError.value.isEmpty;
   }
 
   Future<void> logOut({String? apiServer}) async {
     _accountReporter.stop();
     final tag = gFFI.dialogManager.showLoading(translate('Waiting'));
+    final authHeaders = getHttpHeaders();
     try {
       final url = apiServer ?? await bind.mainGetApiServer();
-      final authHeaders = getHttpHeaders();
       authHeaders['Content-Type'] = "application/json";
       await http
           .post(Uri.parse('$url/api/logout'),
@@ -259,7 +262,10 @@ class UserModel {
     } catch (e) {
       debugPrint("request /api/logout failed: err=$e");
     } finally {
-      await reset(resetOther: true);
+      if (!_windowsAccount ||
+          authHeaders['Authorization'] == getHttpHeaders()['Authorization']) {
+        await reset(resetOther: true);
+      }
       gFFI.dialogManager.dismissByTag(tag);
     }
   }

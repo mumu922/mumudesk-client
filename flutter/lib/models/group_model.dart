@@ -337,6 +337,10 @@ class GroupModel {
       final access_token = bind.mainGetLocalOption(key: 'access_token');
       if (access_token.isEmpty) return;
       final cache = await bind.mainLoadGroup();
+      if (isWindows && appName == 'MuMuDesk' &&
+          access_token != bind.mainGetLocalOption(key: 'access_token')) {
+        return;
+      }
       if (groupLoading.value) return;
       final data = jsonDecode(cache);
       if (data == null || data['access_token'] != access_token) return;

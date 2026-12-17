@@ -1,7 +1,22 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/utils/mumudesk_api.dart';
 
 void main() {
+  test('Only expired or disabled account responses invalidate the login', () {
+    String? message(int status, String body) =>
+        muMuSessionError(status, utf8.encode(body));
+
+    expect(message(401, ''), contains('重新登录'));
+    expect(message(400, '{"error":"Invalid token"}'), contains('重新登录'));
+    expect(message(403, '{"error":"Account disabled"}'), contains('禁用'));
+    expect(message(400, '{"error":"缺少设备 ID"}'), isNull);
+    expect(message(403, '{"error":"没有管理员权限"}'), isNull);
+    expect(message(403, '<html>Forbidden</html>'), isNull);
+    expect(message(503, '{"error":"Account disabled"}'), isNull);
+  });
+
   test('ID errors distinguish an accepted server change from uncertain status', () {
     expect(muMuDeskChangeIdError('id_not_saved'), contains('服务器已确认'));
     expect(muMuDeskChangeIdError('id_busy'), contains('处理中'));

@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../common.dart';
 import '../utils/http_service.dart' as http;
+import '../utils/mumudesk_api.dart';
 import '../utils/mumudesk_credentials.dart';
 import '../utils/mumudesk_vault.dart';
 import 'ab_model.dart';
@@ -223,12 +224,15 @@ class _SyncSession {
         },
         body: jsonEncode(body));
     ensureCurrent();
+    final error = muMuSessionError(response.statusCode, response.bodyBytes);
+    if (error != null) {
+      await gFFI.userModel.reset(resetOther: true);
+      throw PasswordSyncError(error);
+    }
     switch (response.statusCode) {
       case 200:
         return jsonDecode(decode_http_response(response))
             as Map<String, dynamic>;
-      case 401:
-        throw const PasswordSyncError('登录已过期，请重新登录');
       case 404:
         throw const PasswordSyncError('服务器尚未提供加密同步，本机密码可继续使用');
       case 409:

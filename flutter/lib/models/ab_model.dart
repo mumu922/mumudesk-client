@@ -137,12 +137,18 @@ class AbModel {
           {required ForcePullAb? force, required bool quiet}) =>
       _pullAndSync(force: force, quiet: quiet);
 
-  // A manual sync needs a receipt from this request, not a previous snapshot.
+  // Only a pull made for this login can confirm its initial synchronization.
+  Future<bool> refreshForLogin() =>
+      _pullAndSync(force: ForcePullAb.listAndCurrent, quiet: false);
+
   Future<bool> refreshMuMuPasswords() =>
-      _pullAndSync(force: ForcePullAb.current, quiet: false);
+      _pullAndSync(
+          force: ForcePullAb.current, quiet: false, requirePasswords: true);
 
   Future<bool> _pullAndSync(
-      {required ForcePullAb? force, required bool quiet}) async {
+      {required ForcePullAb? force,
+      required bool quiet,
+      bool requirePasswords = false}) async {
     if (bind.isDisableAb()) return false;
     if (!gFFI.userModel.isLogin) return false;
     if (gFFI.userModel.networkError.isNotEmpty) return false;
@@ -156,9 +162,13 @@ class AbModel {
       _listPullError.value = '';
       current.pullError.value = '';
     }
-    var passwordsApplied = false;
+    var synced = false;
     try {
-      passwordsApplied = await _pullAb(force: force, quiet: quiet);
+      final pulled = await _pullAb(force: force, quiet: quiet);
+      if (pulled && generation == _accountGeneration) {
+        synced = (!requirePasswords && !passwordSync.enabled) ||
+            await passwordSync.refresh();
+      }
       if (generation == _accountGeneration) _refreshTab();
     } catch (error) {
       if (generation == _accountGeneration && isWindows && appName == 'MuMuDesk') {
@@ -168,7 +178,7 @@ class AbModel {
     if (generation != _accountGeneration) return false;
     _pulling = false;
     _pulledOnce = true;
-    return passwordsApplied;
+    return synced;
   }
 
   Future<bool> _pullAb(
@@ -265,7 +275,7 @@ class AbModel {
       if (identical(pulled, current) &&
           current.isLegacy() &&
           desktopType == DesktopType.main) {
-        return passwordSync.refresh();
+        return true;
       }
     }
     return false;
@@ -716,6 +726,10 @@ class AbModel {
       final access_token = bind.mainGetLocalOption(key: 'access_token');
       if (access_token.isEmpty) return;
       final cache = await bind.mainLoadAb();
+      if (isWindows && appName == 'MuMuDesk' &&
+          access_token != bind.mainGetLocalOption(key: 'access_token')) {
+        return;
+      }
       if (currentAbLoading.value) return;
       final data = jsonDecode(cache);
       if (data == null || data['access_token'] != access_token) return;
@@ -1050,6 +1064,11 @@ class LegacyAb extends BaseAb {
 
   String? get _login => MuMuDeskCredential.currentLogin;
 
+  Future<Never> _endSession(String error) async {
+    await gFFI.userModel.reset(resetOther: true);
+    throw error;
+  }
+
   bool get readyForCurrentLogin => initialized && !abPulling && !_pushing &&
       _loadedFor != null && _loadedFor == _login;
 
@@ -1103,6 +1122,10 @@ class LegacyAb extends BaseAb {
         return false;
       }
       statusCode = resp.statusCode;
+      if (_verifyWrites) {
+        final error = muMuSessionError(statusCode, resp.bodyBytes);
+        if (error != null) await _endSession(error);
+      }
       if (statusCode != 200) {
         throw 'HTTP $statusCode';
       }
@@ -1142,8 +1165,9 @@ class LegacyAb extends BaseAb {
             '${translate('pull_ab_failed_tip')}: ${translate(err.toString())}';
       }
     } finally {
-      if (statusCode == 401 &&
-          (pullError.isNotEmpty || (isWindows && _isMuMuDesk)) &&
+      if (!_verifyWrites &&
+          statusCode == 401 &&
+          pullError.isNotEmpty &&
           authHeaders['Authorization'] == getHttpHeaders()['Authorization']) {
         await gFFI.userModel.reset(resetOther: true);
       }
@@ -1158,6 +1182,8 @@ class LegacyAb extends BaseAb {
     if (headers['Authorization'] != getHttpHeaders()['Authorization']) {
       throw '登录状态已变化，请重新打开地址簿';
     }
+    final error = muMuSessionError(resp.statusCode, resp.bodyBytes);
+    if (error != null) await _endSession(error);
     if (resp.statusCode != 200) throw '无法核对地址簿，请刷新后重试';
     final data = jsonDecode(decode_http_response(resp));
     if (data != null &&
@@ -1209,11 +1235,9 @@ class LegacyAb extends BaseAb {
         _loadedFor = null;
         throw '地址簿已在其他设备更新，请刷新后重试';
       }
-      if (_verifyWrites && resp.statusCode == 401) {
-        await gFFI.userModel.reset(resetOther: true);
-        throw '登录已过期，请重新登录';
-      }
       if (_verifyWrites && expected != null) {
+        final error = muMuSessionError(resp.statusCode, resp.bodyBytes);
+        if (error != null) await _endSession(error);
         if (resp.statusCode != 200) throw 'HTTP ${resp.statusCode}';
         final raw = decode_http_response(resp).trim();
         final ack = raw.isEmpty ? null : jsonDecode(raw);

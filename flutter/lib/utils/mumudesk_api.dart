@@ -1,5 +1,25 @@
 import 'dart:convert';
 
+// A proxy or a restricted endpoint can also return 403. Only the account
+// service's explicit disabled response invalidates the local login.
+String? muMuSessionError(int statusCode, List<int> body) {
+  if (statusCode == 401) return '登录已过期，请重新登录';
+  if (statusCode != 403 && statusCode != 400) return null;
+  try {
+    final data = jsonDecode(utf8.decode(body));
+    if (data is! Map) return null;
+    if (statusCode == 400 && data['error'] == 'Invalid token') {
+      return '登录已过期，请重新登录';
+    }
+    if (statusCode == 403 && data['error'] == 'Account disabled') {
+      return '账号已被禁用，请联系管理员';
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
+
 Map<String, dynamic>? decodeMuMuDeskAddressBookData(dynamic data) {
   final decoded = data is String ? jsonDecode(data) : data;
   if (decoded == null) return null;

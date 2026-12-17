@@ -147,8 +147,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     gFFI.userModel.startAccountReporting();
     var synced = true;
     try {
-      await UserModel.updateOtherModels();
-      synced = gFFI.abModel.abPullError.value.isEmpty;
+      synced = await UserModel.updateOtherModels();
     } catch (_) {
       synced = false;
     }

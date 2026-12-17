@@ -11,6 +11,8 @@ import 'package:flutter_test/flutter_test.dart' hide isWindows;
 class _Binding extends Fake implements RustdeskImpl {
   final requests = <Map<String, dynamic>>[];
   String token = 'test-account-token';
+  String deviceId = 'MuMu01';
+  String heartbeatBody = '{}';
   int sysinfoStatus = 200;
   int heartbeatStatus = 200;
   Completer<void>? pendingSysinfo;
@@ -25,7 +27,7 @@ class _Binding extends Fake implements RustdeskImpl {
   Future<String> mainGetApiServer({dynamic hint}) async => 'https://example.com';
 
   @override
-  Future<String> mainGetMyId({dynamic hint}) async => 'MuMu01';
+  Future<String> mainGetMyId({dynamic hint}) async => deviceId;
 
   @override
   Future<String> mainGetUuid({dynamic hint}) async => 'dGVzdC11dWlk';
@@ -65,7 +67,7 @@ class _Binding extends Fake implements RustdeskImpl {
       {required String url, dynamic hint}) async {
     final sysinfo = url.endsWith('/sysinfo');
     return jsonEncode({
-      'body': sysinfo ? 'SYSINFO_UPDATED' : '{}',
+      'body': sysinfo ? 'SYSINFO_UPDATED' : heartbeatBody,
       'headers': {},
       'status_code': sysinfo ? sysinfoStatus : heartbeatStatus,
     });
@@ -138,6 +140,36 @@ void main() {
         hasLength(3));
     expect(unauthorized, 0);
     reporter.stop();
+  }, skip: !isWindows);
+
+  testWidgets('A renamed ID reports its own system info on the next heartbeat',
+      (tester) async {
+    binding.sysinfoStatus = 503;
+    reporter.start();
+    await tester.pump();
+    binding.deviceId = 'MuMu02';
+    binding.sysinfoStatus = 200;
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pump(const Duration(seconds: 15));
+    final requests = binding.requests.skip(2);
+    expect(requests.map((r) => r['path']),
+        ['/api/sysinfo', '/api/heartbeat', '/api/heartbeat']);
+    expect(requests.every((r) => r['body']['id'] == 'MuMu02'), isTrue);
+    reporter.stop();
+  }, skip: !isWindows);
+
+  testWidgets('Only a confirmed disabled account stops reporting on 403',
+      (tester) async {
+    binding.heartbeatStatus = 403;
+    binding.heartbeatBody = '<html>Forbidden</html>';
+    reporter.start();
+    await tester.pump();
+    expect(unauthorized, 0);
+    binding.heartbeatBody = '{"error":"Account disabled"}';
+    await tester.pump(const Duration(seconds: 15));
+    expect(unauthorized, 1);
+    await tester.pump(const Duration(seconds: 15));
+    expect(binding.requests, hasLength(3));
   }, skip: !isWindows);
 
   testWidgets('HTTP 401 stops reports and clears account through its callback',

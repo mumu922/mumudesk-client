@@ -6,14 +6,15 @@ import 'package:flutter/foundation.dart';
 import '../common.dart';
 import '../models/platform_model.dart';
 import 'http_service.dart' as http;
+import 'mumudesk_api.dart';
 
 class MuMuDeskAccountReporter {
   final Future<void> Function() onUnauthorized;
   Timer? _timer;
   bool _enabled = false;
   bool _inFlight = false;
-  String? _sysinfoId;
-  DateTime? _lastSysinfoAttempt;
+  String? _lastSysinfoId;
+  DateTime? _retrySysinfoAfter;
 
   MuMuDeskAccountReporter(this.onUnauthorized);
 
@@ -27,8 +28,8 @@ class MuMuDeskAccountReporter {
     _enabled = false;
     _timer?.cancel();
     _timer = null;
-    _sysinfoId = null;
-    _lastSysinfoAttempt = null;
+    _lastSysinfoId = null;
+    _retrySysinfoAfter = null;
   }
 
   bool _isCurrent(String token) =>
@@ -46,8 +47,7 @@ class MuMuDeskAccountReporter {
         },
         body: jsonEncode(body));
     if (!_isCurrent(token)) return null;
-    if (response.statusCode == 401) {
-      debugPrint('MuMuDesk $endpoint: HTTP 401，账号认证已失效');
+    if (muMuSessionError(response.statusCode, response.bodyBytes) != null) {
       stop();
       await onUnauthorized();
       return null;
@@ -73,11 +73,11 @@ class MuMuDeskAccountReporter {
       final version = await bind.mainGetVersion();
       if (!_isCurrent(token) || id.isEmpty || uuid.isEmpty) return;
       final now = DateTime.now();
-      if (_sysinfoId != id &&
-          (_lastSysinfoAttempt == null ||
-              now.difference(_lastSysinfoAttempt!) >=
-                  const Duration(seconds: 120))) {
-        _lastSysinfoAttempt = now;
+      // A retry delay belongs to the ID that failed, never to a new ID.
+      final retry = _retrySysinfoAfter;
+      if (_lastSysinfoId != id || (retry != null && !now.isBefore(retry))) {
+        _lastSysinfoId = id;
+        _retrySysinfoAfter = now.add(const Duration(seconds: 120));
         try {
           final info = jsonDecode(
               await bind.mainGetCommon(key: 'mumudesk-account-sysinfo'));
@@ -87,7 +87,7 @@ class MuMuDeskAccountReporter {
           if (response == null) return;
           if (response.statusCode == 200 &&
               decode_http_response(response).trim() == 'SYSINFO_UPDATED') {
-            _sysinfoId = id;
+            _retrySysinfoAfter = null;
           } else if (response.statusCode == 200) {
             debugPrint('MuMuDesk sysinfo: 服务器未确认系统信息更新');
           }
