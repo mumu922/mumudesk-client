@@ -183,6 +183,22 @@ jobs:
               $graphics = [Drawing.Graphics]::FromImage($bitmap)
               $source = [Drawing.Bitmap]::new(5,5)
               $sourceGraphics = [Drawing.Graphics]::FromImage($source)
+              $form.BackColor=[Drawing.Color]::FromArgb(240,20,211)
+              $form.Refresh()
+              $probeCounts = @()
+              foreach ($side in 'left','right','left') {
+                $mouseX = if ($side -eq 'left') { $rect.Left+24 } else { $rect.Right-24 }
+                [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($mouseX,$rect.Top+[int]($height/2))
+                for ($turn=0; $turn -lt 12; $turn++) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+                $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size)
+                $pixels=0
+                for ($iy=64; $iy -lt $height; $iy+=8) { for ($ix=0; $ix -lt $w; $ix+=8) {
+                  $pixel=$bitmap.GetPixel($ix,$iy)
+                  if ($pixel.R -gt 175 -and $pixel.B -gt 155 -and $pixel.G -lt 85) { $pixels++ }
+                }}
+                $probeCounts += $pixels
+                Write-Host "Geometry side=$side viewerPink=$pixels"
+              }
               foreach ($pink in $true,$false,$true) {
                 $form.BackColor=if($pink){[Drawing.Color]::FromArgb(240,20,211)}else{[Drawing.Color]::FromArgb(12,220,42)}
                 $form.Refresh()
@@ -245,7 +261,7 @@ jobs:
                 $transitions++
               }
               $report.rendered = $transitions -eq 3
-              @{appCommit='ce13dd38c';viewerWidth=$w;viewerHeight=$height;sampleX=$x;sampleY=$y;sampleSize=96;step=8;measurements=$measurements} | ConvertTo-Json -Depth 4 | Set-Content test-evidence/render.json
+              @{appCommit='ce13dd38c';view=$env:VIEW_MODE;leftRightLeft=$probeCounts;viewerWidth=$w;viewerHeight=$height;sampleX=$x;sampleY=$y;sampleSize=96;step=8;measurements=$measurements} | ConvertTo-Json -Depth 4 | Set-Content test-evidence/render.json
             } finally { if ($sourceGraphics) { $sourceGraphics.Dispose() }; if ($source) { $source.Dispose() }; if ($graphics) { $graphics.Dispose() }; if ($bitmap) { $bitmap.Dispose() }; $form.Dispose() }
           } finally {
             Show-ConnectionCounts 'after connection'
