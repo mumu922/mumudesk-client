@@ -1,0 +1,33 @@
+name: Offline Windows package 23
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    env:
+      VERSION: '1.0.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: mumudesk-windows-x86_64
+          run-id: 50129233260
+          github-token: ${{ github.token }}
+          path: release
+      - shell: pwsh
+        run: |
+          foreach ($type in 'install', 'portable') {
+            $file = "./release/MuMuDesk-1.0.0-windows-x86_64-$type.exe"
+            if ((Get-FileHash $file).Hash -ne '7B80546536892B280C1673D13FE7D250EA6AC6B2DE56AB7A7EBF947A6FB2EFC1') { throw 'Wrong binary' }
+          }
+          ./scripts/mumudesk-smoke.ps1 -Installer ./release/MuMuDesk-1.0.0-windows-x86_64-install.exe -Portable ./release/MuMuDesk-1.0.0-windows-x86_64-portable.exe
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: mumudesk-windows-evidence
+          path: test-evidence

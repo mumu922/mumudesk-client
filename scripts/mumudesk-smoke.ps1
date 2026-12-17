@@ -59,12 +59,16 @@ try {
 
     $portableProcess = Start-Process -FilePath $portablePath -WindowStyle Hidden -PassThru
     $deadline = (Get-Date).AddSeconds(60)
+    $expectedPath = [IO.Path]::GetFullPath($extractedPath)
     do {
         Start-Sleep -Seconds 2
-        $appProcess = Get-Process -Name MuMuDesk -ErrorAction SilentlyContinue | Select-Object -First 1
+        $appProcess = Get-Process -Name MuMuDesk -ErrorAction SilentlyContinue | Where-Object {
+            $actualPath = $_.Path
+            Write-Host "Portable path '$actualPath', expected '$expectedPath'"
+            $actualPath -eq $expectedPath
+        } | Select-Object -First 1
     } until ($appProcess -or (Get-Date) -gt $deadline)
-    if (!$appProcess) { throw 'Portable application did not start' }
-    if ($appProcess.Path -ne [IO.Path]::GetFullPath($extractedPath)) { throw 'Unexpected portable executable path' }
+    if (!$appProcess) { throw 'Portable application did not start at the expected path' }
     $report.portableStarted = $true
     Get-Process -Name MuMuDesk -ErrorAction SilentlyContinue | Stop-Process -Force
     if (!$portableProcess.HasExited) { Stop-Process -Id $portableProcess.Id -Force -ErrorAction SilentlyContinue }
