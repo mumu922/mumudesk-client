@@ -7,6 +7,8 @@ Compatible with the endpoints the MuMuDesk client already uses:
   POST /api/logout
   POST /api/ab/get
   POST /api/ab
+  POST /api/ab/groups/get
+  POST /api/ab/groups
   POST /api/ab/vault/get
   POST /api/ab/vault
   POST /api/client/register/send_code
@@ -96,6 +98,8 @@ class Api:
             ("POST", r"/api/logout", self.logout),
             ("POST", r"/api/ab/get", self.ab_get),
             ("POST", r"/api/ab", self.ab_set),
+            ("POST", r"/api/ab/groups/get", self.groups_get),
+            ("POST", r"/api/ab/groups", self.groups_set),
             ("POST", r"/api/ab/vault/get", self.vault_get),
             ("POST", r"/api/ab/vault", self.vault_set),
             ("POST", r"/api/sysinfo", self.sysinfo),
@@ -504,11 +508,17 @@ class Api:
                     " ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
                     (user["id"], data, now),
                 )
-            # Remove ciphertext in the same transaction, including deletions by older clients.
+            # Older clients only write the book. Remove stale assignments and ciphertext atomically.
             vault = self._vault_for(conn, user["id"])
+            grouping = self._groups_for(conn, user["id"])
+            ids = self._book_ids(data) if vault or grouping["groups"] else set()
+            if grouping["groups"]:
+                groups = {name: [peer for peer in peers if peer in ids]
+                          for name, peers in grouping["groups"].items()}
+                if groups != grouping["groups"]:
+                    self._write_groups(conn, user["id"], grouping["revision"] + 1, groups)
             if vault:
                 entries = vault["vault"]["entries"]
-                ids = self._book_ids(data)
                 if entries.keys() - ids:
                     vault["vault"]["entries"] = {key: value for key, value in entries.items() if key in ids}
                     self._write_vault(conn, user["id"], vault["vault"])
@@ -522,6 +532,63 @@ class Api:
     @staticmethod
     def _book_ids(data: Optional[str]) -> set[str]:
         return {peer["id"] for peer in json.loads(data)["peers"]} if data else set()
+
+    @staticmethod
+    def _groups_for(conn, user_id: int) -> Dict[str, Any]:
+        row = conn.execute(
+            "SELECT revision, data FROM address_book_groups WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        if not row:
+            return {"revision": 0, "groups": {}}
+        return {"revision": row["revision"], "groups": json.loads(row["data"])}
+
+    @staticmethod
+    def _write_groups(conn, user_id: int, revision: int, groups: Dict[str, List[str]]) -> None:
+        conn.execute(
+            "INSERT INTO address_book_groups(user_id, revision, data) VALUES(?,?,?)"
+            " ON CONFLICT(user_id) DO UPDATE SET revision = excluded.revision, data = excluded.data",
+            (user_id, revision, json.dumps(groups, ensure_ascii=False, separators=(",", ":"))),
+        )
+
+    def groups_get(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            user_id = self._auth(conn, req)["id"]
+            return json_response(self._groups_for(conn, user_id))
+        finally:
+            conn.close()
+
+    def groups_set(self, req: Request) -> Response:
+        body = self._json(req)
+        conn = self._db()
+        try:
+            user_id = self._auth(conn, req)["id"]
+            revision = body.get("revision")
+            groups = body.get("groups")
+            if (set(body) != {"revision", "groups"} or type(revision) is not int or revision < 0
+                    or not isinstance(groups, dict)):
+                raise ApiError(400, "分组数据或版本格式错误")
+            names = {"全部设备", "未分组"}
+            assigned = set()
+            for name, peers in groups.items():
+                if (not 1 <= len(name) <= 32 or name.strip() != name or name.lower() in names
+                        or re.search(r"^\ufeff|\ufeff$|[\ud800-\udfff]", name) or not isinstance(peers, list)):
+                    raise ApiError(400, "分组名称或设备列表格式错误")
+                names.add(name.lower())
+                for peer in peers:
+                    if not isinstance(peer, str) or not peer or peer in assigned:
+                        raise ApiError(400, "分组设备格式错误或重复分配")
+                    assigned.add(peer)
+            conn.execute("BEGIN IMMEDIATE")
+            if revision != self._groups_for(conn, user_id)["revision"]:
+                raise ApiError(409, "其他设备已更新分组，请刷新后重试")
+            if assigned - self._book_ids(self._book_for(conn, user_id)):
+                raise ApiError(409, "地址簿已更改，请刷新后重试")
+            self._write_groups(conn, user_id, revision + 1, groups)
+            conn.commit()
+            return json_response({"revision": revision + 1, "groups": groups})
+        finally:
+            conn.close()
 
     @staticmethod
     def _vault_for(conn, user_id: int) -> Optional[Dict[str, Any]]:

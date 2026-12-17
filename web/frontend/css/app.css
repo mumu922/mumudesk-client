@@ -1217,6 +1217,17 @@ select.input {
 
 /* ------------------------------------------------------------------ address book */
 
+.ab-group.input {
+  max-width: min(100%, 210px);
+  min-width: 0;
+  height: 34px;
+  text-overflow: ellipsis;
+}
+
+.peer-foot .ab-group {
+  max-width: 55%;
+}
+
 .peer-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));

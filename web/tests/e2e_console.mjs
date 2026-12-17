@@ -439,6 +439,26 @@ async function main() {
     check(abCheck.status === 200 && abCheck.peers.includes('123456789:公司电脑') && abCheck.peers.includes('556677889:家里的台式机'),
       `地址簿通过 /api/ab/get 可被客户端读取 (${abCheck.peers.join(', ')})`);
 
+    await page.clickByText('新建分组');
+    await page.typeInto('#ab-group-name', '工作');
+    await page.clickByText('保存分组');
+    await page.waitFor("document.querySelector('#ab-group-filter')?.textContent.includes('工作')", 'group created');
+    await page.typeInto('.peer-card .ab-group', '工作');
+    await page.waitFor("document.querySelector('.peer-card .ab-group')?.value === '工作'", 'peer moved');
+    await page.typeInto('#ab-group-filter', '工作');
+    check(await page.evaluate("document.querySelectorAll('.peer-card').length === 1 && document.querySelector('.peer-name').textContent === '公司电脑'"), '分组只显示已移入的设备');
+    await page.clickByText('重命名分组');
+    await page.typeInto('#ab-group-name', '办公');
+    await page.clickByText('保存分组');
+    await page.waitFor("document.querySelector('#ab-group-filter')?.value === '办公'", 'group renamed');
+    await page.navigate(`${BASE}/ab`);
+    await page.waitFor("document.querySelectorAll('.peer-card').length === 2", 'groups after reload');
+    check(await page.evaluate("document.querySelector('.peer-card .ab-group').value === '办公'"), '重命名分组并刷新后保留设备归属');
+    await page.typeInto('.peer-card .ab-group', '未分组');
+    await page.waitFor("document.querySelector('.peer-card .ab-group')?.value === '未分组'", 'peer unassigned');
+    await page.typeInto('.peer-card:last-child .ab-group', '办公');
+    await page.waitFor("document.querySelector('.peer-card:last-child .ab-group')?.value === '办公'", 'second peer moved');
+
     // Delete second device through the confirmation dialog
     const deleteClicked = await page.evaluate(`(() => {
       const cards = [...document.querySelectorAll('.peer-card')];
@@ -463,6 +483,25 @@ async function main() {
       return (data && data.peers || []).map((p) => p.id);
     })()`);
     check(abCheck2.length === 1 && abCheck2[0] === '123456789', '删除地址簿设备后服务端仅保留 1 台设备');
+    await page.typeInto('.peer-card .ab-group', '办公');
+    await page.waitFor("document.querySelector('.peer-card .ab-group')?.value === '办公'", 'move after peer deletion');
+    await page.typeInto('#ab-group-filter', '办公');
+    await page.clickByText('删除分组');
+    await page.click('.modal .btn-danger-solid');
+    await page.waitFor("document.querySelector('#ab-group-filter')?.options.length === 2", 'group removed');
+    check(await page.evaluate("document.querySelector('.peer-card .ab-group').value === '未分组'"), '删除分组保留原设备并恢复未分组');
+    const otherWrite = await page.evaluate(`(async () => {
+      const { api } = await import('/js/api.js');
+      const { revision } = await api('POST', '/api/ab/groups/get', {});
+      const saved = await api('POST', '/api/ab/groups', { revision, groups: { '另一端': ['123456789'] } });
+      return saved.revision === revision + 1;
+    })()`);
+    check(otherWrite, '另一端已先行修改分组');
+    await page.clickByText('新建分组');
+    await page.typeInto('#ab-group-name', '过期写入');
+    await page.clickByText('保存分组');
+    await page.waitFor("document.querySelector('.peer-card .ab-group')?.value === '另一端'", 'group conflict refresh');
+    check(!(await page.textOf('#ab-group-filter')).includes('过期写入'), '分组冲突时自动重读并保留另一端的修改');
 
     // 7) Account page: profile, invite code, password change
     const userList1 = await apiCall('GET', '/api/admin/users', undefined, adminToken);

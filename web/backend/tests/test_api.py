@@ -578,6 +578,42 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(self.srv.call("POST", path, {**after, "vault": None}, token)[0], 200)
         self.assertEqual(self.srv.call("POST", path + "/get", {}, token)[1], empty)
 
+    def test_10_group_sync_and_legacy_address_book_deletion(self):
+        admin = self.login_admin()
+        account = {"email": "groups@gmail.com", "password": "GroupsTest12345", "is_admin": False}
+        self.assertEqual(self.srv.call("POST", "/api/admin/users", account, admin)[0], 201)
+        _, auth, _ = self.srv.call("POST", "/api/login", {
+            "username": account["email"], "password": account["password"], "type": "account",
+        })
+        token = auth["access_token"]
+        path = "/api/ab/groups"
+        empty = {"revision": 0, "groups": {}}
+        self.assertEqual(self.srv.call("POST", path + "/get", {})[0], 401)
+        self.assertEqual(self.srv.call("POST", path, empty)[0], 401)
+        self.assertEqual(self.srv.call("POST", path + "/get", {}, token)[1], empty)
+        peers = [{"id": "desk01"}, {"id": "desk02"}]
+        self.assertEqual(self.srv.call("POST", "/api/ab", {"data": {"peers": peers}}, token)[0], 200)
+        for invalid in ({"未分组": []}, {"组" * 33: []}, {"A": [], "a": []}, {" A": []},
+                        {"A": [1]}, {"A": ["desk01"], "B": ["desk01"]}):
+            self.assertEqual(self.srv.call("POST", path, {**empty, "groups": invalid}, token)[0], 400)
+        groups = {"工作": ["desk01"], "家": ["desk02"]}
+        initial = {"revision": 0, "groups": groups}
+        self.assertEqual(self.srv.call("POST", path, initial, admin)[0], 409)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            writes = list(pool.map(lambda _: self.srv.call("POST", path, initial, token), range(2)))
+        self.assertEqual(sorted(result[0] for result in writes), [200, 409])
+        saved = {"revision": 1, "groups": groups}
+        self.assertEqual(next(data for status, data, _ in writes if status == 200), saved)
+        self.assertEqual(self.srv.call("POST", path + "/get", {}, admin)[1], empty)
+        peers[1]["alias"] = "新备注"
+        self.assertEqual(self.srv.call("POST", "/api/ab", {"data": {"peers": peers}}, token)[0], 200)
+        self.assertEqual(self.srv.call("POST", path + "/get", {}, token)[1], saved)
+        self.assertEqual(self.srv.call("POST", "/api/ab", {"data": {"peers": peers[1:]}}, token)[0], 200)
+        self.assertEqual(self.srv.call("POST", path + "/get", {}, token)[1],
+                         {"revision": 2, "groups": {"工作": [], "家": ["desk02"]}})
+        self.assertEqual(self.srv.call("POST", path, {"revision": 1, "groups": {}}, token)[0], 409)
+        self.assertEqual(self.srv.call("POST", path, {"revision": 2, "groups": groups}, token)[0], 409)
+
 
 class PasswordAndTurnstileTest(unittest.TestCase):
     def test_hash_roundtrip(self):

@@ -2,6 +2,26 @@ import 'package:flutter_hbb/models/mumudesk_groups.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('first group sync keeps empty groups and the full local copy', () {
+    final local = MuMuGroups.decode('{"工作":["abc123"],"家":["def456"]}');
+    final imported = local.forBook({'def456'});
+    expect(imported.encode(), '{"工作":[],"家":["def456"]}');
+    expect(local.groupOf('abc123'), '工作');
+  });
+
+  test('group writes require the next revision and matching membership', () {
+    final groups = MuMuGroups.decode('{"家":["deviceA"]}');
+    final result = MuMuGroupSnapshot.decode(
+        '{"revision":2,"groups":{"家":["deviceA"]}}');
+    expect(result.confirms(1, groups), isTrue);
+    expect(result.confirms(2, groups), isFalse);
+    groups.move('deviceA', MuMuGroups.unassigned);
+    expect(result.confirms(1, groups), isFalse);
+    for (final invalid in ['{}', '{"revision":0,"groups":{"家":[]}}']) {
+      expect(() => MuMuGroupSnapshot.decode(invalid), throwsFormatException);
+    }
+  });
+
   test('personal groups retain empty folders and move devices on rename', () {
     final groups = MuMuGroups.decode('')
       ..rename(null, ' 工作室 ')

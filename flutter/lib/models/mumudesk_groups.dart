@@ -2,8 +2,7 @@ import 'dart:convert';
 
 import 'package:uuid/uuid.dart';
 
-/// Personal folders live only in the current user's Windows Flutter settings.
-/// The legacy address-book payload still contains only device IDs and aliases.
+/// Keep personal folders separate from the legacy ID and alias payload.
 class MuMuGroups {
   static const all = '全部设备';
   static const unassigned = '未分组';
@@ -52,6 +51,12 @@ class MuMuGroups {
 
   String groupOf(String id) => _devices[id] ?? unassigned;
 
+  MuMuGroups forBook(Set<String> ids) {
+    final copy = MuMuGroups.decode(encode());
+    copy._devices.removeWhere((id, _) => !ids.contains(id));
+    return copy;
+  }
+
   void rename(String? current, String name) {
     name = name.trim();
     final error = validate(name, replacing: current);
@@ -85,4 +90,27 @@ class MuMuGroups {
     _devices.forEach((id, name) => entries[name]!.add(id));
     return jsonEncode(entries);
   }
+}
+
+class MuMuGroupSnapshot {
+  final int revision;
+  final MuMuGroups groups;
+
+  MuMuGroupSnapshot._(this.revision, this.groups);
+
+  factory MuMuGroupSnapshot.decode(String raw) {
+    final data = jsonDecode(raw);
+    if (data is! Map || data['revision'] is! int || data['groups'] is! Map) {
+      throw const FormatException('无法确认分组版本');
+    }
+    final int revision = data['revision'];
+    final groups = MuMuGroups.decode(jsonEncode(data['groups']));
+    if (revision < 0 || (revision == 0 && groups.names.isNotEmpty)) {
+      throw const FormatException('分组版本无效');
+    }
+    return MuMuGroupSnapshot._(revision, groups);
+  }
+
+  bool confirms(int previous, MuMuGroups expected) =>
+      revision == previous + 1 && groups.encode() == expected.encode();
 }

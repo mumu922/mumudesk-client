@@ -1127,6 +1127,10 @@ async function renderAddressBook(root) {
 
   let ab = { tags: [], peers: [], tag_colors: '{}' };
   let bookTag = null;
+  const all = '全部设备';
+  const unassigned = '未分组';
+  let filter = all;
+  let grouping = null;
   const strongTag = /^"[^"\r\n]+"$/;
   let loaded = false;
   let cancelled = false;
@@ -1134,10 +1138,127 @@ async function renderAddressBook(root) {
     cancelled = true;
   });
 
+  async function loadGroups() {
+    grouping = null;
+    try {
+      const data = await api('POST', '/api/ab/groups/get', {});
+      if (cancelled) return;
+      if (!Number.isSafeInteger(data?.revision) || data.revision < 0 || !data.groups ||
+          typeof data.groups !== 'object' || Array.isArray(data.groups) ||
+          !Object.values(data.groups).every((ids) => Array.isArray(ids) && ids.every((id) => typeof id === 'string'))) {
+        throw new Error('分组数据格式错误');
+      }
+      grouping = data;
+    } catch (err) {
+      if (!cancelled && err.status !== 404 && err.status !== 401) toast('分组读取失败，请刷新后重试', 'error');
+    }
+    if (!grouping || (filter !== unassigned && !Object.hasOwn(grouping.groups, filter))) filter = all;
+  }
+
+  async function saveGroups(groups, selected = filter) {
+    if (cancelled || !grouping || body.inert) return;
+    body.inert = addBtn.disabled = true;
+    const { revision } = grouping;
+    try {
+      const result = await api('POST', '/api/ab/groups', { revision, groups });
+      if (cancelled) return;
+      if (result?.revision !== revision + 1 || !result.groups || Array.isArray(result.groups) ||
+          Object.keys(result.groups).length !== Object.keys(groups).length ||
+          !Object.keys(groups).every((key) => JSON.stringify(result.groups[key]) === JSON.stringify(groups[key]))) {
+        throw new Error('无法确认分组保存结果，请刷新后核对');
+      }
+      grouping = result;
+      filter = selected;
+      renderList();
+      toast('分组已保存');
+    } catch (err) {
+      if (cancelled) return;
+      if (err.status === 409) {
+        toast('其他设备已修改分组，正在刷新，请核对后重试', 'info');
+        await load();
+      } else if (err.status !== 401) toast(errText(err), 'error');
+    } finally {
+      body.inert = addBtn.disabled = false;
+    }
+  }
+
+  function editGroup(previous) {
+    const input = h('input', { class: 'input', id: 'ab-group-name', value: previous || '', placeholder: '输入 1–32 个字符的分组名', 'aria-label': '分组名称' });
+    const error = h('div', { class: 'alert alert-error', hidden: true });
+    const submit = h('button', { class: 'btn btn-primary', type: 'button', onclick: () => {
+      if (cancelled || !grouping) return;
+      const name = input.value.trim();
+      const names = Object.keys(grouping.groups);
+      if (!name || [...name].length > 32 || [all, unassigned].includes(name)) {
+        return showAlert(error, '请使用 1–32 个字符，不能使用“全部设备”或“未分组”');
+      }
+      if (names.some((n) => n !== previous && n.toLowerCase() === name.toLowerCase())) {
+        return showAlert(error, '已存在同名分组');
+      }
+      modal.close();
+      if (previous === name) return;
+      const groups = { ...grouping.groups, [name]: previous ? grouping.groups[previous] : [] };
+      if (previous) delete groups[previous];
+      saveGroups(groups, previous ? name : filter);
+    } }, '保存分组');
+    const modal = openModal({
+      title: previous ? '重命名分组' : '新建分组', icon: previous ? 'edit' : 'plus',
+      body: h('div', { class: 'modal-form' }, error, input), footer: [submit],
+    });
+    input.addEventListener('keydown', (e) => { if (!e.isComposing && e.key === 'Enter') submit.click(); });
+    input.focus();
+  }
+
+  async function deleteGroup() {
+    const name = filter;
+    if (!await confirmDialog({ title: '删除分组', message: `删除“${name}”后，组内设备将移到未分组。确定删除吗？`, confirmText: '删除分组', danger: true })) return;
+    const groups = { ...grouping.groups };
+    delete groups[name];
+    await saveGroups(groups, all);
+  }
+
+  function groupSelect(peerId, current) {
+    const options = peerId ? [unassigned] : [all, unassigned];
+    options.push(...Object.keys(grouping.groups));
+    return h('select', {
+      class: 'input ab-group', id: peerId ? null : 'ab-group-filter',
+      'aria-label': peerId ? '移动设备到分组' : '筛选分组',
+      onclick: (event) => event.stopPropagation(), onkeydown: (event) => event.stopPropagation(),
+      onchange: (event) => {
+        const name = event.target.value;
+        if (!peerId) {
+          filter = name;
+          renderList();
+          return;
+        }
+        event.target.value = current;
+        const groups = cloneJson(grouping.groups);
+        if (current !== unassigned) groups[current] = groups[current].filter((id) => id !== peerId);
+        if (name !== unassigned) groups[name].push(peerId);
+        saveGroups(groups);
+      },
+    }, options.map((name) => h('option', { value: name, selected: current === name }, name)));
+  }
+
   function renderList() {
     const peers = Array.isArray(ab.peers) ? ab.peers : [];
+    const membership = new Map();
+    const toolbar = h('div', { class: 'toolbar' });
+    if (grouping) {
+      for (const [name, ids] of Object.entries(grouping.groups)) {
+        for (const id of ids) membership.set(id, name);
+      }
+      toolbar.append(groupSelect(null, filter),
+        h('button', { class: 'btn btn-outline btn-sm', onclick: () => editGroup() }, '新建分组'));
+      if (Object.hasOwn(grouping.groups, filter)) {
+        toolbar.append(h('button', { class: 'btn btn-outline btn-sm', onclick: () => editGroup(filter) }, '重命名分组'),
+          h('button', { class: 'btn btn-danger btn-sm', onclick: deleteGroup }, '删除分组'));
+      }
+    }
+    const groupOf = (peer) => membership.get(peer.id) || unassigned;
+    const visible = filter === all ? peers : peers.filter((peer) => groupOf(peer) === filter);
     if (!peers.length) {
-      body.replaceChildren(h('div', { class: 'card empty-state' },
+      body.replaceChildren(toolbar, h('div', { class: 'card empty-state' },
         h('div', { class: 'empty-icon' }, icon('book', 30)),
         h('h3', { class: 'empty-title' }, '地址簿里还没有设备'),
         h('p', { class: 'empty-text' }, '添加常用电脑的沐木远控 ID 和备注名称，之后在客户端和这里都能快速找到并连接。'),
@@ -1146,20 +1267,25 @@ async function renderAddressBook(root) {
       return;
     }
     body.replaceChildren(
+      toolbar,
       h('div', { class: 'chip-row' },
-        h('span', { class: 'stat-chip' }, icon('book', 13), '共 ', h('strong', {}, String(peers.length)), ' 台设备'),
+        h('span', { class: 'stat-chip' }, icon('book', 13), '共 ', h('strong', {}, String(visible.length)), ' 台设备'),
       ),
-      h('div', { class: 'peer-grid' }, peers.map(peerCard)),
+      visible.length ? h('div', { class: 'peer-grid' }, visible.map((peer) => peerCard(peer, groupOf(peer))))
+        : h('div', { class: 'card empty-state' }, '此分组没有设备，请在全部设备中移动设备。'),
     );
   }
 
   async function load() {
+    loaded = false;
     body.replaceChildren(loadingBlock('正在加载地址簿…'));
     try {
       const { data, etag } = await api('POST', '/api/ab/get', {}, { withETag: true });
       if (cancelled) return;
       ab = parseAbResponse(data);
       bookTag = etag;
+      await loadGroups();
+      if (cancelled) return;
       loaded = true;
       renderList();
     } catch (err) {
@@ -1181,12 +1307,20 @@ async function renderAddressBook(root) {
       throw new Error('无法确认地址簿保存结果，请刷新后核对');
     }
     bookTag = etag;
+    const removed = nextAb.peers.length < ab.peers.length;
     ab = nextAb;
+    if (removed && grouping) {
+      body.inert = addBtn.disabled = true;
+      await loadGroups();
+      body.inert = addBtn.disabled = false;
+      if (cancelled) return;
+    }
+    if (!removed) filter = all;
     renderList();
     if (okMessage) toast(okMessage);
   }
 
-  function peerCard(peer) {
+  function peerCard(peer, group) {
     const id = String(peer.id || '');
     const name = peerName(peer);
     return h('article', {
@@ -1236,7 +1370,7 @@ async function renderAddressBook(root) {
         h('span', { class: 'id-mono' }, formatId(id)),
       ),
       h('div', { class: 'peer-foot' },
-        h('span', {}, '与客户端地址簿同步'),
+        grouping ? groupSelect(id, group) : h('span', {}, '与客户端地址簿同步'),
         h('span', { class: 'peer-foot-link' }, '连接说明 ', icon('chevronRight', 13)),
       ),
     );
