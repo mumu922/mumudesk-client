@@ -16,10 +16,6 @@ pub(crate) fn is_windows_client() -> bool {
         && config::APP_NAME.read().unwrap().as_str() == NAME
 }
 
-pub(crate) fn use_view_only_cursor_preference() -> bool {
-    is_windows_client()
-}
-
 pub fn init() {
     *config::APP_NAME.write().unwrap() = NAME.to_owned();
     *config::PROD_RENDEZVOUS_SERVER.write().unwrap() = SERVER.to_owned();

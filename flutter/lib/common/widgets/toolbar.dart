@@ -956,15 +956,18 @@ Future<List<TToggleMenu>> toolbarCursor(
   final pi = ffiModel.pi;
   final sessionId = ffi.sessionId;
 
+  final independentCursor = isWindows && appName == 'MuMuDesk';
+
   // show remote cursor
   if (pi.platform != kPeerPlatformAndroid &&
       !ffi.canvasModel.cursorEmbedded &&
       !pi.isWayland) {
     final state = ShowRemoteCursorState.find(id);
     final lockState = ShowRemoteCursorLockState.find(id);
-    final enabled = !ffiModel.viewOnly || (isWindows && appName == 'MuMuDesk');
+    final enabled = !ffiModel.viewOnly || independentCursor;
     final option = 'show-remote-cursor';
-    if (pi.currentDisplay == kAllDisplayValue ||
+    if (independentCursor ||
+        pi.currentDisplay == kAllDisplayValue ||
         bind.sessionIsMultiUiSession(sessionId: sessionId)) {
       lockState.value = false;
     }
@@ -998,8 +1001,8 @@ Future<List<TToggleMenu>> toolbarCursor(
     final showCursorLockState = ShowRemoteCursorLockState.find(id);
     final showCursorEnabled = bind.sessionGetToggleOptionSync(
         sessionId: sessionId, arg: showCursorOption);
-    showCursorLockState.value = value;
-    if (value && !showCursorEnabled) {
+    showCursorLockState.value = !independentCursor && value;
+    if (!independentCursor && value && !showCursorEnabled) {
       await bind.sessionToggleOption(
           sessionId: sessionId, value: showCursorOption);
       showCursorState.value = bind.sessionGetToggleOptionSync(
@@ -1014,8 +1017,8 @@ Future<List<TToggleMenu>> toolbarCursor(
           await bind.sessionToggleOption(sessionId: sessionId, value: option);
           value = bind.sessionGetToggleOptionSync(
               sessionId: sessionId, arg: option);
-          showCursorLockState.value = value;
-          if (!showCursorEnabled) {
+          showCursorLockState.value = !independentCursor && value;
+          if (!independentCursor && !showCursorEnabled) {
             await bind.sessionToggleOption(
                 sessionId: sessionId, value: showCursorOption);
             showCursorState.value = bind.sessionGetToggleOptionSync(

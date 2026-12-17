@@ -3253,6 +3253,17 @@ impl LoginConfigHandler {
         }
     }
 
+    // The peer sends cursor positions only when this wire flag is set. Following
+    // the active display must not change the local cursor painting preference.
+    fn request_cursor_positions(config: &PeerConfig, independent: bool) -> bool {
+        config.show_remote_cursor.v
+            || if independent {
+                config.follow_remote_cursor.v
+            } else {
+                config.view_only.v
+            }
+    }
+
     /// Toggle an option in the handler.
     ///
     /// # Arguments
@@ -3267,12 +3278,6 @@ impl LoginConfigHandler {
         let mut config = self.load_config();
         if name == "show-remote-cursor" {
             config.show_remote_cursor.v = !config.show_remote_cursor.v;
-            option.show_remote_cursor = (if config.show_remote_cursor.v {
-                BoolOption::Yes
-            } else {
-                BoolOption::No
-            })
-            .into();
         } else if name == "follow-remote-cursor" {
             config.follow_remote_cursor.v = !config.follow_remote_cursor.v;
             option.follow_remote_cursor = (if config.follow_remote_cursor.v {
@@ -3357,16 +3362,11 @@ impl LoginConfigHandler {
             if config.view_only.v {
                 option.disable_keyboard = f(true);
                 option.disable_clipboard = f(true);
-                option.show_remote_cursor = f(
-                    !crate::mumudesk::use_view_only_cursor_preference()
-                        || config.show_remote_cursor.v,
-                );
                 option.enable_file_transfer = f(false);
                 option.lock_after_session_end = f(false);
             } else {
                 option.disable_keyboard = f(false);
                 option.disable_clipboard = f(self.get_toggle_option("disable-clipboard"));
-                option.show_remote_cursor = f(self.get_toggle_option("show-remote-cursor"));
                 option.enable_file_transfer = f(self.config.enable_file_copy_paste.v);
                 option.lock_after_session_end = f(self.config.lock_after_session_end.v);
                 if config.show_my_cursor.v {
@@ -3400,6 +3400,23 @@ impl LoginConfigHandler {
         #[cfg(feature = "unix-file-copy-paste")]
         if option.enable_file_transfer.enum_value() == Ok(BoolOption::No) {
             crate::clipboard::try_empty_clipboard_files(crate::clipboard::ClipboardSide::Client, 0);
+        }
+
+        let independent = crate::mumudesk::is_windows_client();
+        if matches!(name.as_str(), "show-remote-cursor" | "view-only")
+            || (independent && name == "follow-remote-cursor")
+        {
+            let request = if !independent && name == "show-remote-cursor" {
+                config.show_remote_cursor.v
+            } else {
+                Self::request_cursor_positions(&config, independent)
+            };
+            option.show_remote_cursor = if request {
+                BoolOption::Yes
+            } else {
+                BoolOption::No
+            }
+            .into();
         }
 
         if !name.contains("block-input") {
@@ -3487,9 +3504,7 @@ impl LoginConfigHandler {
         if view_only {
             msg.disable_keyboard = BoolOption::Yes.into();
         }
-        if (view_only && !crate::mumudesk::use_view_only_cursor_preference())
-            || self.get_toggle_option("show-remote-cursor")
-        {
+        if Self::request_cursor_positions(&self.config, crate::mumudesk::is_windows_client()) {
             msg.show_remote_cursor = BoolOption::Yes.into();
         }
         if view_only && self.get_toggle_option("show-my-cursor") {
@@ -5350,6 +5365,7 @@ mod mumudesk_cursor_tests {
         let mut login = LoginConfigHandler::default();
         login.id = format!("cursor-test-{}", Uuid::new_v4());
         login.config.show_remote_cursor.v = false;
+        login.config.follow_remote_cursor.v = false;
         login.config.view_only.v = false;
         let old_name = std::mem::replace(
             &mut *config::APP_NAME.write().unwrap(),
@@ -5358,6 +5374,10 @@ mod mumudesk_cursor_tests {
         login.config.store(&login.id);
         let hidden = login.toggle_option("view-only".to_owned());
         let initial_hidden = login.get_option_message(false);
+        let follow = login.toggle_option("follow-remote-cursor".to_owned());
+        let initial_follow = login.get_option_message(false);
+        let stays_hidden = !login.get_toggle_option("show-remote-cursor");
+        let unfollow = login.toggle_option("follow-remote-cursor".to_owned());
         let shown = login.toggle_option("show-remote-cursor".to_owned());
         let initial_shown = login.get_option_message(false);
         PeerConfig::remove(&login.id);
@@ -5365,6 +5385,19 @@ mod mumudesk_cursor_tests {
 
         let hidden = hidden.unwrap();
         let shown = shown.unwrap();
+        assert!(stays_hidden);
+        assert_eq!(
+            follow.unwrap().misc().option().show_remote_cursor.enum_value(),
+            Ok(BoolOption::Yes)
+        );
+        assert_eq!(
+            initial_follow.unwrap().show_remote_cursor.enum_value(),
+            Ok(BoolOption::Yes)
+        );
+        assert_eq!(
+            unfollow.unwrap().misc().option().show_remote_cursor.enum_value(),
+            Ok(BoolOption::No)
+        );
         assert_eq!(
             hidden.misc().option().show_remote_cursor.enum_value(),
             Ok(BoolOption::No)

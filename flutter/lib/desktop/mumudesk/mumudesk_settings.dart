@@ -1738,7 +1738,7 @@ class _DisplayTabState extends State<_DisplayTab> {
           _displayDefault(
               kOptionShowRemoteCursor, '显示被控端鼠标', '默认隐藏。连接后也可在工具栏随时切换。'),
           _displayDefault(
-              kOptionFollowRemoteCursor, '跟随被控端鼠标', '在多屏会话中跟随鼠标所在的屏幕。'),
+              kOptionFollowRemoteCursor, '跟随被控端鼠标', '多屏会话自动切屏，保持上方的鼠标显示设置。'),
           _displayDefault(
               kOptionFollowRemoteWindow, '跟随被控端窗口焦点', '自动切换至当前活动窗口所在的屏幕。'),
         ],
