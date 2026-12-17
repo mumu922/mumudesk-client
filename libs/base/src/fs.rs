@@ -452,6 +452,12 @@ pub struct TransferJob {
     file_confirmed: bool,
     // indicating the last file is skipped
     file_skipped: bool,
+    #[cfg(windows)]
+    #[serde(skip)]
+    skipped_during_read: bool,
+    #[cfg(windows)]
+    #[serde(skip)]
+    resume_error: Option<String>,
     file_is_waiting: bool,
     default_overwrite_strategy: Option<bool>,
     #[serde(skip_serializing)]
@@ -953,6 +959,10 @@ impl TransferJob {
     /// Open the data stream for the current file.
     /// Returns Ok(true) if job is done, Ok(false) otherwise.
     async fn open_data_stream(&mut self) -> ResultType<bool> {
+        #[cfg(windows)]
+        if let Some(err) = self.resume_error.take() {
+            bail!(err);
+        }
         #[cfg(any(target_os = "android", all(test, unix)))]
         if self.is_document() {
             return self.open_document_stream().await;
@@ -1204,6 +1214,11 @@ impl TransferJob {
         self.file_skipped() && self.files.len() == 1
     }
 
+    #[cfg(windows)]
+    pub fn skipped_during_read(&self) -> bool {
+        self.skipped_during_read
+    }
+
     /// Check whether the job is completed after `read` returns `None`
     /// This is a helper function which gives additional lifecycle when the job reads `None`.
     /// If returns `true`, it means we can delete the job automatically. `False` otherwise.
@@ -1240,7 +1255,25 @@ impl TransferJob {
         self.set_file_is_waiting(false);
         self.file_num += 1;
         self.file_skipped = true;
+        #[cfg(windows)]
+        if !self.is_download() {
+            self.skipped_during_read = true;
+        }
         true
+    }
+
+    #[cfg(windows)]
+    async fn resume_read(&mut self, offset: u64) -> ResultType<()> {
+        // Seek the already approved source, never an adjacent .download file.
+        let Some(DataStream::FileStream(file)) = self.data_stream.as_mut() else {
+            bail!("Missing file for resume");
+        };
+        if offset > file.metadata().await?.len() {
+            bail!("Resume offset exceeds file size");
+        }
+        file.seek(std::io::SeekFrom::Start(offset)).await?;
+        self.finished_size += offset;
+        Ok(())
     }
 
     async fn set_stream_offset(&mut self, file_num: usize, offset: u64) {
@@ -1310,10 +1343,35 @@ impl TransferJob {
             self.confirm_document(r);
         }
         if self.is_download() {
-            self.confirm_download(r);
+            if !self.confirm_download(r) {
+                return false;
+            }
+            if cfg!(windows) {
+                return true;
+            }
             // Open receiver resume streams in write() so validation errors reach the caller.
             if matches!(r.union, Some(file_transfer_send_confirm_request::Union::OffsetBlk(offset)) if offset > 0) {
                 return true;
+            }
+        }
+        #[cfg(windows)]
+        if self.r#type == JobType::Generic && matches!(self.data_source, DataSource::FilePath(_)) {
+            if r.id != self.id
+                || r.file_num != self.file_num
+                || !self.file_is_waiting
+                || self.file_confirmed
+            {
+                return false;
+            }
+            if let Some(file_transfer_send_confirm_request::Union::OffsetBlk(offset)) = r.union {
+                if offset > 0 {
+                    if let Err(err) = self.resume_read(u64::from(offset)).await {
+                        self.resume_error = Some(err.to_string());
+                        return false;
+                    }
+                    self.set_file_confirmed(true);
+                    return true;
+                }
             }
         }
         if self.file_num() != r.file_num {
@@ -1481,66 +1539,59 @@ pub fn get_job_immutable(id: i32, jobs: &[TransferJob]) -> Option<&TransferJob> 
     jobs.iter().find(|x| x.id() == id)
 }
 
-async fn init_jobs(jobs: &mut Vec<TransferJob>, stream: &mut hbb_common::Stream) -> ResultType<()> {
-    for job in jobs.iter_mut() {
+// Return the final counters before dropping a sender. Sending Done is not an
+// acknowledgement that the receiver has successfully published its file.
+pub async fn handle_read_jobs(
+    jobs: &mut Vec<TransferJob>,
+    stream: &mut hbb_common::Stream,
+) -> ResultType<Option<(TransferJob, Option<String>)>> {
+    for (_index, job) in jobs.iter_mut().enumerate() {
         if job.is_last_job {
             continue;
         }
         if let Err(err) = job.init_data_stream(stream).await {
             stream
-                .send(&new_error(job.id(), err, job.file_num()))
+                .send(&new_error(job.id(), &err, job.file_num()))
                 .await?;
+            #[cfg(windows)]
+            if job.r#type == JobType::Generic {
+                return Ok(Some((jobs.remove(_index), Some(err.to_string()))));
+            }
         }
     }
-    Ok(())
-}
 
-pub async fn handle_read_jobs(
-    jobs: &mut Vec<TransferJob>,
-    stream: &mut hbb_common::Stream,
-) -> ResultType<String> {
-    init_jobs(jobs, stream).await?;
-
-    let mut job_log = Default::default();
-    let mut finished = Vec::new();
-    for job in jobs.iter_mut() {
+    for (index, job) in jobs.iter_mut().enumerate() {
         if job.is_last_job {
             continue;
         }
         match job.read().await {
             Err(err) => {
                 stream
-                    .send(&new_error(job.id(), err, job.file_num()))
+                    .send(&new_error(job.id(), &err, job.file_num()))
                     .await?;
+                #[cfg(windows)]
+                if job.r#type == JobType::Generic {
+                    return Ok(Some((jobs.remove(index), Some(err.to_string()))));
+                }
             }
             Ok(Some(block)) => {
                 stream.send(&new_block(block)).await?;
             }
-            Ok(None) => {
-                if job.job_completed() {
-                    job_log = serialize_transfer_job(job, true, false, "");
-                    finished.push(job.id());
-                    match job.job_error() {
-                        Some(err) => {
-                            job_log = serialize_transfer_job(job, false, false, &err);
-                            stream
-                                .send(&new_error(job.id(), err, job.file_num()))
-                                .await?
-                        }
-                        None => stream.send(&new_done(job.id(), job.file_num())).await?,
-                    }
-                } else {
-                    // waiting confirmation.
-                }
+            Ok(None) if job.job_completed() => {
+                let error = job.job_error();
+                let response = match &error {
+                    Some(err) => new_error(job.id(), err, job.file_num()),
+                    None => new_done(job.id(), job.file_num()),
+                };
+                stream.send(&response).await?;
+                return Ok(Some((jobs.remove(index), error)));
             }
+            Ok(None) => {} // waiting for confirmation
         }
         // Break to handle jobs one by one.
         break;
     }
-    for id in finished {
-        let _ = remove_job(id, jobs);
-    }
-    Ok(job_log)
+    Ok(None)
 }
 
 pub fn remove_all_empty_dir(path: &Path) -> ResultType<()> {
@@ -1623,6 +1674,16 @@ pub enum DigestCheckResult {
     NoSuchFile,
 }
 
+// OffsetBlk is a byte count in a uint32, even though the digest uses uint64.
+pub fn checked_resume_offset(offset: u64, file_size: u64) -> ResultType<u32> {
+    use std::convert::TryFrom;
+    if offset > file_size {
+        bail!("Resume offset exceeds file size");
+    }
+    u32::try_from(offset)
+        .map_err(|_| anyhow!("Resume offset must be less than 4 GiB. Restart the transfer"))
+}
+
 #[inline]
 pub fn is_write_need_confirmation(
     is_resume: bool,
@@ -1665,6 +1726,8 @@ pub fn is_write_need_confirmation(
                         // Only send confirmation if the file is not empty.
                         let transferred_size = download_metadata.len();
                         if transferred_size > 0 {
+                            #[cfg(windows)]
+                            checked_resume_offset(transferred_size, digest.file_size)?;
                             return Ok(DigestCheckResult::NeedConfirm(FileTransferDigest {
                                 id: digest.id,
                                 file_num: digest.file_num,
@@ -1718,6 +1781,14 @@ pub fn serialize_transfer_jobs(jobs: &[TransferJob]) -> String {
 }
 
 pub fn serialize_transfer_job(job: &TransferJob, done: bool, cancel: bool, error: &str) -> String {
+    // A mixed batch still needs Done on the wire to publish its last file.
+    // The sending side's own log must retain the user's earlier skips.
+    #[cfg(windows)]
+    let (done, error) = if done && job.skipped_during_read {
+        (false, "skipped")
+    } else {
+        (done, error)
+    };
     let mut value = serde_json::to_value(job).unwrap_or_default();
     value["done"] = json!(done);
     value["cancel"] = json!(cancel);

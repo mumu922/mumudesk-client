@@ -322,3 +322,101 @@ async fn download_refuses_linked_target_and_staging_files() {
             .is_symlink());
     }
 }
+
+#[test]
+fn mumudesk_resume_never_wraps_byte_offsets() {
+    let limit = 1u64 << 32;
+    assert_eq!(checked_resume_offset(limit - 1, limit).unwrap(), u32::MAX);
+    for offset in [limit, limit + 1, u64::MAX] {
+        assert!(checked_resume_offset(offset, u64::MAX).is_err());
+    }
+    assert!(checked_resume_offset(9, 8).is_err());
+    assert_eq!(checked_resume_offset(0, u64::MAX).unwrap(), 0);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn mumudesk_checks_staging_before_rename_and_reports_rename_errors() {
+    for case in ["early", "short", "truncated", "rename"] {
+        let dir = DownloadDir::new();
+        let target = dir.0.join("file.txt");
+        let staging = dir.0.join("file.txt.download");
+        if case == "rename" {
+            std::fs::create_dir(&target).unwrap();
+        } else {
+            std::fs::write(&target, b"original").unwrap();
+        }
+        let mut job = dir.job_with_files(vec![FileEntry {
+            entry_type: FileType::File.into(),
+            size: block().data.len() as u64,
+            ..Default::default()
+        }]);
+        job.confirm(&approval(0, 0)).await;
+        if case != "early" {
+            let mut part = block();
+            if case == "short" {
+                part.data = part.data.slice(..2);
+            }
+            job.write(part).await.unwrap();
+            if case == "truncated" {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&staging)
+                    .unwrap()
+                    .set_len(1)
+                    .unwrap();
+            }
+        }
+        let error = job.finish_received_files().unwrap_err();
+        if case == "rename" {
+            assert!(error.to_string().contains("Failed to rename received file"));
+            assert!(target.is_dir());
+            assert_eq!(std::fs::read(staging).unwrap(), b"received");
+            assert!(dir.0.join("file.txt.digest").is_file());
+        } else {
+            assert_eq!(std::fs::read(target).unwrap(), b"original");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn mumudesk_empty_is_a_file_and_skipping_does_not_drop_the_last_file() {
+    let dir = DownloadDir::new();
+    let entry = |name: &str, size| FileEntry {
+        name: name.into(),
+        entry_type: FileType::File.into(),
+        size,
+        ..Default::default()
+    };
+    let mut unknown = dir.job_with_files(vec![entry("empty", 0)]);
+    assert!(unknown.write(block()).await.is_err());
+    drop(unknown);
+
+    let mut job = dir.job_with_files(vec![entry("keep", 5), entry("zero", 0), entry("last", 8)]);
+    let folder = dir.0.join("file.txt");
+    std::fs::write(folder.join("keep"), b"prior").unwrap();
+    let mut skip = approval(0, 0);
+    skip.set_skip(true);
+    assert!(job.confirm(&skip).await);
+    assert!(!job.confirm(&skip).await);
+    job.write(FileTransferBlock {
+        file_num: 1,
+        data: Default::default(),
+        ..block()
+    })
+    .await
+    .unwrap();
+    job.write(FileTransferBlock {
+        file_num: 2,
+        ..block()
+    })
+    .await
+    .unwrap();
+    job.finish_received_files().unwrap();
+    assert_eq!(job.job_error().as_deref(), Some("skipped"));
+    assert_eq!(job.finished_size(), 8);
+    assert_eq!(std::fs::read(folder.join("keep")).unwrap(), b"prior");
+    assert!(std::fs::read(folder.join("zero")).unwrap().is_empty());
+    assert_eq!(std::fs::read(folder.join("last")).unwrap(), b"received");
+}

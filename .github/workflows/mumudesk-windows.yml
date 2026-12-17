@@ -188,6 +188,7 @@ jobs:
         run: |
           set -euo pipefail
           features=$(python ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
+          cargo test --locked --release -p base --lib -- fs:: --test-threads=1
           cargo test --locked --release --lib --features "$features" -- mumudesk game_ hdr_rejects locked_fps_ --test-threads=1
 
       - name: Check MuMuDesk accounts, sessions, Windows controls and devices
@@ -196,7 +197,7 @@ jobs:
         run: |
           flutter test --no-pub --timeout 120s --reporter expanded \
             test/id_formatter_test.dart test/account_password_login_test.dart \
-            test/remote_id_autocomplete_test.dart test/mumudesk_*_test.dart
+            test/remote_id_autocomplete_test.dart test/file_model_test.dart test/mumudesk_*_test.dart
 
       - name: Package portable executable and installer
         run: |

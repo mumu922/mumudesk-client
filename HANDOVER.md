@@ -2,7 +2,7 @@
 
 更新于 2026-12-17 UTC，产品 1.0.0，核心 1.5.5，目标 Windows x64。以 `git log -1 --oneline` 和 `origin/main` 核对当前版本。旧时间线及停工记录已归档，可用 `git show a038d57c3:HANDOVER.md` 查阅。
 
-**接手重点**　双向文件传输已补接收端落盘检查，界面仍可能把取消、跳过或失败显示为完成。下一步先收尾这个问题。**录像存在假状态，用户明确跳过，未修。** 当前版本没有可交付安装包、便携版或 SHA-256，没有 Windows 双机通过结论。
+**接手重点**　以 `c0bd1ffb6` 为基线补了 Windows 文件传输收发逻辑，先存档 Rust 改动。Flutter 终态保护与被控端展示待收尾，未做统一测试打包。**录像存在假状态，用户明确跳过，未修。** 当前版本没有可交付安装包、便携版或 SHA-256，没有 Windows 双机通过结论。
 
 ## 已实现、未实现、未验证总表
 
@@ -38,6 +38,8 @@
 - **下载 B → A。** `src/client/io_loop.rs` 收到 `Done` 后调用 `finish_received_files`，先检查批次和最后一份暂存文件，再向界面报告结果。以前只要收到结束消息就可能将截断文件改名。
 - **上传 A → B。** `src/ui_cm_interface.rs` 的 `NewWrite / CheckDigest / WriteBlock / WriteDone` 使用同一接收检查。写入、校验或改名失败返回错误，失败任务移除，不能再由迟到的 `Done` 发布。A 手动覆盖或跳过沿用已有 `SendConfirm` 告知 B。
 - **数据边界。** `libs/base/src/fs.rs`、`libs/base/src/fs/download.rs` 检查文件顺序、明确跳过、续传偏移、累计字节与 `.download` 实际长度。优先使用摘要消息提供的长度（包括明确的零），其次用可信清单长度。上传 IPC 清单只有名称和修改时间，缺少逐文件长度时不能把默认零当成空文件。从头传、未跳过且总长可信时再核对批次。校验在替换当前目标前执行，已完成的其他文件不会整批回滚。长度检查无法代替内容哈希。
+- **续传和收尾。** 两个方向的 `OffsetBlk` 是 32 位字节偏移。保留 0 至 4 GiB 减 1 字节，超过源文件或达到 4 GiB 时提示从头传，不截断偏移。普通大文件可从头传。发送端复用已打开的源文件，跳过一项仍让接收端校验并发布末项。A 上传等 B 回执，断线未确认不能当成成功。
+- **被控端记录。** `src/server/connection.rs` 处理便携进程直接读取，`src/ui_cm_interface.rs` 处理安装服务委托的读取及接收写入。都通过已有传输日志回报，清单失败、读写失败及断开保留原因。B 发送时协议没有 A 的落盘回执，日志只能确认本机发送步骤。未新增历史库、协议、IPC 字段或 FFI。 `libs/base/src/fs/download_tests.rs` 和连接管理器模块已加用例，Windows 工作流已单列 `base` 文件测试，尚未执行。
 - **待收尾。** `flutter/lib/models/file_model.dart` 的进度、完成、错误、取消与跳过处理需要保护终态，`getStatus` 不能将未传字节补满。`flutter/lib/desktop/pages/file_manager_page.dart` 要如实展示失败原因。补充收件与界面回归，重点覆盖旧端、空文件、混合目录、早到结束、迟到消息与撤权。
 
 ## 录像假状态（跳过）
@@ -58,9 +60,9 @@
 
 | 范围 | 已有证据 | 不能据此认定 |
 | --- | --- | --- |
-| 本轮 Linux | 编译检查通过，离线 `cargo check --locked --offline -p rustdesk -p base --lib --tests --features linux-pkg-config` | 仅编译检查，不执行用例 |
-| 本轮 Windows GNU | 编译检查通过，隔离副本，Rust 1.75.0，`cargo check --locked --offline -p rustdesk -p base --lib --tests --features flutter --target x86_64-pc-windows-gnu` | 使用临时桥接声明和依赖头文件，未链接，未覆盖正式桥接或 MSVC |
-| 本轮 Flutter | Flutter 3.24.5、Dart 3.5.4，隔离类型声明定向分析 0 错误、0 警告、75 条提示 | 只检查所选文件，未运行 Flutter 或 Windows 界面 |
+| 接续检查 | 当前工作区 Linux 首次编译检查通过，离线 `cargo check --locked --offline -p rustdesk -p base --lib --tests --features linux-pkg-config` | 仅编译检查，不执行用例 |
+| 旧工作区 Windows GNU | 编译检查通过，隔离副本，Rust 1.75.0，`cargo check --locked --offline -p rustdesk -p base --lib --tests --features flutter --target x86_64-pc-windows-gnu` | 使用临时桥接声明和依赖头文件，未链接，未覆盖正式桥接或 MSVC |
+| 旧工作区 Flutter | Flutter 3.24.5、Dart 3.5.4，隔离类型声明定向分析 0 错误、0 警告、75 条提示 | 只检查所选文件，未运行 Flutter 或 Windows 界面 |
 | 仍阻塞 | 历史桥接产物下载 HTTP 403。附加 `flutter,hwcodec,vram` 交叉检查中 `hwcodec` 选到 Linux 源码，缺 `dlfcn.h`、`win.h`、`DirectXMath.h` | 需正式 Windows 构建环境。当前 Linux 无 Windows 双机、HDR 显示器或实物外设 |
 | 历史结果 | `ac229fd8c` 阶段 Flutter 定向 50 通过、4 跳过，隔离后端 13 通过。附加回归 141 通过、1 跳过、2 项鼠标重放超时，`03f7c5b0f` 修等待后整组复跑中断。旧 [Windows #19](https://github.com/mumu922/mumudesk-client/actions/runs/50076594201) 已取消 | 历史数字不覆盖本轮改动，未完成的 Rust 与 Flutter 回归仍需补跑 |
 

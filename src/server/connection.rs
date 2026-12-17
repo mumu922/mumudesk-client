@@ -1239,11 +1239,11 @@ impl Connection<'_> {
                     if !conn.read_jobs.is_empty() {
                         conn.send_to_cm(ipc::Data::FileTransferLog(("transfer".to_string(), fs::serialize_transfer_jobs(&conn.read_jobs))));
                         match fs::handle_read_jobs(&mut conn.read_jobs, conn.stream).await {
-                            Ok(log) => {
-                                if !log.is_empty() {
-                                    conn.send_to_cm(ipc::Data::FileTransferLog(("transfer".to_string(), log)));
-                                }
+                            Ok(Some((job, error))) => {
+                                let log = fs::serialize_transfer_job(&job, error.is_none(), false, error.as_deref().unwrap_or_default());
+                                conn.send_to_cm(ipc::Data::FileTransferLog(("transfer".to_string(), log)));
                             }
+                            Ok(None) => {}
                             Err(err) =>  {
                                 conn.on_close(&err.to_string(), false).await;
                                 break;
@@ -5883,6 +5883,19 @@ impl Connection<'_> {
         };
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let data = ipc::Data::Close;
+        #[cfg(windows)]
+        for job in &self.read_jobs {
+            if job.r#type == fs::JobType::Generic {
+                let log = fs::serialize_transfer_job(job, false, false, "Connection closed");
+                if self
+                    .tx_to_cm
+                    .send(ipc::Data::FileTransferLog(("transfer".into(), log)))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }
         self.tx_to_cm.send(data).ok();
         self.port_forward_socket.take();
         if let Some(mut mux) = self.port_forward_mux.take() {
@@ -6195,8 +6208,18 @@ impl Connection<'_> {
             false,
             overwrite_detection,
         );
+        #[cfg(windows)]
+        let report_error = |conn: &mut Self, error: &str| {
+            if job_type == fs::JobType::Generic {
+                let log =
+                    crate::ui_cm_interface::read_failure_log(id, conn.inner.id(), &path, error);
+                conn.send_to_cm(ipc::Data::FileTransferLog(("transfer".into(), log)));
+            }
+        };
         match result {
             Err(err) => {
+                #[cfg(windows)]
+                report_error(self, &err.to_string());
                 self.send(fs::new_error(id, err, 0)).await;
             }
             Ok(job) => {
@@ -6204,6 +6227,8 @@ impl Connection<'_> {
                     if let Err(msg) =
                         crate::ui_cm_interface::check_file_count_limit(job.files().len())
                     {
+                        #[cfg(windows)]
+                        report_error(self, &msg);
                         self.send(fs::new_error(id, msg, -1)).await;
                         return;
                     }

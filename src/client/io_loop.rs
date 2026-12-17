@@ -90,6 +90,9 @@ pub struct Remote<T: InvokeUiSession> {
     voice_call_request_timestamp: Option<NonZeroI64>,
     read_jobs: Vec<fs::TransferJob>,
     write_jobs: Vec<fs::TransferJob>,
+    // EOF on upload only finishes the sender. Retain any skips until the receiver replies.
+    #[cfg(windows)]
+    awaiting_uploads: HashMap<i32, bool>,
     remove_jobs: HashMap<i32, RemoveJob>,
     timer: crate::RustDeskInterval,
     last_update_jobs_status: (Instant, HashMap<i32, u64>),
@@ -149,6 +152,8 @@ impl<T: InvokeUiSession> Remote<T> {
             sender,
             read_jobs: Vec::new(),
             write_jobs: Vec::new(),
+            #[cfg(windows)]
+            awaiting_uploads: HashMap::new(),
             remove_jobs: Default::default(),
             timer: crate::rustdesk_interval(time::interval(SEC30)),
             last_update_jobs_status: (Instant::now(), Default::default()),
@@ -356,9 +361,21 @@ impl<T: InvokeUiSession> Remote<T> {
                                 break;
                             }
                             if !self.read_jobs.is_empty() {
-                                if let Err(err) = fs::handle_read_jobs(&mut self.read_jobs, &mut peer).await {
-                                    self.handler.msgbox("error", "Connection Error", &err.to_string(), "");
-                                    break;
+                                match fs::handle_read_jobs(&mut self.read_jobs, &mut peer).await {
+                                    #[cfg(windows)]
+                                    Ok(Some((job, error))) if job.r#type == fs::JobType::Generic => {
+                                        self.report_transfer_bytes(&job);
+                                        if error.is_some() {
+                                            self.handle_job_status(job.id(), job.file_num(), error);
+                                        } else {
+                                            self.awaiting_uploads.insert(job.id(), job.skipped_during_read());
+                                        }
+                                    }
+                                    Ok(_) => {}
+                                    Err(err) => {
+                                        self.handler.msgbox("error", "Connection Error", &err.to_string(), "");
+                                        break;
+                                    }
                                 }
                                 self.update_jobs_status();
                             } else {
@@ -473,6 +490,14 @@ impl<T: InvokeUiSession> Remote<T> {
             Err(err) => {
                 self.handler.on_establish_connection_error(err.to_string());
             }
+        }
+        #[cfg(windows)]
+        for &id in self.awaiting_uploads.keys() {
+            self.handler.job_error(
+                id,
+                "Connection closed before transfer confirmation".into(),
+                -1,
+            );
         }
         self.handle_disconnected(round);
         #[cfg(target_os = "android")]
@@ -1276,7 +1301,9 @@ impl<T: InvokeUiSession> Remote<T> {
                             },
                             ..Default::default()
                         };
-                        job.confirm(&req).await;
+                        if !job.confirm(&req).await {
+                            return true;
+                        }
                         file_action.set_send_confirm(req);
                         msg.set_file_action(file_action);
                         allow_err!(peer.send(&msg).await);
@@ -1515,6 +1542,18 @@ impl<T: InvokeUiSession> Remote<T> {
         true
     }
 
+    #[cfg(windows)]
+    fn report_transfer_bytes(&self, job: &fs::TransferJob) {
+        if job.r#type == fs::JobType::Generic {
+            self.handler.job_progress(
+                job.id(),
+                job.file_num() - 1,
+                0.0,
+                job.finished_size() as f64,
+            );
+        }
+    }
+
     #[inline]
     fn update_job_status(
         job: &fs::TransferJob,
@@ -1563,6 +1602,8 @@ impl<T: InvokeUiSession> Remote<T> {
     }
 
     async fn cancel_transfer_job(&mut self, id: i32, peer: &mut Stream) {
+        #[cfg(windows)]
+        self.awaiting_uploads.remove(&id);
         let mut msg_out = Message::new();
         let mut file_action = FileAction::new();
         file_action.set_cancel(FileTransferCancel {
@@ -1572,6 +1613,8 @@ impl<T: InvokeUiSession> Remote<T> {
         msg_out.set_file_action(file_action);
         allow_err!(peer.send(&msg_out).await);
         if let Some(job) = fs::remove_job(id, &mut self.write_jobs) {
+            #[cfg(windows)]
+            self.report_transfer_bytes(&job);
             #[cfg(target_os = "android")]
             let mut job = job;
             #[cfg(target_os = "android")]
@@ -1580,7 +1623,10 @@ impl<T: InvokeUiSession> Remote<T> {
             }
             job.remove_download_file();
         }
-        let _ = fs::remove_job(id, &mut self.read_jobs);
+        if let Some(_job) = fs::remove_job(id, &mut self.read_jobs) {
+            #[cfg(windows)]
+            self.report_transfer_bytes(&_job);
+        }
         self.remove_jobs.remove(&id);
     }
 
@@ -2160,11 +2206,27 @@ impl<T: InvokeUiSession> Remote<T> {
                                             let mut overwrite_strategy =
                                                 job.default_overwrite_strategy();
                                             let mut offset = 0;
-                                            if digest.is_identical && job.is_resume {
-                                                if digest.transferred_size > 0 {
-                                                    overwrite_strategy = Some(true);
-                                                    offset = digest.transferred_size as _;
-                                                }
+                                            if digest.is_identical
+                                                && job.is_resume
+                                                && digest.transferred_size > 0
+                                            {
+                                                offset = match fs::checked_resume_offset(
+                                                    digest.transferred_size,
+                                                    file.size,
+                                                ) {
+                                                    Ok(offset) => offset,
+                                                    Err(err) => {
+                                                        self.cancel_transfer_job(digest.id, peer)
+                                                            .await;
+                                                        self.handle_job_status(
+                                                            digest.id,
+                                                            -1,
+                                                            Some(err.to_string()),
+                                                        );
+                                                        return true;
+                                                    }
+                                                };
+                                                overwrite_strategy = Some(true);
                                             }
                                             if let Some(overwrite) = overwrite_strategy {
                                                 let req = FileTransferSendConfirmRequest {
@@ -2179,7 +2241,9 @@ impl<T: InvokeUiSession> Remote<T> {
                                                     }),
                                                     ..Default::default()
                                                 };
-                                                job.confirm(&req).await;
+                                                if !job.confirm(&req).await {
+                                                    return true;
+                                                }
                                                 let msg = new_send_confirm(req);
                                                 allow_err!(peer.send(&msg).await);
                                             } else {
@@ -2246,8 +2310,25 @@ impl<T: InvokeUiSession> Remote<T> {
                                                             && job.is_resume
                                                             && digest.transferred_size > 0
                                                         {
+                                                            offset = match fs::checked_resume_offset(
+                                                                digest.transferred_size,
+                                                                digest.file_size,
+                                                            ) {
+                                                                Ok(offset) => offset,
+                                                                Err(err) => {
+                                                                    self.cancel_transfer_job(
+                                                                        digest.id, peer,
+                                                                    )
+                                                                    .await;
+                                                                    self.handle_job_status(
+                                                                        digest.id,
+                                                                        -1,
+                                                                        Some(err.to_string()),
+                                                                    );
+                                                                    return true;
+                                                                }
+                                                            };
                                                             overwrite_strategy = Some(true);
-                                                            offset = digest.transferred_size as _;
                                                         }
                                                         if let Some(overwrite) = overwrite_strategy
                                                         {
@@ -2262,7 +2343,9 @@ impl<T: InvokeUiSession> Remote<T> {
                                                                     }),
                                                                     ..Default::default()
                                                                 };
-                                                            job.confirm(&req).await;
+                                                            if !job.confirm(&req).await {
+                                                                return true;
+                                                            }
                                                             let msg = new_send_confirm(req);
                                                             allow_err!(peer.send(&msg).await);
                                                         } else {
@@ -2323,9 +2406,26 @@ impl<T: InvokeUiSession> Remote<T> {
                         }
                         Some(file_response::Union::Done(d)) => {
                             let mut err: Option<String> = None;
+                            #[cfg(windows)]
+                            {
+                                if fs::get_job_immutable(d.id, &self.read_jobs).is_some() {
+                                    self.cancel_transfer_job(d.id, peer).await;
+                                    self.handle_job_status(
+                                        d.id,
+                                        -1,
+                                        Some("Incomplete file transfer".into()),
+                                    );
+                                    return true;
+                                }
+                                if self.awaiting_uploads.remove(&d.id) == Some(true) {
+                                    err = Some("skipped".into());
+                                }
+                            }
                             let mut job_type = fs::JobType::Generic;
                             let mut printer_data = None;
                             if let Some(job) = fs::remove_job(d.id, &mut self.write_jobs) {
+                                #[cfg(windows)]
+                                self.report_transfer_bytes(&job);
                                 #[cfg(target_os = "android")]
                                 let mut job = job;
                                 err = job
@@ -2382,6 +2482,8 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         Some(file_response::Union::Error(e)) => {
+                            #[cfg(windows)]
+                            self.awaiting_uploads.remove(&e.id);
                             #[cfg(target_os = "android")]
                             if let Some(job) = fs::get_job(e.id, &mut self.write_jobs) {
                                 if let Err(error) = job.cancel_document().await {
@@ -2398,7 +2500,11 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                             let job_type = fs::remove_job(e.id, &mut self.write_jobs)
                                 .or_else(|| fs::remove_job(e.id, &mut self.read_jobs))
-                                .map(|j| j.r#type)
+                                .map(|j| {
+                                    #[cfg(windows)]
+                                    self.report_transfer_bytes(&j);
+                                    j.r#type
+                                })
                                 .unwrap_or(fs::JobType::Generic);
                             match job_type {
                                 fs::JobType::Generic => {

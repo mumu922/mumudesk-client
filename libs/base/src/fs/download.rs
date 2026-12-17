@@ -50,6 +50,13 @@ impl DownloadState {
     }
 }
 
+#[cfg(windows)]
+fn listed_size(entry: &FileEntry) -> Option<u64> {
+    // The remote directory carries typed file entries, including empty files.
+    // NewWrite IPC only supplies a name and time, leaving both type and size unset.
+    (entry.size != 0 || entry.entry_type.enum_value() == Ok(FileType::File)).then_some(entry.size)
+}
+
 pub fn validate_listing(entries: &[FileEntry], peer_windows: bool) -> ResultType<()> {
     for entry in entries {
         let name = &entry.name;
@@ -206,8 +213,7 @@ impl TransferJob {
             if digest.id != self.id || digest.file_num as usize != state.next {
                 bail!("Unexpected file digest");
             }
-            let listed = self.files[state.next].size;
-            if listed != 0 && listed != digest.file_size {
+            if listed_size(&self.files[state.next]).is_some_and(|size| size != digest.file_size) {
                 bail!("File size changed during transfer");
             }
             state.expected = Some((digest.file_num, digest.file_size));
@@ -227,21 +233,28 @@ impl TransferJob {
         Ok(result)
     }
 
-    pub(super) fn confirm_download(&mut self, request: &FileTransferSendConfirmRequest) {
+    pub(super) fn confirm_download(&mut self, request: &FileTransferSendConfirmRequest) -> bool {
         if request.id != self.id {
-            return;
+            return false;
         }
         let Some(download) = self.download.as_mut() else {
-            return;
+            return false;
         };
         #[cfg(windows)]
-        if matches!(request.union, Some(file_transfer_send_confirm_request::Union::Skip(true)))
-            && request.file_num as usize == download.next
-            && download.next < self.files.len()
-            && self.data_stream.is_none()
         {
-            download.skipped = true;
-            download.next += 1;
+            if request.file_num as usize != download.next
+                || download.next >= self.files.len()
+                || self.data_stream.is_some()
+            {
+                return false;
+            }
+            if matches!(
+                request.union,
+                Some(file_transfer_send_confirm_request::Union::Skip(true))
+            ) {
+                download.skipped = true;
+                download.next += 1;
+            }
         }
         download.confirmation = self.files.get(request.file_num as usize).and_then(|_| {
             let offset = match request.union {
@@ -251,6 +264,7 @@ impl TransferJob {
             };
             Some((request.file_num, offset))
         });
+        true
     }
 
     fn download_confirmation_offset(&self, file_num: i32) -> Option<u32> {
@@ -335,7 +349,7 @@ impl TransferJob {
             .expected
             .filter(|(index, _)| *index == self.file_num)
             .map(|(_, size)| size)
-            .or_else(|| (entry.size > 0).then_some(entry.size))
+            .or_else(|| listed_size(entry))
             .or_else(|| (self.files.len() == 1 && self.total_size > 0).then_some(self.total_size))
     }
 
@@ -439,6 +453,10 @@ impl TransferJob {
             }
             filetime::set_file_mtime(&staging, modified)?;
         }
+        #[cfg(windows)]
+        std::fs::rename(&staging, &target)
+            .map_err(|err| anyhow!("Failed to rename received file: {err}"))?;
+        #[cfg(not(windows))]
         std::fs::rename(&staging, &target)?;
         remove_if_exists(&PathBuf::from(format!("{}.digest", target.display())))?;
         #[cfg(not(windows))]
