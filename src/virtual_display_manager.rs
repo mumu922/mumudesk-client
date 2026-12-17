@@ -42,12 +42,17 @@ pub fn plug_in_headless() -> ResultType<()> {
     }
 }
 
+pub(crate) fn active_count() -> usize {
+    windows::get_device_names(Some(get_cur_device_string())).len()
+}
+
 pub fn get_platform_additions() -> serde_json::Map<String, serde_json::Value> {
     let mut map = serde_json::Map::new();
     if !crate::platform::windows::is_self_service_running() {
         return map;
     }
     map.insert("idd_impl".into(), serde_json::json!(IDD_IMPL));
+    map.insert("mumudesk_display_result".into(), serde_json::json!(true));
     match IDD_IMPL {
         IDD_IMPL_RUSTDESK => {
             let virtual_displays = rustdesk_idd::get_virtual_displays();
@@ -416,6 +421,7 @@ pub mod amyuni_idd {
     const PRIVACY_MONITOR_INDEX: u32 = 0;
     // Accessed under PREPARATION_LOCK; failed first-install work must survive retries.
     static PRIVACY_INITIALIZATION_PENDING: atomic::AtomicBool = atomic::AtomicBool::new(false);
+    static PREPARATION_LOCK: Mutex<()> = Mutex::new(());
 
     lazy_static::lazy_static! {
         static ref LOCK: Arc<Mutex<()>> = Default::default();
@@ -555,25 +561,28 @@ pub mod amyuni_idd {
             win_device::device_io_control(&INTERFACE_GUID, PLUG_MONITOR_IO_CONTROL_CDOE, &cmd, 0)?;
         }
         if let Some(wait_timeout) = wait_timeout {
-            while now.elapsed() < wait_timeout {
-                if get_monitor_count() != c1 {
+            let expected = if add { c1 + 1 } else { c1.saturating_sub(1) };
+            loop {
+                if get_monitor_count() == expected {
                     break;
+                }
+                if now.elapsed() >= wait_timeout {
+                    return Err(win_device::DeviceError::Raw(
+                        "Windows did not confirm a virtual display change".to_owned(),
+                    ));
                 }
                 std::thread::sleep(Duration::from_millis(30));
             }
         }
-        // No need to consider concurrency here.
-        if add {
-            // If the monitor is plugged in, increase the count.
-            // Though there's already a check of `VIRTUAL_DISPLAY_MAX_COUNT`, it's still better to check here for double ensure.
-            if VIRTUAL_DISPLAY_COUNT.load(atomic::Ordering::SeqCst) < VIRTUAL_DISPLAY_MAX_COUNT {
-                VIRTUAL_DISPLAY_COUNT.fetch_add(1, atomic::Ordering::SeqCst);
-            }
-        } else {
-            if VIRTUAL_DISPLAY_COUNT.load(atomic::Ordering::SeqCst) > 0 {
-                VIRTUAL_DISPLAY_COUNT.fetch_sub(1, atomic::Ordering::SeqCst);
-            }
-        }
+        let _ = VIRTUAL_DISPLAY_COUNT.fetch_update(
+            atomic::Ordering::SeqCst,
+            atomic::Ordering::SeqCst,
+            |count| Some(if add {
+                (count + 1).min(VIRTUAL_DISPLAY_MAX_COUNT)
+            } else {
+                count.saturating_sub(1)
+            }),
+        );
         Ok(())
     }
 
@@ -663,11 +672,94 @@ pub mod amyuni_idd {
             bail!("Failed to install driver.");
         }
 
-        if get_monitor_count() == VIRTUAL_DISPLAY_MAX_COUNT {
+        if get_monitor_count() >= VIRTUAL_DISPLAY_MAX_COUNT {
             bail!("There are already {VIRTUAL_DISPLAY_MAX_COUNT} monitors plugged in.");
         }
 
         plug_in_monitor_(true, is_async, None)
+    }
+
+    use base::message_proto::virtual_display_result::State as DisplayState;
+
+    fn removal_count(all: usize, virtuals: usize, managed: usize, remove_all: bool)
+        -> Result<usize, DisplayState>
+    {
+        if virtuals == 0 || managed == 0 {
+            return Err(DisplayState::Unmanaged);
+        }
+        let removable = managed.min(virtuals).min(all.saturating_sub(1));
+        if removable == 0 {
+            return Err(DisplayState::LastDisplay);
+        }
+        Ok(if remove_all { removable } else { 1 })
+    }
+
+    /// Run on the blocking pool, never on the connection's input/video loop.
+    /// A privacy preparation and a manual hotplug must not claim the same IDD.
+    pub(crate) fn change_from_peer(
+        index: i32,
+        add: bool,
+        cancelled: impl Fn() -> bool,
+    ) -> ResultType<DisplayState> {
+        let Ok(_lock) = PREPARATION_LOCK.try_lock() else {
+            return Ok(DisplayState::Busy);
+        };
+        if cancelled() || crate::privacy_mode::is_in_privacy_mode() {
+            return Ok(DisplayState::Denied);
+        }
+        let remove_all = !add && index == super::IDD_PLUG_OUT_ALL_INDEX;
+        if index != 0 && !remove_all {
+            return Ok(DisplayState::Unavailable);
+        }
+        let before = get_monitor_count();
+        if add {
+            if before >= VIRTUAL_DISPLAY_MAX_COUNT {
+                return Ok(DisplayState::Limit);
+            }
+            let mut is_async = false;
+            check_install_driver(&mut is_async)?;
+            if cancelled() || crate::privacy_mode::is_in_privacy_mode() {
+                return Ok(DisplayState::Denied);
+            }
+            if get_monitor_count() != before {
+                return Ok(DisplayState::Busy);
+            }
+            plug_in_monitor_(true, is_async, Some(PRIVACY_MONITOR_TIMEOUT))?;
+            if cancelled() && get_monitor_count() == before + 1
+                && windows::get_device_names(None).len() > 1
+            {
+                plug_monitor_(false, Some(PRIVACY_MONITOR_TIMEOUT))?;
+                return Ok(DisplayState::Denied);
+            }
+        } else {
+            let managed = VIRTUAL_DISPLAY_COUNT.load(atomic::Ordering::SeqCst);
+            let count = match removal_count(windows::get_device_names(None).len(), before, managed, remove_all) {
+                Ok(count) => count,
+                Err(reason) => return Ok(reason),
+            };
+            for offset in 0..count {
+                if cancelled() || crate::privacy_mode::is_in_privacy_mode() {
+                    return Ok(DisplayState::Denied);
+                }
+                if windows::get_device_names(None).len() <= 1 || get_monitor_count() != before - offset {
+                    return Ok(DisplayState::Busy);
+                }
+                plug_monitor_(false, Some(PRIVACY_MONITOR_TIMEOUT))?;
+            }
+            if remove_all && count < before {
+                return Ok(DisplayState::KeptDisplay);
+            }
+        }
+        Ok(DisplayState::Applied)
+    }
+
+    #[test]
+    fn mumudesk_hotplug_preserves_the_last_and_external_displays() {
+        assert_eq!(removal_count(1, 1, 1, true), Err(DisplayState::LastDisplay));
+        assert_eq!(removal_count(2, 1, 0, false), Err(DisplayState::Unmanaged));
+        assert_eq!(removal_count(2, 2, 2, true), Ok(1));
+        assert_eq!(removal_count(4, 3, 2, true), Ok(2));
+        assert_eq!(removal_count(5, 4, 4, false), Ok(1));
     }
 
     fn privacy_initialization_capturer(reason: &str) -> ResultType<scrap::Capturer> {
@@ -804,8 +896,7 @@ pub mod amyuni_idd {
             plug_monitor_(false, None)?;
             return Ok(());
         }
-        // Keep single-monitor safety checks here because plug_out_monitor
-        // discards driver errors in its bulk-removal loop.
+        // Keep the last active monitor during privacy cleanup.
         if VIRTUAL_DISPLAY_COUNT.load(atomic::Ordering::Relaxed) == 0 {
             bail!("The virtual display is managed by other processes.");
         }
@@ -823,7 +914,6 @@ pub mod amyuni_idd {
     }
 
     pub fn prepare_privacy_monitor(cancelled: impl Fn() -> bool) -> ResultType<Option<u32>> {
-        static PREPARATION_LOCK: Mutex<()> = Mutex::new(());
         let _preparation = lock_privacy_preparation(&PREPARATION_LOCK, &cancelled)?;
         if cancelled() {
             bail!("Privacy mode preparation cancelled.");
@@ -839,7 +929,7 @@ pub mod amyuni_idd {
         if check_install_driver(&mut is_async)? {
             PRIVACY_INITIALIZATION_PENDING.store(true, atomic::Ordering::Relaxed);
         }
-        if get_monitor_count() == VIRTUAL_DISPLAY_MAX_COUNT {
+        if get_monitor_count() >= VIRTUAL_DISPLAY_MAX_COUNT {
             bail!("There are already {VIRTUAL_DISPLAY_MAX_COUNT} monitors plugged in.");
         }
         plug_in_monitor_(true, is_async, Some(PRIVACY_MONITOR_TIMEOUT))?;
@@ -932,7 +1022,7 @@ pub mod amyuni_idd {
         }
 
         for _i in 0..to_plug_out_count {
-            let _ = plug_monitor_(false, None);
+            plug_monitor_(false, None)?;
         }
         Ok(())
     }
@@ -1107,7 +1197,7 @@ mod windows {
                 String::from_utf16(&dd.DeviceString),
             ) {
                 if let Some(s) = device_string {
-                    if ds.len() >= s.len() && &ds[..s.len()] == s {
+                    if ds.starts_with(s) {
                         device_names.push(device_name);
                     }
                 } else {

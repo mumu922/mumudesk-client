@@ -107,6 +107,52 @@ class CachedPeerData {
 
 class FfiModel with ChangeNotifier {
   final inkPresented = 0.obs;
+  final displayPending = false.obs;
+  Timer? _displayDeadline;
+
+  void cancelDisplayRequest() {
+    _displayDeadline?.cancel();
+    _displayDeadline = null;
+    displayPending.value = false;
+  }
+
+  Future<void> requestVirtualDisplay(int index, bool on) async {
+    if (displayPending.value || parent.target?.closed != false ||
+        !keyboard || viewOnly || !pi.isInstalled || !isPeerWindows) return;
+    if (isWindows && pi.platformAdditions['mumudesk_display_result'] == true) {
+      displayPending.value = true;
+      _displayDeadline = Timer(const Duration(seconds: 35), () {
+        cancelDisplayRequest();
+        if (parent.target?.closed == false) showToast('未收到虚拟屏回执，请检查被控端显示设置');
+      });
+    }
+    try {
+      await bind.sessionToggleVirtualDisplay(
+          sessionId: sessionId, index: index, on: on);
+    } catch (_) {
+      cancelDisplayRequest();
+      showToast('无法发送虚拟显示器请求');
+    }
+  }
+
+  void _onDisplayResult(String feedback) {
+    if (!displayPending.value) return;
+    cancelDisplayRequest();
+    final fields = feedback.split(':');
+    final count = fields.length == 2 ? int.tryParse(fields.last) : null;
+    final status = switch (fields.first) {
+      'Applied' when count != null => '被控端已确认显示变更，当前有 $count 块虚拟屏',
+      'KeptDisplay' when count != null => '保留最后一块屏幕或其他程序的虚拟屏，剩余 $count 块虚拟屏',
+      'Busy' => '显示配置正在变化，请稍后重试',
+      'Denied' => '请先退出隐私模式并确认已获得控制权限',
+      'Unavailable' => '需要 Windows 10 2004 或更高版本及已启动的被控服务',
+      'LastDisplay' => '不能移除最后一块活动屏幕',
+      'Unmanaged' => '没有可由当前被控服务移除的虚拟屏',
+      'Limit' => '已达到虚拟屏数量上限',
+      _ => 'Windows 未确认显示变更，请检查虚拟显示驱动和屏幕布局',
+    };
+    showToast(status);
+  }
   CachedPeerData cachedPeerData = CachedPeerData();
   PeerInfo _pi = PeerInfo();
   int? lastUserDisplay;
@@ -236,6 +282,7 @@ class FfiModel with ChangeNotifier {
     // forcefully disable relative mouse mode to prevent the user from being trapped.
     final hasKeyboardPerm = _permissions['keyboard'] != false;
     if (hadKeyboardPerm && !hasKeyboardPerm) {
+      cancelDisplayRequest();
       final inputModel = parent.target?.inputModel;
       inputModel?.stopDeviceInput();
       if (inputModel != null && inputModel.relativeMouseMode.value) {
@@ -251,6 +298,7 @@ class FfiModel with ChangeNotifier {
   bool get keyboard => _permissions['keyboard'] != false;
 
   clear() {
+    cancelDisplayRequest();
     _pi = PeerInfo();
     lastUserDisplay = null;
     _cancelPendingMonitorRestore();
@@ -340,6 +388,8 @@ class FfiModel with ChangeNotifier {
         closeConnection(id: peerId);
       } else if (name == 'toast') {
         handleToast(evt, sessionId, peerId);
+      } else if (name == 'mumudesk_display') {
+        _onDisplayResult(evt['state'] ?? '');
       } else if (name == 'mumudesk_ink') {
         final revision = int.tryParse(evt['state'] ?? '');
         if (revision != null && revision > 0) inkPresented.value = revision;
@@ -1824,6 +1874,7 @@ class FfiModel with ChangeNotifier {
 
     cachedPeerData.peerInfo['platform_additions'] =
         json.encode(_pi.platformAdditions);
+    notifyListeners();
   }
 
   handleFollowCurrentDisplay(
@@ -4488,6 +4539,7 @@ class FFI {
   Future<void> close({bool closeSession = true}) async {
     inputModel.stopDeviceInput();
     qualityMonitorModel.clearFrameSample();
+    ffiModel.cancelDisplayRequest();
     closed = true;
     if (isWeb) {
       platformFFI.clearVideoFrameCallback();

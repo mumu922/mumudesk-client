@@ -457,6 +457,7 @@ impl<T: InvokeUiSession> Session<T> {
         misc.set_toggle_virtual_display(ToggleVirtualDisplay {
             display: index,
             on,
+            report_result: cfg!(all(windows, feature = "flutter")),
             ..Default::default()
         });
         let mut msg_out = Message::new();

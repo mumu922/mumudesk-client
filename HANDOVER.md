@@ -1,6 +1,6 @@
 # 沐木远控交接记录
 
-更新于 2026-12-17 14:05 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
+更新于 2026-12-17 14:09 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
 
 ## 当前交接与问题卡（优先于下文历史记录）
 
@@ -31,6 +31,14 @@
 - **真实状态。** `libs/remote_printer/src/setup/setup.rs` 返回安装错误并检查 Windows 注册结果。`src/{server/printer_service,mumudesk/host}.rs` 和 `flutter/lib/models/mumudesk_host.dart` 分开回报被控进程加载适配器情况。`flutter/lib/desktop/{pages/desktop_setting_page,mumudesk/mumudesk_settings}.dart` 从沐木设置进入原生打印页，可安装、刷新、指定接收策略。保留远程修改限制与隐藏设置策略。
 - **任务和回执。** `src/{client/io_loop,server/connection,ipc,platform/windows}.rs`、`src/platform/windows.cc`、`flutter/lib/{common,models/model,models/printer_model}.dart`。指定设备丢失不改用默认设备，避免回送远控打印机。只向唯一符合条件的 Windows 远控会话发送，有多个接收端时明确拒绝。待确认任务 60 秒后丢弃，取件时再检权限。按 Windows XPS 任务实际回执提示取消、失败或完成，不能保证纸张输出。补充 `flutter/test/mumudesk_printer_test.dart` 和 Rust 用例。
 - **检查。** Windows GNU 库检查、MinGW C++ 语法检查、Dart 定向分析通过。尚需统一验证 Windows MSVC、安装/UAC、虚拟队列接收、撤权、断线、默认设备变化、取消与实际出纸。
+
+### 虚拟显示器（接 `dccc27e7d`）
+
+用户确认先完成云端可验证项，保留真机验收清单。全部功能开发后统一测试，通过仓库手动工作流 `publish=false` 打 Windows 非发布包。不得发布或连接业务服务器。
+
+- `libs/base/protos/message.proto` 和 `src/{server/connection,server/connection/virtual_display,virtual_display_manager,ui_session_interface,client/io_loop}.rs` 新增自愿回执。手动增减虚拟屏在后台执行。校验权限、服务、隐私模式、索引、数量上限和活动显示枚举，撤权或断开时取消等待。随包使用的 Amyuni 驱动与隐私准备互斥，移除数量不超过被控进程记录的数量，保留最后一个活动显示器。驱动只提供增减，无法确认同类外部工具并发创建的屏幕身份。旧客户端继续使用原生错误提示。
+- `flutter/lib/{common/widgets/toolbar,models/model,models/shortcut_model}.dart` 统一游戏面板、原生工具栏与快捷键入口，显示等待、已确认的活动数量、拒绝或超时。实际屏幕列表仍由被控端显示拓扑上报。新增 Windows 远端移除数量边界用例。
+- Windows x64 GNU Rust 1.75 库检查、Dart 定向分析通过。待真机复核首次安装驱动、Windows 10 2004 版本门槛、隐私切换、四屏上限、无头机、拔出最后一屏、撤权、重连与显示布局恢复。
 
 ### 2026-12-17 12:16 历史存档
 

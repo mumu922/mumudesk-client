@@ -566,11 +566,7 @@ void registerSessionShortcutActions(
             ffi.ffiModel.pi.amyuniVirtualDisplayCount == 0)) {
       return;
     }
-    bind.sessionToggleVirtualDisplay(
-      sessionId: sessionId,
-      index: kAllVirtualDisplay,
-      on: false,
-    );
+    ffi.ffiModel.requestVirtualDisplay(kAllVirtualDisplay, false);
   });
 
   // Privacy mode 1 / 2 — fallback handlers for the single-impl and null-impls

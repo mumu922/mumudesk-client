@@ -2790,6 +2790,12 @@ impl<T: InvokeUiSession> Remote<T> {
     async fn handle_back_notification(&mut self, notification: BackNotification) -> bool {
         match notification.union {
             #[cfg(all(windows, feature = "flutter"))]
+            Some(back_notification::Union::VirtualDisplay(result)) => {
+                let state = result.state.enum_value_or_default();
+                self.handler.device_status("mumudesk_display",
+                    &format!("{state:?}:{}", result.active_count));
+            }
+            #[cfg(all(windows, feature = "flutter"))]
             Some(back_notification::Union::InkPresented(revision)) => {
                 self.handler.device_status("mumudesk_ink", &revision.to_string());
             }

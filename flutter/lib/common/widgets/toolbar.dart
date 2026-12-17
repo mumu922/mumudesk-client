@@ -1530,18 +1530,20 @@ List<Widget> getVirtualDisplayMenuChildren(
   }
   final pi = ffi.ffiModel.pi;
   final privacyModeState = PrivacyModeState.find(id);
+  bool blocked() => privacyModeState.isNotEmpty ||
+      ffi.ffiModel.displayPending.value ||
+      !ffi.ffiModel.keyboard || ffi.ffiModel.viewOnly;
   if (pi.isRustDeskIdd) {
     final virtualDisplays = ffi.ffiModel.pi.RustDeskVirtualDisplays;
     final children = <Widget>[];
     for (var i = 0; i < kMaxVirtualDisplayCount; i++) {
       children.add(Obx(() => CkbMenuButton(
             value: virtualDisplays.contains(i + 1),
-            onChanged: privacyModeState.isNotEmpty
+            onChanged: blocked()
                 ? null
                 : (bool? value) async {
                     if (value != null) {
-                      bind.sessionToggleVirtualDisplay(
-                          sessionId: ffi.sessionId, index: i + 1, on: value);
+                      ffi.ffiModel.requestVirtualDisplay(i + 1, value);
                       clickCallBack?.call();
                     }
                   },
@@ -1551,13 +1553,10 @@ List<Widget> getVirtualDisplayMenuChildren(
     }
     children.add(Divider());
     children.add(Obx(() => MenuButton(
-          onPressed: privacyModeState.isNotEmpty
+          onPressed: blocked()
               ? null
               : () {
-                  bind.sessionToggleVirtualDisplay(
-                      sessionId: ffi.sessionId,
-                      index: kAllVirtualDisplay,
-                      on: false);
+                  ffi.ffiModel.requestVirtualDisplay(kAllVirtualDisplay, false);
                   clickCallBack?.call();
                 },
           ffi: ffi,
@@ -1566,42 +1565,43 @@ List<Widget> getVirtualDisplayMenuChildren(
     return children;
   }
   if (pi.isAmyuniIdd) {
-    final count = ffi.ffiModel.pi.amyuniVirtualDisplayCount;
+    int count() => ffi.ffiModel.pi.amyuniVirtualDisplayCount;
     final children = <Widget>[
-      Obx(() => Row(
+      AnimatedBuilder(
+        animation: ffi.ffiModel,
+        builder: (_, __) => Obx(() => Row(
             children: [
               TextButton(
-                onPressed: privacyModeState.isNotEmpty || count == 0
+                onPressed: blocked() || count() == 0
                     ? null
                     : () {
-                        bind.sessionToggleVirtualDisplay(
-                            sessionId: ffi.sessionId, index: 0, on: false);
+                        ffi.ffiModel.requestVirtualDisplay(0, false);
                         clickCallBack?.call();
                       },
                 child: Icon(Icons.remove),
               ),
-              Text(count.toString()),
+              Text(count().toString()),
               TextButton(
-                onPressed: privacyModeState.isNotEmpty || count == 4
+                onPressed: blocked() || count() >= kMaxVirtualDisplayCount
                     ? null
                     : () {
-                        bind.sessionToggleVirtualDisplay(
-                            sessionId: ffi.sessionId, index: 0, on: true);
+                        ffi.ffiModel.requestVirtualDisplay(0, true);
                         clickCallBack?.call();
                       },
                 child: Icon(Icons.add),
               ),
+              if (ffi.ffiModel.displayPending.value)
+                const SizedBox.square(dimension: 14,
+                  child: CircularProgressIndicator(strokeWidth: 1.5)),
             ],
           )),
+      ),
       Divider(),
       Obx(() => MenuButton(
-            onPressed: privacyModeState.isNotEmpty || count == 0
+            onPressed: blocked() || count() == 0
                 ? null
                 : () {
-                    bind.sessionToggleVirtualDisplay(
-                        sessionId: ffi.sessionId,
-                        index: kAllVirtualDisplay,
-                        on: false);
+                    ffi.ffiModel.requestVirtualDisplay(kAllVirtualDisplay, false);
                     clickCallBack?.call();
                   },
             ffi: ffi,

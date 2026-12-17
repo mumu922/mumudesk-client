@@ -738,6 +738,24 @@ message CaptureDisplays {
 message ToggleVirtualDisplay {
   int32 display = 1;
   bool on = 2;
+  bool report_result = 3;
+}
+
+message VirtualDisplayResult {
+  enum State {
+    Unknown = 0;
+    Applied = 1;
+    Busy = 2;
+    Denied = 3;
+    Unavailable = 4;
+    LastDisplay = 5;
+    Unmanaged = 6;
+    Limit = 7;
+    Failed = 8;
+    KeptDisplay = 9;
+  }
+  State state = 1;
+  uint32 active_count = 2;
 }
 
 message TogglePrivacyMode {
@@ -895,6 +913,7 @@ message BackNotification {
     BlockInputState block_input_state = 2;
     bool gamepad_ready = 5;
     uint64 ink_presented = 6;
+    VirtualDisplayResult virtual_display = 7;
   }
   // Supplementary message, for "PrvOnFailed" and "PrvOffFailed"
   string details = 3;

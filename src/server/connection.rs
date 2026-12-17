@@ -296,6 +296,8 @@ fn can_restore_display_resolution_on_game_mode_exit(remote_connection_count: usi
 
 #[cfg(windows)]
 mod game;
+#[cfg(windows)]
+mod virtual_display;
 
 #[cfg(windows)]
 fn apply_wallpaper_preferences() {
@@ -486,6 +488,8 @@ pub struct Connection<'a> {
     block_input: bool,
     privacy_mode: bool,
     // Dropping the receiver cancels the pending activation.
+    #[cfg(windows)]
+    pending_virtual_display: Option<virtual_display::Pending>,
     #[cfg(windows)]
     privacy_preparation: Option<(
         String,
@@ -735,6 +739,8 @@ impl Connection<'_> {
             recording: Self::permission(keys::OPTION_ENABLE_RECORD_SESSION, &control_permissions),
             block_input: Self::permission(keys::OPTION_ENABLE_BLOCK_INPUT, &control_permissions),
             privacy_mode: Self::permission(keys::OPTION_ENABLE_PRIVACY_MODE, &control_permissions),
+            #[cfg(windows)]
+            pending_virtual_display: None,
             #[cfg(windows)]
             privacy_preparation: None,
             control_permissions,
@@ -1393,6 +1399,8 @@ impl Connection<'_> {
                     }
                     #[cfg(windows)]
                     conn.portable_check();
+                    #[cfg(windows)]
+                    conn.poll_virtual_display().await;
                     #[cfg(windows)]
                     if let Some((impl_key, _)) = conn.privacy_preparation.as_ref() {
                         let impl_key = impl_key.clone();
@@ -2809,7 +2817,8 @@ impl Connection<'_> {
     }
 
     #[cfg(windows)]
-    fn release_input_devices(&self) {
+    fn release_input_devices(&mut self) {
+        self.pending_virtual_display = None;
         if !self.is_remote() {
             return;
         }
@@ -4299,7 +4308,7 @@ impl Connection<'_> {
                     }
                     #[cfg(windows)]
                     Some(misc::Union::ToggleVirtualDisplay(t)) => {
-                        if self.authorized && self.is_remote() && self.peer_keyboard_enabled() {
+                        if self.authorized && self.is_remote() {
                             self.toggle_virtual_display(t).await;
                         }
                     }
@@ -5191,48 +5200,6 @@ impl Connection<'_> {
                 );
             }
             drop(lock);
-        }
-    }
-
-    #[cfg(windows)]
-    async fn toggle_virtual_display(&mut self, t: ToggleVirtualDisplay) {
-        let make_msg = |text: String| {
-            let mut msg_out = Message::new();
-            let res = MessageBox {
-                msgtype: "nook-nocancel-hasclose".to_owned(),
-                title: "Virtual display".to_owned(),
-                text,
-                link: "".to_owned(),
-                ..Default::default()
-            };
-            msg_out.set_message_box(res);
-            msg_out
-        };
-
-        if t.on {
-            if !virtual_display_manager::is_virtual_display_supported() {
-                self.send(make_msg("idd_not_support_under_win10_2004_tip".to_string()))
-                    .await;
-            } else {
-                if let Err(e) = virtual_display_manager::plug_in_monitor(t.display as _, Vec::new())
-                {
-                    log::error!("Failed to plug in virtual display: {}", e);
-                    self.send(make_msg(format!(
-                        "Failed to plug in virtual display: {}",
-                        e
-                    )))
-                    .await;
-                }
-            }
-        } else {
-            if let Err(e) = virtual_display_manager::plug_out_monitor(t.display, false, true) {
-                log::error!("Failed to plug out virtual display {}: {}", t.display, e);
-                self.send(make_msg(format!(
-                    "Failed to plug out virtual displays: {}",
-                    e
-                )))
-                .await;
-            }
         }
     }
 
