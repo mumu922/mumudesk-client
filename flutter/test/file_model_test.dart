@@ -231,7 +231,7 @@ void main() {
     record(1);
     record(2, cancel: true, bytes: 2);
     model.updateCurrentClientId(1);
-    await tester.pump();
+    await tester.pump(Duration.zero);
     expect(model.currentJobTable.single.state, JobState.inProgress);
     record(1, error: 'Failed to rename received file: error 32');
     record(1, bytes: 3);
@@ -244,7 +244,7 @@ void main() {
     expect(model.currentJobTable.last.display(), 'Skipped');
     expect(model.currentJobTable.last.finishedSize, 0);
     model.updateCurrentClientId(2);
-    await tester.pump();
+    await tester.pump(Duration.zero);
     record(2, done: true);
     expect(model.currentJobTable.single.err, 'cancel');
     expect(model.currentJobTable.single.finishedSize, 2);
