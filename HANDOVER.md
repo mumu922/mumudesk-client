@@ -2,9 +2,13 @@
 
 更新于 2026-12-18 北京时间，产品 1.0.0，核心 1.5.5，目标 Windows x64。以 `git log -1 --oneline` 和 `origin/main` 核对当前版本。旧时间线及停工记录已归档，可用 `git show a038d57c3:HANDOVER.md` 查阅。
 
+**本轮交付**　[Windows #23](https://github.com/mumu922/mumudesk-client/actions/runs/50129233260) 构建提交 `26016d4d1`，未发布。Windows 原生文件测试 22 通过、3 忽略，应用 39 通过，Flutter 82 通过。GitHub 警告注解 0 条。原工作流在独立冒烟检查时遇到路径比较失败，整次状态仍为失败。[原包诊断](https://github.com/mumu922/mumudesk-client/actions/runs/50143700238) 记录到同一路径带有或不带有单点目录分量。脚本 `b9d8f5e49` 对实际路径和预期路径均规范化后再比较。[最终原包复测](https://github.com/mumu922/mumudesk-client/actions/runs/50143930439) 通过且无警告。临时复测工作流已移除，正式工作流保留全新虚拟机检查和发布前置条件。
+
+[安装版和便携版](https://github.com/mumu922/mumudesk-client/actions/runs/50129233260/artifacts/17156253295) 均未签名，按文件名切换行为，SHA-256 均为 `7b80546536892b280c1673d13fe7d250ea6ac6b2de56ab7a7ebf947a6fb2efc1`。本地与两次独立复测均核对原包摘要。[最终报告](https://github.com/mumu922/mumudesk-client/actions/runs/50143930439/artifacts/17157167334) 的 commit 表示脚本版本。Windows Server 2022 AMD64 镜像 20261213.394.1 上 12 个布尔检查均通过，包含阻断外联、便携版启动、静默安装、服务运行和自动启动类型、两个快捷方式、ID 初始化、拒绝无效 ID、部署配置、驱动文件及剪贴板设置回读。未验证真实重启、驱动功能或在线连接。双机和外设仍按 [验收单](WINDOWS_ACCEPTANCE.md) 执行。
+
 **本轮接续**　从 `d47bd4458` 补完 W-01，代码 `d99866d09`。Windows 桌面 `common.dart`、`peer_card.dart` 在连接及设置管理员终端标志前拒绝跨服 ID。`src/flutter.rs`、`src/client.rs` 在保存 ID 和建连前复查。`src/mumudesk.rs`、`src/common.rs`、`src/rendezvous_mediator.rs` 和主控打洞、回退中转路径限定预设部署，已上报的其他中转地址也不接受。继续使用既有 Windows 固定公钥。直接 IP、中转后缀、代理和 WebSocket 传输逻辑保留。
 
-**统一回归**　本机 Windows Flutter 3.24.5 使用已核验摘要的 #21 bridge-artifact 与更新后的 pub 依赖，按 Windows 工作流定向 82 项全过。隔离后端首次 13 项后清理 test.db 报 WinError 32，`f9c6915bb` 仅修 `web/backend/tests/test_api.py` 的 SQLite 测试连接关闭，重跑 13 项通过。下一步先查 main 的 Windows workflow_dispatch（publish=false），核对同一代码的 MSVC、base、离线冒烟与产物，勿重复触发。W-04 双机仍待验。录像跳过，HDR 只读预览。
+**统一回归**　本机 Windows Flutter 3.24.5 使用已核验摘要的 #21 bridge-artifact 与更新后的 pub 依赖，按 Windows 工作流定向 82 项全过。隔离后端首次 13 项后清理 test.db 报 WinError 32，`f9c6915bb` 仅修 `web/backend/tests/test_api.py` 的 SQLite 测试连接关闭，重跑 13 项通过。本轮 Windows 证据见上方。W-04 双机仍待验。录像跳过，HDR 只读预览。
 
 **接手重点**　从 `c0bd1ffb6` 接续。六项文件传输修复均已推送，`cb271d30f` 包含 Rust 收发、落盘和回执，`fdf9a4788` 包含两端界面与回归用例，`1683af2bd` 修正会话切换测试的零延时等待，原断言保留。主控文件传输页、被控端记录侧栏的离线截图均已获用户确认。**录像存在假状态，用户要求跳过，未修。HDR 仅保留原有只读预览。**
 
@@ -18,26 +22,26 @@
 
 一条 libyuv 注解。#22 日志显示选择 clang-cl 和 x86_64-pc-windows-msvc。[RustDesk 上游配方](https://github.com/rustdesk/rustdesk/blob/master/res/vcpkg/libyuv/portfile.cmake) 对 MSVC 桌面目标强制 clang-cl，末尾却重新读取默认工具链。[微软上游配方](https://github.com/microsoft/vcpkg/blob/master/ports/libyuv/portfile.cmake) 将 MSVC 提示附在 usage。当前改用实际 CMake C++ 编译器记录，未切换成功则报错，保留真实 MSVC 分支的告警。
 
-四条 vcpkg 替换警告由 #22 调用栈及固定版本配方定位。重跑会记录替换前的 Libs 项，只对实际存在的目标执行替换。
+四条 vcpkg 替换警告由 #22 调用栈及固定版本配方定位。[重跑日志](https://github.com/mumu922/mumudesk-client/actions/runs/50129233260/job/154572475129) 记录了替换前的 Libs，仅在目标存在时替换。缓存恢复 13 个包。libyuv 的 Release 和 Debug 均实际使用 VS 2022 自带的 clang-cl 19.1.5，目标 x86_64-pc-windows-msvc。独立安装的 LLVM 15.0.6 不是这两个配置所选的编译器。MSVC 告警误报，未做帧率或 SIMD 性能实测。
 
 | 文件（相对各自包目录） | #22 配方行 | 意图与未生效原因 |
 | --- | --- | --- |
-| AOM `lib/pkgconfig/aom.pc` | aom/portfile.cmake 62 | Release 去除 Windows 无需的独立数学库。文件不含原规则所找的空格加 -lm。 |
-| AOM `debug/lib/pkgconfig/aom.pc` | aom/portfile.cmake 64 | Debug 同一处理，未出现 -lm。 |
-| FFmpeg `lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Release 去掉重复的 Cygwin -libpath。未出现以 /lib/pkgconfig/../../lib 加空格结尾的完整旧路径。 |
-| FFmpeg `debug/lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Debug 去掉重复的调试库路径，未出现 /debug/lib/pkgconfig/../../lib 加空格的旧写法。 |
+| AOM `lib/pkgconfig/aom.pc` | aom/portfile.cmake 62 | Release 去除 Windows 无需的独立数学库。实际只有 -L 和 -laom，无 -lm。 |
+| AOM `debug/lib/pkgconfig/aom.pc` | aom/portfile.cmake 64 | Debug 去除独立数学库，实际只有 -L 和 -laom，无 -lm。 |
+| FFmpeg `lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Release 去掉重复的 Cygwin -libpath。实际为规范的 Windows 路径 -libpath:C:/vcpkg/installed/x64-windows-static/lib，没有 pkgconfig/../../lib 分量。 |
+| FFmpeg `debug/lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Debug 去掉重复的调试库路径，实际为 -libpath:C:/vcpkg/installed/x64-windows-static/debug/lib，没有 pkgconfig/../../lib 分量。 |
 
-**账号与上报修复，待统一测试**　`flutter/lib/utils/mumudesk_api.dart` 统一判断登录过期和后端明确的账号禁用。`models/user_model.dart`、`ab_model.dart`、`group_model.dart`、`mumudesk_password_sync.dart` 和 `utils/mumudesk_account_reporter.dart` 对当前会话处理失效、回读与缓存，普通网络错误不清登录。改本机 ID 后下一次心跳重新上报设备信息，不受旧 ID 的失败等待影响。`desktop/mumudesk/mumudesk_account.dart` 根据本次同步结果提示，跳过拉取不报同步成功。未更改接口或密码存储方式。
+**账号与上报修复，定向回归通过**　`flutter/lib/utils/mumudesk_api.dart` 统一判断登录过期和后端明确的账号禁用。`models/user_model.dart`、`ab_model.dart`、`group_model.dart`、`mumudesk_password_sync.dart` 和 `utils/mumudesk_account_reporter.dart` 对当前会话处理失效、回读与缓存，普通网络错误不清登录。改本机 ID 后下一次心跳重新上报设备信息，不受旧 ID 的失败等待影响。`desktop/mumudesk/mumudesk_account.dart` 根据本次同步结果提示，跳过拉取不报同步成功。未更改接口或密码存储方式。
 
-**Windows 打包，待统一验证**　`.github/workflows/bridge.yml` 仅为本项目 x64 生成需要的桥接版本，非发布构建按固定版本缓存生成工具，仍从当前源码生成代码。`.github/workflows/mumudesk-windows.yml` 在生成期间准备 Windows 依赖，仅取本次运行的桥接产物。发布继续禁用缓存，需两项成功。`scripts/mumudesk-smoke.ps1` 读取部署选项时区分公钥大小写。#21 在 main 未命中原生依赖缓存，旧分支缓存不共享。20 分钟是目标，冷构建与热构建用时需分别核实。
+**Windows 打包，定向回归通过**　`.github/workflows/bridge.yml` 仅为本项目 x64 生成需要的桥接版本，非发布构建按固定版本缓存生成工具，仍从当前源码生成代码。`.github/workflows/mumudesk-windows.yml` 在生成期间准备 Windows 依赖，仅取本次运行的桥接产物。发布继续禁用缓存，需两项成功。`scripts/mumudesk-smoke.ps1` 读取部署选项时区分公钥大小写。#21 在 main 未命中原生依赖缓存，旧分支缓存不共享。20 分钟是目标，冷构建与热构建用时需分别核实。
 
 ## 核心问题卡
 
 | 编号 | 问题和状态 | 验收依据 |
 | --- | --- | --- |
-| W-01 | 已改 `d99866d09`，Flutter 两项入口用例通过，原生用例已加入 Windows 工作流选集 | 仍需隔离网络下核对桌面、命令行和深链入口、回退中转和被控端应答。禁止访问业务服 |
-| W-02 | 改名后的设备上报受旧 ID 失败等待影响，跳过地址簿拉取仍可能提示成功。已改 `7476165b0`，待统一验证 | 旧请求、过期、禁用、普通拒绝、改 ID 和登录时刷新 |
-| W-03 | 重连误续、关远控窗口清除同设备续传记录、撤权后保留旧进度。恢复条件已改 `6a2ccbd53`，补充会话隔离和不可重试断线处理，待统一验证 | 只恢复当前活动任务，终态不被迟到事件覆盖，普通会话不得改文件任务列表 |
+| W-01 | 已改 `d99866d09`，Flutter 两项入口用例通过，Windows 原生用例通过 | 仍需隔离网络下核对桌面、命令行和深链入口、回退中转和被控端应答。禁止访问业务服 |
+| W-02 | 改名后的设备上报受旧 ID 失败等待影响，跳过地址簿拉取仍可能提示成功。已改 `7476165b0`，定向回归通过 | 旧请求、过期、禁用、普通拒绝、改 ID 和登录时刷新 |
+| W-03 | 重连误续、关远控窗口清除同设备续传记录、撤权后保留旧进度。恢复条件已改 `6a2ccbd53`，补充会话隔离和不可重试断线处理，定向回归通过 | 只恢复当前活动任务，终态不被迟到事件覆盖，普通会话不得改文件任务列表 |
 | W-04 | 缺少两台获授权 Windows 设备、隔离账号服务及可控的打洞网络。真机验收仍阻塞 | 安装和便携版按 `WINDOWS_ACCEPTANCE.md` 分别记录，回环或单元用例不能替代 |
 
 ## 已实现、未实现、未验证总表
@@ -65,7 +69,7 @@
 | 打印与虚拟显示器 | 虚拟队列、XPS 任务回执、虚拟屏增减和显示枚举 | 需对应驱动。打印任务完成不能证明出纸，Amyuni 仅按数量增减 | 签名、安装、指定打印机失效、出纸、隐私互斥和最后一屏保护 |
 | USB/IP | 共享、临时通道、接入、端口核对和分离 | 需 usbipd-win、usbip-win2 和驱动。关闭隧道后仍需手动停止系统共享 | 热插拔、占用、设备实例和实际释放 |
 | 游戏输入与数位板 | XInput 按键映射、虚拟手柄、Windows 触屏游戏键盘、Windows Ink | 透传需 ViGEmBus。移动端游戏键盘不在本轮 Windows 交付范围 | 真手柄摇杆与扳机、笔压、跨屏、断线释放 |
-| 构建与交付 | Windows #21 的正式桥接和窗口辅助程序通过 | 旧构建已取消，未核验安装包、便携版与哈希 | MSVC、驱动、离线冒烟、安装版和便携版双机验收 |
+| 构建与交付 | Windows #23 已核验安装包、便携版与哈希，原包独立离线安装通过 | 包未签名，未发布 | 驱动实际运行、安装版和便携版双机验收 |
 
 ## 双向文件传输
 
@@ -77,7 +81,7 @@
 - **续传和收尾。** 两个方向的 `OffsetBlk` 是 32 位字节偏移。保留 0 至 4 GiB 减 1 字节，超过源文件或达到 4 GiB 时提示从头传，不截断偏移。普通大文件可从头传。发送端复用已打开的源文件，跳过一项仍让接收端校验并发布末项。A 上传等 B 回执，断线未确认不能当成成功。
 - **被控端记录。** `src/server/connection.rs` 处理便携进程直接读取，`src/ui_cm_interface.rs` 处理安装服务委托的读取及接收写入。都通过已有传输日志回报，清单失败、读写失败及断开保留原因。B 发送时协议没有 A 的落盘回执，日志只能确认本机发送步骤。未新增历史库、协议、IPC 字段或 FFI。`libs/base/src/fs/download_tests.rs` 和连接管理器模块已加用例，Windows 工作流已单列 `base` 文件测试。
 - **主控界面。** `flutter/lib/models/file_model.dart` 保留最后一次实报字节数，完成、失败、取消或跳过后不再接受迟到的进度、目录、成功或错误事件。空文件要等结束回执，只有明确跳过才显示跳过。`flutter/lib/desktop/pages/file_manager_page.dart` 在收齐字节时等待结果，失败展示原因，取消保留记录，可再移除。
-- **断线重连，待统一测试。** `flutter/lib/models/file_model.dart` 只自动恢复当前窗口仍在传输且编号、方向和源路径匹配的任务。已暂停的继续暂停，缺少对应记录时按新会话恢复为暂停，已经完成、取消或失败的记录不再启动。异步注册期间再次检查取消和关闭，回归用例在 `flutter/test/file_model_test.dart`。
+- **断线重连，定向回归通过。** `flutter/lib/models/file_model.dart` 只自动恢复当前窗口仍在传输且编号、方向和源路径匹配的任务。已暂停的继续暂停，缺少对应记录时按新会话恢复为暂停，已经完成、取消或失败的记录不再启动。异步注册期间再次检查取消和关闭，回归用例在 `flutter/test/file_model_test.dart`。
 - **多窗口和撤权。** `src/client/io_loop.rs` 只允许沐木 Windows 文件会话在退出时写回任务清单。`flutter/lib/models/model.dart`、`file_model.dart` 在不再重试的连接错误后结束进行中的任务，保留最后实报字节和缺回执提示。文件页退出时清理界面任务，避免异步恢复操作在退出后继续。
 - **被控界面。** `flutter/lib/models/cm_file_model.dart` 和 `flutter/lib/desktop/pages/server_page.dart` 按连接、方向及任务号匹配会话内记录。收到明确结果才结束。只读完源文件时不声称对端已保存。`flutter/test/file_model_test.dart` 覆盖终态后迟到的消息、空文件和会话隔离。
 - **验证边界。** 两页均使用真实 Flutter 组件注入离线事件渲染。截图确认只覆盖显示效果。隔离回环、Windows 单机冒烟和双机验收分别记录。未改录像、HDR、服务端或协议。
@@ -105,7 +109,6 @@
 | Windows GNU 兼容环境 | 隔离 Wine 运行 `base` 23 通过，3 个符号链接权限用例忽略。另以共享锁与稀疏文件验证改名失败保留原件、4 GiB 减 1 字节允许、4 GiB 及以上拒绝 | 不能代替原生 Windows MSVC、NTFS 或双机传输 |
 | Windows GNU 双向回环 | 在断外网的 Wine 环境中用实际 `TransferJob`、TCP 和文件协议传输。双向各 4 份文件的 SHA-256 一致，含空文件、中文嵌套目录、多块数据、覆盖和续传。两次跳过均保留原件。另在 262144 字节处断开并重建两端任务，双向续传后哈希一致 | 临时测试模拟上传 IPC 清单，未经过完整桌面会话。仅验证文件层续传 |
 | 大文件与写满 | 4295098405 字节稀疏源文件，双向从头各传一次、再分别从偏移 4294967295 续传，四份均与源文件 SHA-256 一致。独立 2 MiB 临时卷双向写满均返回系统错误 112，原件未替换 | 此处哈希只用于核对测试数据。临时回环用例在仓库外，未加入 CI |
-| 待核实 | [#20](https://github.com/mumu922/mumudesk-client/actions/runs/50094251035) 使用修正测试前的提交，已被 #21 取代并取消。本轮 #21 也已取消，需对最终代码重新打包 | 当前 Linux 无 Windows 双机、HDR 显示器或实物外设 |
 | 历史结果 | `ac229fd8c` 阶段 Flutter 定向 50 通过、4 跳过，隔离后端 13 通过。附加回归 141 通过、1 跳过、2 项鼠标重放超时，`03f7c5b0f` 修等待后整组复跑中断。旧 [Windows #19](https://github.com/mumu922/mumudesk-client/actions/runs/50076594201) 已取消 | 历史数字不覆盖本轮改动，当前结果见上方 |
 
 ## 接手顺序与工作约束
