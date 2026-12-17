@@ -254,7 +254,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           children.add(const _Account());
           break;
         case SettingsTabKey.printer:
-          children.add(const _Printer());
+          children.add(const DesktopPrinterSettings());
           break;
         case SettingsTabKey.about:
           children.add(const _About());
@@ -2490,18 +2490,69 @@ class _CheckboxState extends State<_Checkbox> {
   }
 }
 
-class _Printer extends StatefulWidget {
-  const _Printer({super.key});
+class DesktopPrinterSettings extends StatefulWidget {
+  const DesktopPrinterSettings({super.key});
 
   @override
-  State<_Printer> createState() => __PrinterState();
+  State<DesktopPrinterSettings> createState() => _DesktopPrinterSettingsState();
 }
 
-class __PrinterState extends State<_Printer> {
+class _DesktopPrinterSettingsState extends State<DesktopPrinterSettings> {
+  static const _event = 'install-printer-res';
+  bool _installing = false;
+  String _failure = '';
+
+  @override
+  void initState() {
+    super.initState();
+    platformFFI.registerEventHandler(_event, _event, (evt) async {
+      if (!mounted) return;
+      setState(() {
+        _installing = false;
+        _failure = evt['success'] == true ? '' : evt['msg'].toString();
+      });
+    }, replace: true);
+  }
+
+  @override
+  void dispose() {
+    platformFFI.unregisterEventHandler(_event, _event);
+    super.dispose();
+  }
+
+  Future<void> _install() async {
+    if (_installing || bind.isDisableSettings()) return;
+    if (stateGlobal.videoConnCount > 0 && await canBeBlocked()) return;
+    if (!mounted || _installing) return;
+    setState(() {
+      _installing = true;
+      _failure = '';
+    });
+    try {
+      await bind.mainSetCommon(key: 'install-printer', value: '');
+    } catch (_) {
+      if (mounted) setState(() {
+        _installing = false;
+        _failure = '无法请求 Windows 安装打印机，请检查管理员权限。';
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final scrollController = ScrollController();
-    return ListView(controller: scrollController, children: [
+    return ListView(primary: false, children: [
+      if (appName == 'MuMuDesk')
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () {
+              unawaited(gFFI.serverModel.readHostStatus());
+              setState(() {});
+            },
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('重新读取打印机'),
+          ),
+        ),
       outgoing(context),
       incoming(context),
     ]).marginOnly(bottom: _kListViewBottomMargin);
@@ -2526,45 +2577,37 @@ class __PrinterState extends State<_Printer> {
       ).marginOnly(left: _kCardLeftMargin);
     }
 
-    Widget tipPrinterNotInstalled() {
-      final failedMsg = ''.obs;
-      platformFFI.registerEventHandler(
-          'install-printer-res', 'install-printer-res', (evt) async {
-        if (evt['success'] as bool) {
-          setState(() {});
-        } else {
-          failedMsg.value = evt['msg'] as String;
-        }
-      }, replace: true);
-      return Column(children: [
-        Obx(
-          () => failedMsg.value.isNotEmpty
-              ? Offstage()
-              : Align(
-                  alignment: Alignment.topLeft,
-                  child: Text(translate('printer-{$appName}-not-installed-tip'))
-                      .marginOnly(bottom: 10.0),
-                ),
-        ),
-        Obx(
-          () => failedMsg.value.isEmpty
-              ? Offstage()
-              : Align(
-                  alignment: Alignment.topLeft,
-                  child: Text(failedMsg.value,
-                          style: DefaultTextStyle.of(context)
-                              .style
-                              .copyWith(color: Colors.red))
-                      .marginOnly(bottom: 10.0)),
-        ),
-        _Button('Install {$appName} Printer', () {
-          failedMsg.value = '';
-          bind.mainSetCommon(key: 'install-printer', value: '');
-        })
-      ]).marginOnly(left: _kCardLeftMargin, bottom: 2.0);
-    }
+    Widget tipPrinterNotInstalled() => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(translate('printer-{$appName}-not-installed-tip')),
+            if (_failure.isNotEmpty)
+              Text(_failure, style: const TextStyle(color: Colors.red)),
+            if (_installing)
+              const Text('正在等待 Windows 安装和授权结果…'),
+            _Button('Install {$appName} Printer', _install, enabled: !_installing),
+          ],
+        ).marginOnly(left: _kCardLeftMargin, bottom: 2.0);
 
     Widget tipReady() {
+      if (appName == 'MuMuDesk') {
+        return Align(
+          alignment: Alignment.topLeft,
+          child: AnimatedBuilder(
+            animation: gFFI.serverModel,
+            builder: (_, __) {
+              final adapter = gFFI.serverModel.host.printerAdapter;
+              final status = switch (adapter) {
+                true => '被控进程已加载打印适配器。',
+                false => '被控进程未加载打印适配器，请检查安装文件并重启服务。',
+                null => '未能确认被控进程的打印适配器状态。',
+              };
+              return Text('Windows 已注册 $appName Printer。$status\n'
+                  '在本机应用中选择此打印机，可将任务发给唯一连接的 Windows 主控端。请先在安全设置允许远程打印。');
+            },
+          ),
+        ).marginOnly(left: _kCardLeftMargin);
+      }
       return Align(
         alignment: Alignment.topLeft,
         child: Text(translate('printer-{$appName}-ready-tip')),
@@ -2572,10 +2615,7 @@ class __PrinterState extends State<_Printer> {
     }
 
     final installed = bind.mainIsInstalled();
-    // `is-printer-installed` may fail, but it's rare case.
-    // Add additional error message here if it's really needed.
-    final isPrinterInstalled =
-        bind.mainGetCommonSync(key: 'is-printer-installed') == 'true';
+    final printer = bind.mainGetCommonSync(key: 'is-printer-installed');
 
     final List<Widget> children = [];
     if (!isSupportPrinterDriver) {
@@ -2583,8 +2623,10 @@ class __PrinterState extends State<_Printer> {
     } else {
       children.addAll([
         if (!installed) tipClientNotInstalled(),
-        if (installed && !isPrinterInstalled) tipPrinterNotInstalled(),
-        if (installed && isPrinterInstalled) tipReady()
+        if (installed && printer == 'false') tipPrinterNotInstalled(),
+        if (installed && printer == 'true') tipReady(),
+        if (installed && printer != 'true' && printer != 'false')
+          const Text('无法读取 Windows 打印机状态，请检查打印后台处理服务。'),
       ]);
     }
     return _Card(title: 'Outgoing Print Jobs', children: children);
@@ -2592,12 +2634,16 @@ class __PrinterState extends State<_Printer> {
 
   Widget incoming(BuildContext context) {
     onRadioChanged(String value) async {
+      if (value == kValuePrinterIncomingJobDismiss) {
+        await mainSetLocalBoolOption(kKeyPrinterAllowAutoPrint, false);
+      }
       await bind.mainSetLocalOption(
           key: kKeyPrinterIncomingJobAction, value: value);
-      setState(() {});
+      if (mounted) setState(() {});
     }
 
-    PrinterOptions printerOptions = PrinterOptions.load();
+    final printerOptions = PrinterOptions.load();
+    final missing = !printerOptions.printerNames.contains(printerOptions.printerName);
     return _Card(title: 'Incoming Print Jobs', children: [
       _Radio(context,
           value: kValuePrinterIncomingJobDismiss,
@@ -2614,16 +2660,20 @@ class __PrinterState extends State<_Printer> {
           groupValue: printerOptions.action,
           label: 'use-the-selected-printer-tip',
           onChanged: onRadioChanged),
+      if (printerOptions.action == kValuePrinterIncomingJobSelected && missing)
+        const Text('请选择本机打印机。指定设备不可用时，任务不会转给默认打印机。')
+            .marginOnly(left: _kCardLeftMargin),
       if (printerOptions.printerNames.isNotEmpty)
         ComboBox(
-          initialKey: printerOptions.printerName,
-          keys: printerOptions.printerNames,
-          values: printerOptions.printerNames,
+          initialKey: missing ? '' : printerOptions.printerName,
+          keys: [if (missing) '', ...printerOptions.printerNames],
+          values: [if (missing) '请选择打印机', ...printerOptions.printerNames],
           enabled: printerOptions.action == kValuePrinterIncomingJobSelected,
           onChanged: (value) async {
+            if (value.isEmpty) return;
             await bind.mainSetLocalOption(
                 key: kKeyPrinterSelected, value: value);
-            setState(() {});
+            if (mounted) setState(() {});
           },
         ).marginOnly(left: 10),
       _OptionCheckBox(

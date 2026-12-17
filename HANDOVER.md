@@ -1,6 +1,6 @@
 # 沐木远控交接记录
 
-更新于 2026-12-17 13:59 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
+更新于 2026-12-17 14:05 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
 
 ## 当前交接与问题卡（优先于下文历史记录）
 
@@ -24,6 +24,13 @@
 - `libs/base/protos/message.proto`、`src/whiteboard/{mod,client,client/annotations,server,windows}.rs`、`src/server/connection.rs` 增加笔迹版本及窗口绘制回执。仅在被控端对应图层提交成功后回复，撤权或断开时取消等待并移除本会话图层。旧端只能显示发送状态。仍需双机验证多会话叠加、撤权、移动/切换屏幕、UAC、图层透明合成及清屏。
 - `src/{client/io_loop,ui_session_interface,flutter}.rs` 与 `flutter/lib/models/model.dart` 将设备回执独立于普通弹窗，采集每屏解码计数时同时清零。Windows 沐木版采样失效后隐藏旧画面。界面见 `flutter/lib/desktop/mumudesk/mumudesk_{whiteboard,screen_wall,game_mode}.dart`，屏幕墙复用本窗口已连接标签并跟踪重新挂接，不新建连接。静止桌面可为零帧，仍需双机实测多屏、断线、重连和后台标签渲染。
 - 已完成本批 Dart 定向分析（原生页面保留提示）和 Windows x64 GNU 库编译检查。暂未运行统一测试或打包。
+
+### 远程打印（接 `216daddfe`）
+
+- **打包缺项。** `.github/workflows/mumudesk-windows.yml` 原来只带显示驱动，缺少打印 INF 和适配器 DLL。现按仓库原生构建流程的固定 SHA-256 下载两项依赖，`scripts/mumudesk-smoke.ps1` 增加安装目录检查。此处仅修改构建规则，尚未打包或验证驱动签名。
+- **真实状态。** `libs/remote_printer/src/setup/setup.rs` 返回安装错误并检查 Windows 注册结果。`src/{server/printer_service,mumudesk/host}.rs` 和 `flutter/lib/models/mumudesk_host.dart` 分开回报被控进程加载适配器情况。`flutter/lib/desktop/{pages/desktop_setting_page,mumudesk/mumudesk_settings}.dart` 从沐木设置进入原生打印页，可安装、刷新、指定接收策略。保留远程修改限制与隐藏设置策略。
+- **任务和回执。** `src/{client/io_loop,server/connection,ipc,platform/windows}.rs`、`src/platform/windows.cc`、`flutter/lib/{common,models/model,models/printer_model}.dart`。指定设备丢失不改用默认设备，避免回送远控打印机。只向唯一符合条件的 Windows 远控会话发送，有多个接收端时明确拒绝。待确认任务 60 秒后丢弃，取件时再检权限。按 Windows XPS 任务实际回执提示取消、失败或完成，不能保证纸张输出。补充 `flutter/test/mumudesk_printer_test.dart` 和 Rust 用例。
+- **检查。** Windows GNU 库检查、MinGW C++ 语法检查、Dart 定向分析通过。尚需统一验证 Windows MSVC、安装/UAC、虚拟队列接收、撤权、断线、默认设备变化、取消与实际出纸。
 
 ### 2026-12-17 12:16 历史存档
 

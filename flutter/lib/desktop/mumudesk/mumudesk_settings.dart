@@ -16,7 +16,7 @@ import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart'
     show setPasswordDialog;
 import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart'
-    show DesktopSettingPage, SettingsTabKey, changeSocks5Proxy;
+    show DesktopSettingPage, DesktopPrinterSettings, SettingsTabKey, changeSocks5Proxy;
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart'
     show kUseTemporaryPassword, kUsePermanentPassword, kUseBothPasswords;
@@ -29,7 +29,7 @@ import 'mumudesk_theme.dart';
 import 'mumudesk_service.dart';
 import 'mumudesk_usb_host.dart';
 
-enum MuMuSettingsTab { general, safety, network, display, about }
+enum MuMuSettingsTab { general, safety, network, display, printer, about }
 
 bool _available(MuMuSettingsTab tab) =>
     DesktopSettingPage.tabKeys.contains(_keyFromTab(tab));
@@ -47,6 +47,8 @@ MuMuSettingsTab _tabFromKey(SettingsTabKey key) {
       return MuMuSettingsTab.network;
     case SettingsTabKey.display:
       return MuMuSettingsTab.display;
+    case SettingsTabKey.printer:
+      return MuMuSettingsTab.printer;
     case SettingsTabKey.about:
       return MuMuSettingsTab.about;
     default:
@@ -62,6 +64,8 @@ SettingsTabKey _keyFromTab(MuMuSettingsTab tab) {
       return SettingsTabKey.network;
     case MuMuSettingsTab.display:
       return SettingsTabKey.display;
+    case MuMuSettingsTab.printer:
+      return SettingsTabKey.printer;
     case MuMuSettingsTab.about:
       return SettingsTabKey.about;
     case MuMuSettingsTab.general:
@@ -79,6 +83,8 @@ String _tabLabel(MuMuSettingsTab tab) {
       return '网络';
     case MuMuSettingsTab.display:
       return '显示';
+    case MuMuSettingsTab.printer:
+      return '打印';
     case MuMuSettingsTab.about:
       return '关于';
   }
@@ -94,6 +100,8 @@ IconData _tabIcon(MuMuSettingsTab tab) {
       return Icons.hub_outlined;
     case MuMuSettingsTab.display:
       return Icons.desktop_windows_outlined;
+    case MuMuSettingsTab.printer:
+      return Icons.print_outlined;
     case MuMuSettingsTab.about:
       return Icons.info_outline_rounded;
   }
@@ -150,6 +158,10 @@ class MuMuDeskSettingsPage extends StatelessWidget {
                   else
                     const SizedBox.shrink(),
                   const _DisplayTab(),
+                  if (current == MuMuSettingsTab.printer)
+                    const DesktopPrinterSettings()
+                  else
+                    const SizedBox.shrink(),
                   const _AboutTab(),
                 ],
               ),

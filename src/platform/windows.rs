@@ -4677,7 +4677,12 @@ pub fn get_printer_names() -> ResultType<Vec<String>> {
             &mut returned_count,
         );
 
-        let mut buffer = vec![0u8; needed_bytes as usize];
+        if needed_bytes == 0 {
+            return Ok(Vec::new());
+        }
+        // PRINTER_INFO_1W contains native pointers and must be aligned.
+        let words = (needed_bytes as usize).div_ceil(std::mem::size_of::<usize>());
+        let mut buffer = vec![0usize; words];
 
         if EnumPrintersW(
             PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS,
@@ -4726,53 +4731,51 @@ extern "C" {
     fn PrintXPSRawData(printer_name: *const u16, raw_data: *const u8, data_size: c_ulong) -> DWORD;
 }
 
-pub fn send_raw_data_to_printer(printer_name: Option<String>, data: Vec<u8>) -> ResultType<()> {
-    let mut printer_name = printer_name.unwrap_or_default();
-    if printer_name.is_empty() {
-        // use GetDefaultPrinter to get the default printer name
-        let mut needed_bytes = 0;
-        unsafe {
-            GetDefaultPrinterW(std::ptr::null_mut(), &mut needed_bytes);
-        }
-        if needed_bytes > 0 {
-            let mut default_printer_name = vec![0u16; needed_bytes as usize];
-            unsafe {
-                GetDefaultPrinterW(
-                    default_printer_name.as_mut_ptr() as *mut _,
-                    &mut needed_bytes,
-                );
-            }
-            printer_name = String::from_utf16_lossy(&default_printer_name[..needed_bytes as usize]);
-        }
-    } else {
-        if let Ok(names) = crate::platform::windows::get_printer_names() {
-            if !names.contains(&printer_name) {
-                // Don't set the first printer as current printer.
-                // It may not be the desired printer.
-                bail!("Printer name \"{}\" not found", &printer_name);
-            }
-        }
-    }
-    if printer_name.is_empty() {
-        return Err(anyhow!("Failed to get printer name"));
-    }
+pub enum PrintJobResult {
+    Completed,
+    Cancelled,
+}
 
-    log::info!("Sending data to printer: {}", &printer_name);
-    let printer_name = wide_string(&printer_name);
+fn default_printer_name() -> ResultType<String> {
+    let mut count = 0;
     unsafe {
-        let res = PrintXPSRawData(
-            printer_name.as_ptr(),
-            data.as_ptr() as *const u8,
-            data.len() as c_ulong,
-        );
-        if res != 0 {
-            bail!("Failed to send data to the printer, see logs in C:\\Windows\\temp\\test_rustdesk.log for more details.");
-        } else {
-            log::info!("Successfully sent data to the printer");
+        GetDefaultPrinterW(std::ptr::null_mut(), &mut count);
+        if count < 2 {
+            bail!("No Windows default printer");
         }
+        let mut buffer = vec![0u16; count as usize];
+        if GetDefaultPrinterW(buffer.as_mut_ptr(), &mut count) == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let length = buffer.iter().position(|&c| c == 0)
+            .ok_or_else(|| anyhow!("Invalid Windows default printer name"))?;
+        Ok(String::from_utf16(&buffer[..length])?)
     }
+}
 
-    Ok(())
+pub fn send_raw_data_to_printer(printer_name: String, data: Vec<u8>) -> ResultType<PrintJobResult> {
+    if data.is_empty() || data.len() > c_ulong::MAX as usize {
+        bail!("Invalid print data length");
+    }
+    // Only an explicitly approved empty name means the Windows default.
+    let target = if printer_name.is_empty() {
+        default_printer_name()?
+    } else {
+        printer_name
+    };
+    if target.is_empty() || target.contains('\0')
+        || target.eq_ignore_ascii_case(&format!("{} Printer", crate::get_app_name()))
+        || target.eq_ignore_ascii_case("RustDesk Printer")
+        || !get_printer_names()?.iter().any(|name| name.eq_ignore_ascii_case(&target))
+    {
+        bail!("Printer is unavailable or redirects back to the remote session");
+    }
+    let name = wide_string(&target);
+    match unsafe { PrintXPSRawData(name.as_ptr(), data.as_ptr(), data.len() as c_ulong) } {
+        0 => Ok(PrintJobResult::Completed),
+        2 => Ok(PrintJobResult::Cancelled),
+        _ => bail!("Windows did not confirm XPS print job completion"),
+    }
 }
 
 fn get_pids<S: AsRef<str>>(name: S) -> ResultType<Vec<u32>> {

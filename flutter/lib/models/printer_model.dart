@@ -12,34 +12,22 @@ class PrinterOptions {
       required this.printerNames,
       required this.printerName});
 
-  static PrinterOptions load() {
-    var action = bind.mainGetLocalOption(key: kKeyPrinterIncomingJobAction);
+  static PrinterOptions load() => resolve(
+        bind.mainGetLocalOption(key: kKeyPrinterIncomingJobAction),
+        bind.mainGetLocalOption(key: kKeyPrinterSelected),
+        getPrinterNames(),
+      );
+
+  // Reading settings must not redirect a job or change future auto-printing.
+  static PrinterOptions resolve(
+      String action, String selectedPrinterName, List<String> printerNames) {
     if (![
       kValuePrinterIncomingJobDismiss,
       kValuePrinterIncomingJobDefault,
       kValuePrinterIncomingJobSelected
     ].contains(action)) {
-      action = kValuePrinterIncomingJobDefault;
+      action = kValuePrinterIncomingJobDismiss;
     }
-
-    final printerNames = getPrinterNames();
-    var selectedPrinterName = bind.mainGetLocalOption(key: kKeyPrinterSelected);
-    if (!printerNames.contains(selectedPrinterName)) {
-      if (action == kValuePrinterIncomingJobSelected) {
-        action = kValuePrinterIncomingJobDefault;
-        bind.mainSetLocalOption(
-            key: kKeyPrinterIncomingJobAction,
-            value: kValuePrinterIncomingJobDefault);
-        if (printerNames.isEmpty) {
-          selectedPrinterName = '';
-        } else {
-          selectedPrinterName = printerNames.first;
-        }
-        bind.mainSetLocalOption(
-            key: kKeyPrinterSelected, value: selectedPrinterName);
-      }
-    }
-
     return PrinterOptions(
         action: action,
         printerNames: printerNames,

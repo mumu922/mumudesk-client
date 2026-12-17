@@ -164,6 +164,25 @@ jobs:
           Expand-Archive usbmmidd_v2.zip -DestinationPath ./mumudesk-drivers
           Copy-Item ./mumudesk-drivers/usbmmidd_v2 -Destination ./mumudesk-dist/usbmmidd_v2 -Recurse
 
+      - name: Include verified Windows printer driver and adapter
+        shell: pwsh
+        run: |
+          # Use the same pinned, signed driver bundle as flutter-build.yml.
+          $base = 'https://github.com/rustdesk/hbb_common/releases/download/driver'
+          $assets = @{
+            'rustdesk_printer_driver_v4-1.4.zip' = 'c4cf4d3b48c4d9079b243edc43bb1db03b076282bc259c9f49883e9db20fa8b5'
+            'printer_driver_adapter.zip' = 'e90e5d52c8807b4c6293c78a52479338715e0bf396b1b34802777b8c452e6781'
+          }
+          foreach ($name in $assets.Keys) {
+            Invoke-WebRequest -Uri "$base/$name" -OutFile $name
+            if ((Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash -ne $assets[$name]) { throw "Printer checksum mismatch for $name" }
+            Expand-Archive -LiteralPath $name -DestinationPath ./mumudesk-drivers
+          }
+          New-Item -ItemType Directory -Force ./mumudesk-dist/drivers | Out-Null
+          Copy-Item -LiteralPath ./mumudesk-drivers/rustdesk_printer_driver_v4-1.4 -Destination ./mumudesk-dist/drivers/RustDeskPrinterDriver -Recurse
+          Copy-Item -LiteralPath ./mumudesk-drivers/printer_driver_adapter.dll -Destination ./mumudesk-dist/
+          if (!(Test-Path ./mumudesk-dist/drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf -PathType Leaf)) { throw 'Printer driver INF missing' }
+
       - name: Check MuMuDesk account, address book and ID behavior
         working-directory: flutter
         run: >

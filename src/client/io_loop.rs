@@ -71,6 +71,15 @@ use std::{
     },
 };
 
+// Empty means the system default only when the user selected that policy.
+fn auto_printer_target(action: &str, selected: String) -> Option<String> {
+    match action {
+        "" => Some(String::new()),
+        "selected" if !selected.trim().is_empty() => Some(selected),
+        _ => None,
+    }
+}
+
 pub struct Remote<T: InvokeUiSession> {
     handler: Session<T>,
     audio_sender: MediaSender,
@@ -2278,6 +2287,10 @@ impl<T: InvokeUiSession> Remote<T> {
                                 if job.r#type == fs::JobType::Generic {
                                     write_error = result.err().map(|err| err.to_string());
                                     self.update_jobs_status();
+                                } else if result.is_err() {
+                                    self.cancel_transfer_job(id, peer).await;
+                                    self.handler.printer_names.write().unwrap().remove(&id);
+                                    self.handler.device_status("mumudesk_print", "transfer-error");
                                 }
                             }
                             if let Some(err) = write_error {
@@ -2302,6 +2315,11 @@ impl<T: InvokeUiSession> Remote<T> {
                                     err = Some(error.to_string());
                                 }
                                 job_type = job.r#type;
+                                if job_type == fs::JobType::Printer && job.total_size() > 0
+                                    && job.finished_size() != job.total_size()
+                                {
+                                    err = Some("Incomplete printer data".to_owned());
+                                }
                                 printer_data = match job.get_buf_data().await {
                                     Ok(d) => d,
                                     Err(e) => {
@@ -2315,33 +2333,26 @@ impl<T: InvokeUiSession> Remote<T> {
                                     self.handle_job_status(d.id, d.file_num, err);
                                 }
                                 fs::JobType::Printer => {
-                                    if let Some(err) = err {
-                                        log::error!("Receive print job failed, error {err}");
-                                    } else {
-                                        log::info!(
-                                            "Receive print job done, data len: {:?}",
-                                            printer_data.as_ref().map(|d| d.len()).unwrap_or(0)
-                                        );
-                                        #[cfg(target_os = "windows")]
-                                        if let Some(data) = printer_data {
-                                            let printer_name = self
-                                                .handler
-                                                .printer_names
-                                                .write()
-                                                .unwrap()
-                                                .remove(&d.id);
-                                            // Spawn a new thread to handle the print job.
-                                            // Or print job will block the ui thread.
+                                    #[cfg(windows)]
+                                    {
+                                        use crate::platform::PrintJobResult;
+                                        let name = self.handler.printer_names.write().unwrap().remove(&d.id);
+                                        if let (None, Some(target), Some(data)) = (err, name, printer_data) {
+                                            let handler = self.handler.clone();
+                                            handler.device_status("mumudesk_print", "submitting");
                                             std::thread::spawn(move || {
-                                                if let Err(e) =
-                                                    crate::platform::send_raw_data_to_printer(
-                                                        printer_name,
-                                                        data,
-                                                    )
-                                                {
-                                                    log::error!("Print job error: {}", e);
-                                                }
+                                                let status = match crate::platform::send_raw_data_to_printer(target, data) {
+                                                    Ok(PrintJobResult::Completed) => "completed",
+                                                    Ok(PrintJobResult::Cancelled) => "cancelled",
+                                                    Err(e) => {
+                                                        log::error!("Print job error: {}", e);
+                                                        "failed"
+                                                    }
+                                                };
+                                                handler.device_status("mumudesk_print", status);
                                             });
+                                        } else {
+                                            self.handler.device_status("mumudesk_print", "transfer-error");
                                         }
                                     }
                                 }
@@ -2371,6 +2382,8 @@ impl<T: InvokeUiSession> Remote<T> {
                                     self.handle_job_status(e.id, e.file_num, Some(e.error));
                                 }
                                 fs::JobType::Printer => {
+                                    self.handler.printer_names.write().unwrap().remove(&e.id);
+                                    self.handler.device_status("mumudesk_print", "transfer-error");
                                     log::error!("Printer job error: {}", e.error);
                                 }
                             }
@@ -2657,12 +2670,12 @@ impl<T: InvokeUiSession> Remote<T> {
                                 );
                                 #[cfg(not(feature = "flutter"))]
                                 let allow_auto_print = false;
-                                if allow_auto_print {
-                                    let printer_name = if action == "" {
-                                        "".to_string()
-                                    } else {
-                                        LocalConfig::get_option(keys::OPTION_PRINTER_SELECTED_NAME)
-                                    };
+                                let target = if allow_auto_print {
+                                    auto_printer_target(&action, LocalConfig::get_option(keys::OPTION_PRINTER_SELECTED_NAME))
+                                } else {
+                                    None
+                                };
+                                if let Some(printer_name) = target {
                                     self.handler.printer_response(id, _s.path, printer_name);
                                 } else {
                                     self.handler.printer_request(id, _s.path);
@@ -3342,6 +3355,15 @@ impl Drop for VideoThread {
 mod tests {
     use super::*;
     use crate::flutter::FlutterHandler;
+
+    #[test]
+    fn mumudesk_printer_requires_an_explicit_destination() {
+        assert_eq!(auto_printer_target("", "other".into()), Some(String::new()));
+        assert_eq!(auto_printer_target("selected", "XPS".into()), Some("XPS".to_string()));
+        assert_eq!(auto_printer_target("selected", String::new()), None);
+        assert_eq!(auto_printer_target("dismiss", "XPS".into()), None);
+        assert_eq!(auto_printer_target("unknown", "XPS".into()), None);
+    }
 
     /// A round's `Remote` over a loopback pair, before any login: what it sends to `peer`
     /// arrives at `far`.

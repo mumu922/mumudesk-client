@@ -1361,16 +1361,36 @@ impl Connection<'_> {
                         }
                         #[cfg(all(target_os = "windows", feature = "flutter"))]
                         ipc::Data::PrinterData(data) => {
-                            if Self::permission(keys::OPTION_ENABLE_REMOTE_PRINTER, &conn.control_permissions) {
+                            if conn.authorized && conn.is_remote() &&
+                                Self::permission(keys::OPTION_ENABLE_REMOTE_PRINTER, &conn.control_permissions) {
                                 conn.send_printer_request(data).await;
                             } else {
                                 conn.send_remote_printing_disallowed().await;
                             }
                         }
+                        #[cfg(all(target_os = "windows", feature = "flutter"))]
+                        ipc::Data::PrinterDestinationAmbiguous => {
+                            let mut msg = Message::new();
+                            msg.set_message_box(MessageBox {
+                                msgtype: "custom-nook-nocancel-hasclose".to_owned(),
+                                title: "远程打印".to_owned(),
+                                text: "有多台电脑可以接收打印任务，文档未发送。请只保留目标远控会话后重新打印。".to_owned(),
+                                ..Default::default()
+                            });
+                            conn.send(msg).await;
+                        }
                         _ => {}
                     }
                 }
                 _ = second_timer.tick() => {
+                    #[cfg(all(windows, feature = "flutter"))]
+                    if !conn.printer_data.is_empty() {
+                        if Self::permission(keys::OPTION_ENABLE_REMOTE_PRINTER, &conn.control_permissions) {
+                            conn.printer_data.retain(|(t, _, _)| t.elapsed().as_secs() < 60);
+                        } else {
+                            conn.printer_data.clear();
+                        }
+                    }
                     #[cfg(windows)]
                     conn.portable_check();
                     #[cfg(windows)]
@@ -4086,10 +4106,17 @@ impl Connection<'_> {
                                         }
                                     }
                                     JobType::Printer => {
+                                        if !self.authorized || !self.is_remote()
+                                            || !Self::permission(keys::OPTION_ENABLE_REMOTE_PRINTER, &self.control_permissions)
+                                        {
+                                            self.printer_data.clear();
+                                            self.send(fs::new_error(id, "Remote printing disabled", -1)).await;
+                                            return true;
+                                        }
                                         if let Some((_, _, data)) = self
                                             .printer_data
                                             .iter()
-                                            .position(|(_, p, _)| *p == path)
+                                            .position(|(t, p, _)| *p == path && t.elapsed().as_secs() < 60)
                                             .map(|index| self.printer_data.remove(index))
                                         {
                                             let data_source = fs::DataSource::MemoryCursor(
@@ -4108,7 +4135,7 @@ impl Connection<'_> {
                                             )
                                             .await;
                                         } else {
-                                            // Ignore this message if the printer data is not found
+                                            self.send(fs::new_error(id, "Print job expired", -1)).await;
                                             return true;
                                         }
                                     }
@@ -6782,7 +6809,7 @@ impl Connection<'_> {
     #[cfg(all(target_os = "windows", feature = "flutter"))]
     async fn send_printer_request(&mut self, data: Vec<u8>) {
         // This path is only used to identify the printer job.
-        let path = format!("RustDesk://FsJob//Printer/{}", get_time());
+        let path = format!("RustDesk://FsJob//Printer/{}", uuid::Uuid::new_v4().simple());
 
         let msg = fs::new_send(0, fs::JobType::Printer, path.clone(), 1, false);
         self.send(msg).await;
@@ -7244,15 +7271,17 @@ fn start_wakelock_thread() -> std::sync::mpsc::Sender<(usize, usize)> {
 
 #[cfg(all(target_os = "windows", feature = "flutter"))]
 pub fn on_printer_data(data: Vec<u8>) {
-    crate::server::AUTHED_CONNS
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|c| c.printer)
-        .next()
-        .map(|c| {
-            c.sender.send(Data::PrinterData(data)).ok();
-        });
+    // The driver reports a document for the machine, with no remote session
+    // identifier. Never choose a recipient by connection order.
+    let conns = crate::server::AUTHED_CONNS.lock().unwrap();
+    let destinations: Vec<_> = conns.iter().filter(|c| c.printer).collect();
+    if let [only] = destinations.as_slice() {
+        let _ = only.sender.send(Data::PrinterData(data));
+    } else {
+        for c in destinations {
+            let _ = c.sender.send(Data::PrinterDestinationAmbiguous);
+        }
+    }
 }
 
 #[cfg(windows)]

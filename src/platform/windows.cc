@@ -8,6 +8,8 @@
 #include <intrin.h>
 #include <string>
 #include <memory>
+#include <mutex>
+#include <algorithm>
 #include <shlobj.h> // NOLINT(build/include_order)
 #include <userenv.h>
 #include <versionhelpers.h>
@@ -54,6 +56,9 @@ static BOOL GetProcessUserName(DWORD processID, LPWSTR outUserName, DWORD inUser
     PTOKEN_USER tokenUser = NULL;
     wchar_t *userName = NULL;
     wchar_t *domainName = NULL;
+    DWORD tokenInfoLength = 0;
+    DWORD userSize = 0;
+    DWORD domainSize = 0;
 
     hProcess = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, processID);
     if (hProcess == NULL)
@@ -64,7 +69,6 @@ static BOOL GetProcessUserName(DWORD processID, LPWSTR outUserName, DWORD inUser
     {
         goto cleanup;
     }
-    DWORD tokenInfoLength = 0;
     GetTokenInformation(hToken, TokenUser, NULL, 0, &tokenInfoLength);
     if (tokenInfoLength == 0)
     {
@@ -79,8 +83,6 @@ static BOOL GetProcessUserName(DWORD processID, LPWSTR outUserName, DWORD inUser
     {
         goto cleanup;
     }
-    DWORD userSize = 0;
-    DWORD domainSize = 0;
     SID_NAME_USE snu;
     LookupAccountSidW(NULL, tokenUser->User.Sid, NULL, &userSize, NULL, &domainSize, &snu);
     if (userSize == 0 || domainSize == 0)
@@ -657,7 +659,7 @@ extern "C"
         {
             if (buf)
             {
-                nout = min(nin, n);
+                nout = (std::min)(nin, static_cast<uint32_t>(n));
                 memcpy(bufin, buf, nout);
                 WTSFreeMemory(buf);
             }
@@ -674,7 +676,7 @@ extern "C"
         {
             if (buf)
             {
-                nout = min(nin, n);
+                nout = (std::min)(nin, static_cast<uint32_t>(n));
                 memcpy(bufin, buf, nout);
                 WTSFreeMemory(buf);
             }
@@ -956,10 +958,12 @@ typedef HRESULT(WINAPI *StartXpsPrintJobFunc)(
     IXpsPrintJobStream** printTicketStream);
 
 static HMODULE xpsPrintModule = nullptr;
+static std::mutex xpsPrintLock;
 static StartXpsPrintJobFunc StartXpsPrintJobPtr = nullptr;
 
 static bool InitXpsPrint()
 {
+    std::lock_guard<std::mutex> lock(xpsPrintLock);
     if (xpsPrintModule == nullptr)
     {
         xpsPrintModule = LoadLibraryA("XpsPrint.dll");
@@ -1006,7 +1010,8 @@ static bool InitXpsPrint()
         {
             hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         }
-        if (hr == S_OK)
+        PRINT_XPS_CHECK_HR(hr, "Failed to initialize COM for printing.");
+        if (SUCCEEDED(hr))
         {
             isCoInitializeOk = TRUE;
         }
@@ -1073,6 +1078,7 @@ static bool InitXpsPrint()
         DWORD bytesWritten = 0;
         hr = jobStream->Write(rawData, dataSize, &bytesWritten);
         PRINT_XPS_CHECK_HR(hr, "Failed to write data to print job stream.");
+        if (bytesWritten != dataSize) return -1;
 
         hr = jobStream->Close();
         PRINT_XPS_CHECK_HR(hr, "Failed to close print job stream.");
@@ -1085,6 +1091,17 @@ static bool InitXpsPrint()
             flog("Wait for print job completion failed. Last error: %d\n", GetLastError());
             return -1;
         }
+        XPS_JOB_STATUS status = {};
+        hr = job->GetJobStatus(&status);
+        PRINT_XPS_CHECK_HR(hr, "Failed to read the XPS job result.");
+        if (status.completion == XPS_JOB_CANCELLED) {
+            jobOk = TRUE;
+            return 2;
+        }
+        if (status.completion != XPS_JOB_COMPLETED || FAILED(status.jobStatus)) {
+            flog("XPS job did not complete, status: %ld\n", status.jobStatus);
+            return -1;
+        }
         jobOk = TRUE;
 
         return 0;
@@ -1092,6 +1109,7 @@ static bool InitXpsPrint()
 
     void CleanupXpsPrint()
     {
+        std::lock_guard<std::mutex> lock(xpsPrintLock);
         if (xpsPrintModule != nullptr)
         {
             FreeLibrary(xpsPrintModule);

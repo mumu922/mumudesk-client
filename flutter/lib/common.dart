@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:back_button_interceptor/back_button_interceptor.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
@@ -4271,10 +4270,13 @@ List<String> getPrinterNames() {
   }
   try {
     final List<dynamic> printerNamesList = jsonDecode(printerNamesJson);
-    final appPrinterName = '$appName Printer';
+    final appPrinterName = '$appName Printer'.toLowerCase();
     return printerNamesList
         .map((e) => e.toString())
-        .where((name) => name != appPrinterName)
+        .where((name) => name.isNotEmpty &&
+            name.toLowerCase() != appPrinterName &&
+            name.toLowerCase() != 'rustdesk printer')
+        .toSet()
         .toList();
   } catch (e) {
     debugPrint('failed to parse printer names, err: $e');

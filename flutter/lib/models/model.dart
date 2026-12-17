@@ -484,6 +484,15 @@ class FfiModel with ChangeNotifier {
         }
       } else if (name == "printer_request") {
         _handlePrinterRequest(evt, sessionId, peerId);
+      } else if (name == 'mumudesk_print') {
+        final message = switch (evt['state']) {
+          'submitting' => '正在提交到 Windows 打印队列',
+          'completed' => 'Windows 报告打印任务已完成，请检查输出',
+          'cancelled' => 'Windows 已取消打印任务',
+          'transfer-error' => '打印数据未完整接收，任务可能已过期或权限已被撤销',
+          _ => 'Windows 未确认打印完成，请检查打印机和队列后再重试',
+        };
+        showToast('$peerId · $message');
       } else if (name == 'screenshot') {
         _handleScreenshot(evt, sessionId, peerId);
       } else if (name == 'exit_relative_mouse_mode') {
@@ -591,9 +600,13 @@ class FfiModel with ChangeNotifier {
       }
 
       onSubmit() {
-        final printerName = defaultOrSelectedGroupValue.isEmpty
-            ? ''
-            : selectedPrinterName.value;
+        final useDefault = defaultOrSelectedGroupValue.value ==
+            kValuePrinterIncomingJobDefault;
+        final printerName = useDefault ? '' : selectedPrinterName.value;
+        if (!useDefault && !getPrinterNames().contains(printerName)) {
+          showToast('请先选择可用的本机打印机');
+          return;
+        }
         bind.sessionPrinterResponse(
             sessionId: sessionId, id: id, path: path, printerName: printerName);
         if (saveSettings.value || dontShowAgain.value) {
@@ -610,6 +623,7 @@ class FfiModel with ChangeNotifier {
 
       onCancel() {
         if (dontShowAgain.value) {
+          mainSetLocalBoolOption(kKeyPrinterAllowAutoPrint, false);
           bind.mainSetLocalOption(
               key: kKeyPrinterIncomingJobAction,
               value: kValuePrinterIncomingJobDismiss);
@@ -623,6 +637,9 @@ class FfiModel with ChangeNotifier {
       final content = Column(
         children: [
           Text(translate('print-incoming-job-confirm-tip')),
+          Text('来自 $peerId · 请在 60 秒内确认', overflow: TextOverflow.ellipsis),
+          if (printerNames.isEmpty)
+            const Text('未找到可用的本机打印机，请检查 Windows 打印设置'),
           Row(
             children: [
               Obx(() => Radio<String>(

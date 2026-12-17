@@ -1,7 +1,7 @@
 use super::service::{EmptyExtraFieldService, GenericService, Service};
 use hbb_common::{bail, dlopen::symbor::Library, log, ResultType};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
     thread,
     time::Duration,
 };
@@ -9,6 +9,11 @@ use std::{
 pub const NAME: &'static str = "remote-printer";
 
 const LIB_NAME_PRINTER_DRIVER_ADAPTER: &str = "printer_driver_adapter";
+static ADAPTER_INITIALIZED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn adapter_initialized() -> bool {
+    ADAPTER_INITIALIZED.load(Ordering::Acquire)
+}
 
 // Return 0 if success, otherwise return error code.
 pub type Init = fn(tag_name: *const i8) -> i32;
@@ -107,6 +112,10 @@ fn get_lib_name() -> ResultType<String> {
 
 pub fn init(app_name: &str) -> ResultType<()> {
     let lib_wrapper = LIB_WRAPPER.lock().unwrap();
+    ADAPTER_INITIALIZED.store(false, Ordering::Release);
+    if lib_wrapper.get_prn_data.is_none() || lib_wrapper.free_prn_data.is_none() {
+        bail!("Printer adapter cannot read and release print data");
+    }
     let Some(fn_init) = lib_wrapper.init.as_ref() else {
         bail!("Failed to load func init");
     };
@@ -116,11 +125,13 @@ pub fn init(app_name: &str) -> ResultType<()> {
     if ret != 0 {
         bail!("Failed to init printer driver");
     }
+    ADAPTER_INITIALIZED.store(true, Ordering::Release);
     Ok(())
 }
 
 pub fn uninit() {
     let lib_wrapper = LIB_WRAPPER.lock().unwrap();
+    ADAPTER_INITIALIZED.store(false, Ordering::Release);
     if let Some(fn_uninit) = lib_wrapper.uninit.as_ref() {
         fn_uninit();
     }

@@ -9,6 +9,7 @@ class MuMuHostStatus {
   final String password;
   final Map<String, String> options;
   final bool? twoFactor;
+  final bool? printerAdapter;
 
   const MuMuHostStatus({
     this.service = 'unknown',
@@ -16,6 +17,7 @@ class MuMuHostStatus {
     this.password = 'unknown',
     this.options = const {},
     this.twoFactor,
+    this.printerAdapter,
   });
 
   factory MuMuHostStatus.parse(String raw) {
@@ -28,6 +30,7 @@ class MuMuHostStatus {
         password: server?['password'] as String? ?? 'unknown',
         options: Map<String, String>.from(server?['options'] ?? const {}),
         twoFactor: server?['twoFactor'] as bool?,
+        printerAdapter: server?['printerAdapter'] as bool?,
       );
     } catch (_) {
       return const MuMuHostStatus();

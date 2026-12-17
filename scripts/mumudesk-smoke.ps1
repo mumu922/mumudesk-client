@@ -75,6 +75,10 @@ try {
         Start-Sleep -Seconds 2
     }
     if (!(Test-Path -LiteralPath $installedPath)) { throw 'Installed MuMuDesk.exe missing' }
+    foreach ($required in @('drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf', 'printer_driver_adapter.dll', 'usbmmidd_v2/usbmmidd.inf')) {
+        $path = Join-Path (Split-Path -Parent $installedPath) $required
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Installed driver component missing: $required" }
+    }
     $report.installed = $true
     $deadline = (Get-Date).AddSeconds(60)
     do {
