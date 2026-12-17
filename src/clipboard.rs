@@ -294,6 +294,21 @@ fn append_owner_marker(mut data: Vec<ClipboardData>, side: ClipboardSide) -> Vec
     data
 }
 
+#[cfg(all(windows, feature = "flutter"))]
+pub(crate) fn copy_screenshot(image: image::RgbaImage) -> ResultType<()> {
+    let (width, height) = image.dimensions();
+    let pixels = arboard::ImageData::rgba(width as usize, height as usize, image.into_raw().into());
+    let data = append_owner_marker(vec![ClipboardData::Image(pixels)], ClipboardSide::Client);
+    let mut ctx = CLIPBOARD_CTX.lock().unwrap();
+    if ctx.is_none() {
+        *ctx = Some(ClipboardContext::new()?);
+    }
+    match ctx.as_mut() {
+        Some(ctx) => ctx.set(&data),
+        None => bail!("Failed to create clipboard context"),
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub fn set_text_clipboard_with_owner_sync(text: &str, side: ClipboardSide) -> ResultType<()> {
     let mut ctx = CLIPBOARD_CTX.lock().unwrap();

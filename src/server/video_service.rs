@@ -138,9 +138,52 @@ lazy_static::lazy_static! {
 }
 
 struct Screenshot {
-    sid: String,
-    tx: Sender,
+    recipients: Vec<(String, Sender)>,
     restore_vram: bool,
+    #[cfg(windows)]
+    requested: std::time::Instant,
+}
+
+impl Screenshot {
+    fn enqueue(self, key: (VideoSource, usize)) {
+        let mut pending = SCREENSHOTS.lock().unwrap();
+        #[cfg(windows)]
+        {
+            pending.retain(|_, task| task.requested.elapsed().as_secs() < 30);
+            if let Some(task) = pending.get_mut(&key) {
+                // A second request can arrive while switching away from VRAM.
+                // Both callers should get the same next frame, each with its own ID.
+                task.restore_vram |= self.restore_vram;
+                task.recipients.retain(|(_, tx)| !tx.is_closed());
+                for (sid, tx) in self.recipients {
+                    if task.recipients.len() < 8 {
+                        task.recipients.push((sid, tx));
+                    } else {
+                        Self::busy(sid, tx);
+                    }
+                }
+                return;
+            }
+            if pending.len() >= 32 {
+                for (sid, tx) in self.recipients {
+                    Self::busy(sid, tx);
+                }
+                return;
+            }
+        }
+        pending.insert(key, self);
+    }
+
+    #[cfg(windows)]
+    fn busy(sid: String, tx: Sender) {
+        let mut msg = Message::new();
+        msg.set_screenshot_response(ScreenshotResponse {
+            sid,
+            msg: "Screenshot busy, please try again.".into(),
+            ..Default::default()
+        });
+        let _ = tx.send((hbb_common::tokio::time::Instant::now(), Arc::new(msg)));
+    }
 }
 
 #[inline]
@@ -886,10 +929,7 @@ fn run(vs: VideoService) -> ResultType<()> {
                                     #[cfg(all(windows, feature = "vram"))]
                                     VRamEncoder::set_not_use(sp.name(), true);
                                     screenshot.restore_vram = true;
-                                    SCREENSHOTS
-                                        .lock()
-                                        .unwrap()
-                                        .insert(screenshot_key, screenshot);
+                                    screenshot.enqueue(screenshot_key);
                                     _raii.try_vram = false;
                                     bail!("SWITCH");
                                 }
@@ -1619,14 +1659,13 @@ fn check_qos(
 }
 
 pub fn set_take_screenshot(source: VideoSource, display_idx: usize, sid: String, tx: Sender) {
-    SCREENSHOTS.lock().unwrap().insert(
-        (source, display_idx),
-        Screenshot {
-            sid,
-            tx,
-            restore_vram: false,
-        },
-    );
+    Screenshot {
+        recipients: vec![(sid, tx)],
+        restore_vram: false,
+        #[cfg(windows)]
+        requested: std::time::Instant::now(),
+    }
+    .enqueue((source, display_idx));
 }
 
 // We need to this function, because the `stride` may be larger than `width * 4`.
@@ -1657,7 +1696,6 @@ fn get_rgba_from_pixelbuf<'a>(pixbuf: &scrap::PixelBuffer<'a>) -> ResultType<Vec
 
 fn handle_screenshot(screenshot: Screenshot, msg: String, w: usize, h: usize, data: Vec<u8>) {
     let mut response = ScreenshotResponse::new();
-    response.sid = screenshot.sid;
     if msg.is_empty() {
         if data.is_empty() {
             response.msg = "Failed to take screenshot, please try again later.".to_owned();
@@ -1682,13 +1720,13 @@ fn handle_screenshot(screenshot: Screenshot, msg: String, w: usize, h: usize, da
     } else {
         response.msg = msg;
     }
-    let mut msg_out = Message::new();
-    msg_out.set_screenshot_response(response);
-    if let Err(e) = screenshot
-        .tx
-        .send((hbb_common::tokio::time::Instant::now(), Arc::new(msg_out)))
-    {
-        log::error!("Failed to send screenshot, {}", e);
+    for (sid, tx) in screenshot.recipients {
+        let mut msg_out = Message::new();
+        response.sid = sid;
+        msg_out.set_screenshot_response(response.clone());
+        if let Err(e) = tx.send((hbb_common::tokio::time::Instant::now(), Arc::new(msg_out))) {
+            log::error!("Failed to send screenshot, {}", e);
+        }
     }
 }
 

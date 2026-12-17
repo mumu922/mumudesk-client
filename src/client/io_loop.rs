@@ -488,6 +488,10 @@ impl<T: InvokeUiSession> Remote<T> {
             .unwrap()
             .set_disconnected(round);
 
+        #[cfg(all(windows, feature = "flutter"))]
+        if _set_disconnected_ok {
+            self.handler.screenshots.clear();
+        }
         #[cfg(not(target_os = "ios"))]
         if self.handler.is_default() && _set_disconnected_ok {
             #[cfg(all(windows, feature = "flutter"))]
@@ -2733,6 +2737,14 @@ impl<T: InvokeUiSession> Remote<T> {
                 Some(message::Union::PeerInfo(pi)) => {
                     self.handler.set_displays(&pi.displays);
                     self.handler.set_platform_additions(&pi.platform_additions);
+                }
+                #[cfg(all(windows, feature = "flutter"))]
+                Some(message::Union::ScreenshotResponse(response))
+                    if crate::get_app_name() == crate::mumudesk::NAME =>
+                {
+                    if let Some((sid, msg)) = self.handler.screenshots.receive(response) {
+                        self.handler.handle_screenshot_resp(sid, msg);
+                    }
                 }
                 Some(message::Union::ScreenshotResponse(response)) => {
                     crate::client::screenshot::set_screenshot(response.data);

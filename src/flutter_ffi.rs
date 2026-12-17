@@ -326,6 +326,31 @@ pub fn session_refresh(session_id: SessionID, display: usize) {
 
 pub fn session_take_screenshot(session_id: SessionID, display: usize) {
     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
+        #[cfg(windows)]
+        if crate::get_app_name() == crate::mumudesk::NAME {
+            use crate::client::screenshot::windows::ALL_DISPLAYS;
+            let layout = if display == ALL_DISPLAYS && s.is_default() {
+                s.ui_handler.screenshot_displays(&session_id)
+            } else {
+                None
+            };
+            let requests = if s.connection_round_state.lock().unwrap().is_connected() {
+                s.screenshots.begin(session_id, display, layout.as_deref())
+            } else {
+                Err("当前会话未连接，无法截屏")
+            };
+            match requests {
+                Ok(frames) => {
+                    for (index, token) in frames {
+                        s.take_screenshot(index, token);
+                    }
+                }
+                Err(msg) => s
+                    .ui_handler
+                    .push_event_to("screenshot", &[("msg", msg)], &[&session_id]),
+            }
+            return;
+        }
         s.take_screenshot(display as _, session_id.to_string());
     }
 }
@@ -334,6 +359,16 @@ pub fn session_handle_screenshot(
     #[allow(unused_variables)] session_id: SessionID,
     action: String,
 ) -> String {
+    #[cfg(windows)]
+    if crate::get_app_name() == crate::mumudesk::NAME {
+        let Some(session) = sessions::get_session_by_session_id(&session_id) else {
+            return "会话已关闭".to_owned();
+        };
+        return match session.screenshots.handle(session_id, action) {
+            Ok(()) => String::new(),
+            Err(message) => message.to_owned(),
+        };
+    }
     crate::client::screenshot::handle_screenshot(action)
 }
 

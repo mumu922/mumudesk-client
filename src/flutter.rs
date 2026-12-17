@@ -567,6 +567,19 @@ impl SessionHandler {
 }
 
 impl FlutterHandler {
+    #[cfg(windows)]
+    pub(crate) fn screenshot_displays(&self, id: &SessionID) -> Option<Vec<DisplayInfo>> {
+        let displays = self.peer_info.read().unwrap().displays.clone();
+        let handlers = self.session_handlers.read().unwrap();
+        let selected = &handlers.get(id)?.displays;
+        if selected.len() != displays.len()
+            || !(0..displays.len()).all(|i| selected.contains(&i))
+        {
+            return None;
+        }
+        Some(displays)
+    }
+
     /// Push an event to all the event queues.
     /// An event is stored as json in the event queues.
     ///
@@ -2304,6 +2317,8 @@ pub mod sessions {
             let remove_ret = write_lock.remove(id);
             match remove_ret {
                 Some(_) => {
+                    #[cfg(windows)]
+                    s.screenshots.discard(*id);
                     if write_lock.is_empty() {
                         remove_peer_key = Some(peer_key.clone());
                     } else {

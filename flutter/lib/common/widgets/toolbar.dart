@@ -774,7 +774,9 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
                 // this guard the second shortcut press during the 30s
                 // cooldown still fires sessionTakeScreenshot.
                 if (ffi.ffiModel.timerScreenshot != null) return;
-                if (pi.currentDisplay == kAllDisplayValue) {
+                if (isWindows && appName == 'MuMuDesk') {
+                  ffi.ffiModel.takeWindowsScreenshot(pi.currentDisplay);
+                } else if (pi.currentDisplay == kAllDisplayValue) {
                   msgBox(
                       sessionId,
                       'custom-nook-nocancel-hasclose-info',

@@ -1,10 +1,19 @@
 # 沐木远控交接记录
 
-更新于 2026-12-17 14:37 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
+更新于 2026-12-17 14:54 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
 
 ## 当前交接与问题卡（优先于下文历史记录）
 
-### 2026-12-17 14:37 UTC 停工存档（额度剩 6%）
+### 2026-12-17 14:54 UTC　从 `03f7c5b0f` 恢复 Windows 开发
+
+用户已恢复开发，低额度优先推送存档。沿用 `main`、`[skip ci]`，不连业务服务、不发邮件、不发布。先完成开发，再统一测试和手动非发布打包。保留 [Windows 真机验收单](WINDOWS_ACCEPTANCE.md)，未验证的条目不勾选。下文的停工指令及历史测试数字属于旧版本。
+
+- **截图和多屏合成已写入代码，尚未实测。** 原实现多个窗口共用一份缓存，保存时忽略窗口 ID。现由 `src/client/screenshot/windows.rs`、`src/client/screenshot.rs` 按窗口及每屏单次编号收件。`src/{flutter,flutter_ffi,ui_session_interface}.rs` 和 `src/client/io_loop.rs` 负责选取当前窗口已订阅的屏幕，清理断线、关窗和重连前的缓存。沿用既有请求与回包，没有改协议、FFI 签名或服务端接口。单屏和摄像头继续使用各自的屏幕索引。
+- **行为和边界。** `src/server/video_service.rs` 合并同一被控屏的并发请求，每屏最多 8 个等待者。不同屏幕各自取帧，不保证同一时刻。最多合成 16 屏，画布单边不超过 32768 像素，总像素不超过 33554432，输入 PNG 合计上限 128 MiB。按远端坐标合成，空隙填黑。30 秒超时、缺图、尺寸不符均不保存部分结果。`src/clipboard.rs` 保留剪贴板归属标记并返回 Windows 写入结果。`flutter/lib/common/widgets/toolbar.dart` 与 `flutter/lib/models/model.dart` 接入合并模式、取消、操作期间防重复和失败重试。
+- **仅做编译和静态检查。** Linux 下 `cargo check --offline --locked -p rustdesk --lib --tests --features linux-pkg-config` 通过，未运行新增的 3 条 Rust 用例。Flutter 3.24.5 锁定依赖已恢复。直接分析缺少正式桥接，隔离副本使用临时 Dart 类型声明分析两个文件仅 10 条 info。匹配的历史 Actions 桥接产物 `17127338878` 下载被云环境拦截（HTTP 403）。本工作区已恢复 Rust 1.75、Windows GNU 目标和 LLVM-MinGW，尚无本轮 Windows MSVC、安装版、便携版和成品哈希。
+- **下一步。** 继续检查 Windows 核心功能与实际结果，重点关注多屏切换、剪贴板失败路径、跨账号同步及状态反馈。HDR 仍是独立预览，屏幕墙仅包含同一窗口已建立的远控标签，本机分组不跨机。统一阶段补上次中断的回归，以本轮最终提交手动运行 `mumudesk-windows.yml` 并选 `publish=false`，检查两份安装产物、SHA-256 和隔离冒烟，另按清单进行授权双机验收。不能用编译、模拟或工作流成功代替真机结果。
+
+### 2026-12-17 14:37 UTC 历史停工存档（额度剩 6%）
 
 **用户要求立即停工并推送全部。等待明确恢复。** 产品代码在 `ac229fd8c`。此次仅补充交接和 `flutter/test/cursor_replay_test.dart` 两处异步解码等待，保留原断言。没有连接业务服务器、发送真实邮件或发布。
 

@@ -30,7 +30,7 @@
 | 锁屏控制 | 已实现 | `desktop/widgets/remote_toolbar.dart`、`common/widgets/toolbar.dart` | 立即锁定及结束时锁定 |
 | 隐私屏和黑屏 | 已实现 | `common/widgets/toolbar.dart`、`privacy_mode/` | 原生隐私模式的许可、兼容性和退出恢复 |
 | 录像 | 已实现 | `desktop/widgets/remote_toolbar.dart` 的录制菜单 | 允许录制、停止、播放和撤权 |
-| 截图 | 已实现 | `common/widgets/toolbar.dart`、`client/io_loop.rs` | 单屏保存与复制，原生合并多屏限制 |
+| 截图 | Windows 单屏及合并多屏已接入，待实测 | `common/widgets/toolbar.dart`、`models/model.dart`、`client/screenshot/windows.rs` | 各窗口独立接收 PNG，按屏幕原点拼接。非同步采样，缺屏拒绝保存。确认保存、剪贴板占用、重试和断线清理 |
 | 白板标注 | 已实现 | `desktop/mumudesk/mumudesk_whiteboard.dart`、`whiteboard/{client/annotations,windows}.rs` | 标注坐标、图层提交回执、撤销、清屏、撤权和断开清理 |
 | 文字聊天 | 已实现 | `desktop/widgets/remote_toolbar.dart`、`models/chat_model.dart` | 双向文字、中文和新消息提示 |
 | 语音 | 已实现 | 同一聊天菜单、`server/connection.rs` | 请求、接听、拒绝、切换麦克风、挂断 |

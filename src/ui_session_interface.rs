@@ -84,6 +84,8 @@ pub struct Session<T: InvokeUiSession> {
     // peer sends a shape once, and a window asks for it whenever it has to draw it again.
     #[cfg(feature = "flutter")]
     pub cursor_shapes: Arc<RwLock<HashMap<u64, CursorData>>>,
+    #[cfg(all(windows, feature = "flutter"))]
+    pub(crate) screenshots: Arc<crate::client::screenshot::windows::Screenshots>,
 }
 
 #[derive(Clone)]
@@ -1392,6 +1394,8 @@ impl<T: InvokeUiSession> Session<T> {
             }
         }
         let round = connection_round_state_lock.new_round();
+        #[cfg(all(windows, feature = "flutter"))]
+        self.screenshots.clear();
         drop(connection_round_state_lock);
 
         let cloned = self.clone();

@@ -313,6 +313,7 @@ class FfiModel with ChangeNotifier {
     clearPermissions();
     waitForImageTimer?.cancel();
     timerScreenshot?.cancel();
+    timerScreenshot = null;
   }
 
   setConnectionType(
@@ -559,8 +560,107 @@ class FfiModel with ChangeNotifier {
     };
   }
 
+  Future<void> takeWindowsScreenshot(int display) async {
+    if (timerScreenshot != null || parent.target?.closed != false) return;
+    // The native display argument is unsigned. This local selector is expanded
+    // into ordinary per-display requests before anything goes over the wire.
+    const allDisplays = 0x7fffffff;
+    final timer = Timer(const Duration(seconds: 30), () {
+      final pending = timerScreenshot;
+      if (pending == null) return;
+      showToast('截屏超时，未能收齐画面，请重试');
+      _discardScreenshot(pending);
+    });
+    timerScreenshot = timer;
+    try {
+      await bind.sessionTakeScreenshot(
+          sessionId: sessionId,
+          display: display == kAllDisplayValue ? allDisplays : display);
+    } catch (_) {
+      if (timerScreenshot == timer && timer.isActive) {
+        timer.cancel();
+        showToast('截屏请求未能发出，请检查连接后重试');
+        await _discardScreenshot(timer);
+      }
+    }
+  }
+
+  Future<void> _discardScreenshot(Timer owner) async {
+    if (owner != timerScreenshot) return;
+    try {
+      await bind.sessionHandleScreenshot(sessionId: sessionId, action: '2');
+    } catch (_) {
+      if (parent.target?.closed == false) showToast('未能确认截图已清除，请重新连接');
+    } finally {
+      if (timerScreenshot == owner) timerScreenshot = null;
+    }
+  }
+
+  Future<void> _finishWindowsScreenshot(String message) async {
+    final owner = timerScreenshot;
+    final ffi = parent.target;
+    if (owner == null || !owner.isActive || ffi == null || ffi.closed) return;
+    // Retain ownership until the picker or the retry dialog has closed. The
+    // global screenshot shortcut can also fire while a dialog is displayed.
+    owner.cancel();
+    if (message.isNotEmpty) {
+      timerScreenshot = null;
+      showToast(message);
+      return;
+    }
+    bool current() => timerScreenshot == owner && !ffi.closed;
+    var prompt = 'screenshot-action-tip';
+    try {
+      while (current()) {
+        final choice = await ffi.dialogManager.show<String>(
+          (_, close, __) => CustomAlertDialog(
+            title: null,
+            content: SelectionArea(
+              child: msgboxContent('custom-nook-nocancel-hasclose',
+                  'Take screenshot', prompt),
+            ),
+            actions: [
+              dialogButton('${translate('Save as')}...',
+                  onPressed: () => close('save')),
+              dialogButton('Copy to clipboard', onPressed: () => close('copy')),
+              dialogButton('Cancel', onPressed: () => close()),
+            ],
+          ),
+          backDismiss: true,
+        );
+        if (choice == null || !current()) return;
+        var action = '1';
+        if (choice == 'save') {
+          final file = await FilePicker.platform.saveFile(
+            dialogTitle: '${translate('Save as')}...',
+            fileName: 'screenshot_${DateTime.now().millisecondsSinceEpoch}.png',
+            allowedExtensions: ['png'],
+            type: FileType.custom,
+          );
+          if (file == null || !current()) return;
+          action = '0:$file';
+        }
+        final result = await bind.sessionHandleScreenshot(
+            sessionId: sessionId, action: action);
+        if (result.isEmpty) {
+          if (current()) timerScreenshot = null;
+          return;
+        }
+        prompt = result;
+      }
+    } catch (_) {
+      if (current()) showToast('截图操作未完成，请重试');
+    } finally {
+      if (current()) await _discardScreenshot(owner);
+    }
+  }
+
   _handleScreenshot(
       Map<String, dynamic> evt, SessionID sessionId, String peerId) {
+    if (isWindows && appName == 'MuMuDesk') {
+      _finishWindowsScreenshot(evt['msg'] ?? '');
+      return;
+    }
     timerScreenshot?.cancel();
     timerScreenshot = null;
     final msg = evt['msg'] ?? '';
@@ -1216,6 +1316,8 @@ class FfiModel with ChangeNotifier {
       bind.sessionReconnect(sessionId: sessionId, forceRelay: forceRelay);
     }
     if (isWindows && appName == 'MuMuDesk') {
+      timerScreenshot?.cancel();
+      timerScreenshot = null;
       _direct = null;
       _secure = null;
       notifyListeners();

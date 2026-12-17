@@ -4,6 +4,9 @@ use base::message_proto::*;
 use hbb_common::ResultType;
 use std::sync::Mutex;
 
+#[cfg(any(all(windows, feature = "flutter"), all(test, target_os = "linux")))]
+pub(crate) mod windows;
+
 lazy_static::lazy_static! {
     static ref SCREENSHOT: Mutex<Screenshot> = Default::default();
 }
