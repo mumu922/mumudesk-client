@@ -8,11 +8,39 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cstdint>
+#include <cwchar>
 #include <memory>
 #include <new>
 
 namespace {
 using Microsoft::WRL::ComPtr;
+
+// On hybrid machines the HDR monitor may not belong to the default GPU.
+// Prefer the remote window's monitor, then another active HDR output.
+bool FindHdrOutput(HMONITOR& monitor, ComPtr<IDXGIAdapter1>& adapter) {
+    const auto preferred = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
+    ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
+    for (UINT i = 0; ; ++i) {
+        ComPtr<IDXGIAdapter1> candidate;
+        if (FAILED(factory->EnumAdapters1(i, &candidate))) break;
+        for (UINT j = 0; ; ++j) {
+            ComPtr<IDXGIOutput> output;
+            if (FAILED(candidate->EnumOutputs(j, &output))) break;
+            ComPtr<IDXGIOutput6> advanced;
+            DXGI_OUTPUT_DESC1 info{};
+            if (FAILED(output.As(&advanced)) || FAILED(advanced->GetDesc1(&info)) ||
+                !info.AttachedToDesktop || !info.Monitor || info.BitsPerColor < 10 ||
+                info.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) continue;
+            if (!monitor || info.Monitor == preferred) {
+                monitor = info.Monitor;
+                adapter = candidate;
+                if (monitor == preferred) return true;
+            }
+        }
+    }
+    return monitor != nullptr;
+}
 
 LRESULT CALLBACK PreviewProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_ERASEBKGND) return 1;
@@ -31,6 +59,8 @@ struct Preview {
     ComPtr<IDXGISwapChain3> chain;
     UINT width = 0, height = 0;
     ULONGLONG checked = 0;
+    ULONGLONG sampled = GetTickCount64();
+    UINT frames = 0;
     bool visible = false;
 
     ~Preview() {
@@ -66,15 +96,15 @@ struct Preview {
         if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
         MONITORINFO screen{};
         screen.cbSize = sizeof(screen);
-        const auto target = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
-        if (!GetMonitorInfoW(target, &screen)) return false;
+        ComPtr<IDXGIAdapter1> selected;
+        if (!FindHdrOutput(monitor, selected) || !GetMonitorInfoW(monitor, &screen)) return false;
         const auto work = screen.rcWork;
         window = CreateWindowExW(0, wc.lpszClassName, L"MuMuDesk  |  HDR  |  scRGB",
             WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, work.left + 16, work.top + 16,
             400, 240, nullptr, nullptr, wc.hInstance, nullptr);
         if (!window) return false;
 
-        if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+        if (FAILED(D3D11CreateDevice(selected.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
             D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
             &device, nullptr, &context))) return false;
         ComPtr<IDXGIDevice> dxgi;
@@ -135,6 +165,16 @@ extern "C" int mumudesk_hdr_pump(void* handle) {
         DispatchMessageW(&msg);
     }
     if (!IsWindow(view.window)) return 0;
+    const auto now = GetTickCount64();
+    if (view.visible && now - view.sampled >= 1000) {
+        wchar_t text[96] = {};
+        const double fps = 1000. * view.frames / (now - view.sampled);
+        std::swprintf(text, 96, L"MuMuDesk  |  HDR scRGB  |  %u x %u  |  %.1f FPS",
+                      view.width, view.height, fps);
+        SetWindowTextW(view.window, text);
+        view.frames = 0;
+        view.sampled = now;
+    }
     if (IsIconic(view.window)) return 2;
     if (GetTickCount64() - view.checked >= 1000 ||
         MonitorFromWindow(view.window, MONITOR_DEFAULTTONEAREST) != view.monitor) {
@@ -157,6 +197,7 @@ extern "C" int mumudesk_hdr_present(void* handle, const uint8_t* data, size_t si
         view.visible = true;
     }
     const HRESULT hr = view.chain->Present(1, 0);
+    if (hr == S_OK) ++view.frames;
     return hr == S_OK ? 1 : hr == DXGI_STATUS_OCCLUDED ? 2 : 0;
 }
 

@@ -87,6 +87,13 @@ float4 main(float4 pos : SV_Position) : SV_Target {
 
 const OUTPUT_STATE_REFRESH: Duration = Duration::from_secs(1);
 
+struct PreviewCopy {
+    subscriber: i32,
+    requested: Instant,
+    texture: ComPtr<ID3D11Texture2D>,
+    dirty: bool,
+}
+
 pub struct HdrToSdr {
     device: ComPtr<ID3D11Device>,
     context: ComPtr<ID3D11DeviceContext>,
@@ -111,9 +118,82 @@ pub struct HdrToSdr {
     // not be read, in which case 80 nits is assumed until it can.
     sdr_white_level: Option<u32>,
     queried_at: Instant,
+    preview: Option<PreviewCopy>,
 }
 
 impl HdrToSdr {
+    // The normal desktop may have consumed the final changed frame before
+    // the next pull. Retain just that image on the GPU for the same viewer,
+    // without retaining a DXGI duplication resource past ReleaseFrame.
+    pub(super) unsafe fn preview_frame(
+        &mut self,
+        source: *mut ID3D11Texture2D,
+        desc: &D3D11_TEXTURE2D_DESC,
+        request: &mut crate::HdrSnapshot,
+    ) {
+        if request.requested {
+            request.frame = self.read_scrgb(source, desc);
+            let Some(subscriber) = request.subscriber.filter(|_| request.frame.is_some()) else {
+                self.preview = None;
+                return;
+            };
+            let slot = self.preview.get_or_insert_with(|| PreviewCopy {
+                subscriber,
+                requested: Instant::now(),
+                texture: ComPtr(ptr::null_mut()),
+                dirty: false,
+            });
+            slot.subscriber = subscriber;
+            slot.requested = Instant::now();
+            slot.dirty = false;
+            return;
+        }
+        let Some(slot) = self.preview.as_mut() else { return };
+        if slot.requested.elapsed() > Duration::from_secs(2) || !self.is_hdr {
+            self.preview = None;
+            return;
+        }
+        if !slot.texture.is_null() {
+            let mut old = mem::zeroed();
+            (*slot.texture.0).GetDesc(&mut old);
+            if old.Width != desc.Width || old.Height != desc.Height || old.Format != desc.Format {
+                slot.texture = ComPtr(ptr::null_mut());
+            }
+        }
+        if slot.texture.is_null() {
+            let mut copy = *desc;
+            copy.Usage = D3D11_USAGE_DEFAULT;
+            copy.BindFlags = 0;
+            copy.CPUAccessFlags = 0;
+            copy.MiscFlags = 0;
+            if (*self.device.0).CreateTexture2D(&copy, ptr::null(), &mut slot.texture.0) != S_OK
+                || slot.texture.is_null()
+            {
+                self.preview = None;
+                return;
+            }
+        }
+        (*self.context.0).CopyResource(slot.texture.0 as _, source as _);
+        slot.dirty = true;
+    }
+
+    pub(super) unsafe fn take_idle(&mut self, subscriber: i32) -> Option<(u32, u32, Vec<u8>)> {
+        let slot = self.preview.as_mut()?;
+        if subscriber != slot.subscriber || slot.requested.elapsed() > Duration::from_secs(2) {
+            self.preview = None;
+            return None;
+        }
+        slot.requested = Instant::now();
+        if !slot.dirty || slot.texture.is_null() {
+            return None;
+        }
+        slot.dirty = false;
+        let resource = slot.texture.0;
+        let mut desc = mem::zeroed();
+        (*resource).GetDesc(&mut desc);
+        self.read_scrgb(resource, &desc)
+    }
+
     /// Read only the already-authorized duplication frame. Never start an
     /// independent capture (which could bypass the active privacy capturer).
     pub(super) unsafe fn read_scrgb(
@@ -275,6 +355,7 @@ impl HdrToSdr {
                 is_hdr,
                 sdr_white_level,
                 queried_at: Instant::now(),
+                preview: None,
             })
         }
     }

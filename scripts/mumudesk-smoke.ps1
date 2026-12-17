@@ -23,6 +23,8 @@ $report = [ordered]@{
     productVersion = ''
     invalidCustomIdRejected = $false
     deploymentVerified = $false
+    driverFilesPresent = $false
+    clipboardOptionRoundTrip = $false
     installedVersion = ''
 }
 
@@ -79,6 +81,7 @@ try {
         $path = Join-Path (Split-Path -Parent $installedPath) $required
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Installed driver component missing: $required" }
     }
+    $report.driverFilesPresent = $true
     $report.installed = $true
     $deadline = (Get-Date).AddSeconds(60)
     do {
@@ -121,6 +124,21 @@ try {
     } until (($deviceId -match '^\d{6,16}$|^[a-zA-Z][\w-]{5,15}$') -or (Get-Date) -gt $deadline)
     $report.idInitialized = $deviceId -match '^\d{6,16}$|^[a-zA-Z][\w-]{5,15}$'
     if (!$report.idInitialized) { throw 'Device ID was not initialized' }
+    # Exercise the installed client's setting writer and a separate reader.
+    # Only turn sharing off on this isolated runner and restore the prior value.
+    $previous = (& $installedPath --option enable-clipboard | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $previous -notin @('', 'Y')) { throw 'Unexpected fresh clipboard policy' }
+    try {
+        & $installedPath --option enable-clipboard N | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Clipboard option write failed' }
+        $disabled = (& $installedPath --option enable-clipboard | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $disabled -ne 'N') { throw 'Clipboard option was not disabled' }
+    } finally {
+        & $installedPath --option enable-clipboard $previous | Out-Null
+    }
+    $restored = (& $installedPath --option enable-clipboard | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $restored -ne $previous) { throw 'Clipboard option was not restored' }
+    $report.clipboardOptionRoundTrip = $true
     $invalidIdResult = (& $installedPath --set-id '1bad' | Out-String).Trim()
     $report.invalidCustomIdRejected = $invalidIdResult -eq 'Invalid format'
     if (!$report.invalidCustomIdRejected) { throw 'Invalid custom ID was not rejected' }

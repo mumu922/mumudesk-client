@@ -73,6 +73,13 @@ pub struct Capturer {
 }
 
 impl Capturer {
+    pub(crate) fn take_idle_hdr(&mut self, subscriber: i32) -> Option<(u32, u32, Vec<u8>)> {
+        if self.display.rotation() != DXGI_MODE_ROTATION_IDENTITY {
+            return None;
+        }
+        unsafe { self.hdr.as_mut()?.take_idle(subscriber) }
+    }
+
     pub fn new(display: Display) -> io::Result<Capturer> {
         let mut device = ptr::null_mut();
         let mut context = ptr::null_mut();
@@ -250,10 +257,10 @@ impl Capturer {
         let converted = match self.hdr.as_mut() {
             Some(hdr) => {
                 let converted = hdr.convert(source, desc);
-                if converted.is_ok() && self.hdr_snapshot.requested
+                if converted.is_ok()
                     && self.display.rotation() == DXGI_MODE_ROTATION_IDENTITY
                 {
-                    self.hdr_snapshot.frame = hdr.read_scrgb(source, desc);
+                    hdr.preview_frame(source, desc, &mut self.hdr_snapshot);
                 }
                 converted
             }

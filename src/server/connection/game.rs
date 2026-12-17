@@ -288,11 +288,16 @@ impl Connection<'_> {
         let display = pull.display as usize;
         let status = if pull.display < 0 || !self.watches_display(display) {
             hdr_frame::Status::Unavailable
-        } else if video_service::VIDEO_QOS.lock().unwrap()
-            .request_hdr(self.inner.id(), display, pull.id)
-        {
-            return;
         } else {
+            let accepted = video_service::VIDEO_QOS.lock().unwrap()
+                .request_hdr(self.inner.id(), display, pull.id, pull.refresh_still);
+            if let Some(refresh) = accepted {
+                if refresh {
+                    // Same subscription and refresh path as a manual display refresh.
+                    self.refresh_video_display(Some(display));
+                }
+                return;
+            }
             hdr_frame::Status::Busy
         };
         let mut misc = Misc::new();

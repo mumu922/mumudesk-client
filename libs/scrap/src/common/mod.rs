@@ -133,6 +133,7 @@ pub fn would_block_if_equal(old: &mut Vec<u8>, b: &[u8]) -> std::io::Result<()> 
 #[derive(Default)]
 pub struct HdrSnapshot {
     pub requested: bool,
+    pub subscriber: Option<i32>,
     pub frame: Option<(u32, u32, Vec<u8>)>,
 }
 
@@ -148,6 +149,11 @@ pub trait TraitCapturer {
 
     #[cfg(windows)]
     fn hdr_snapshot(&mut self) -> Option<&mut HdrSnapshot> {
+        None
+    }
+
+    #[cfg(windows)]
+    fn take_idle_hdr(&mut self, _subscriber: i32) -> Option<(u32, u32, Vec<u8>)> {
         None
     }
 

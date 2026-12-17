@@ -85,9 +85,15 @@ fn run(
     }
     let window = Window(native);
     let mut next = Instant::now();
-    let opening = next;
+    let mut opening = next;
     let mut pending = None;
     let mut presented = false;
+    let mut refresh_still = false;
+    let mut refreshed: Option<Instant> = None;
+    let mut retries = 0;
+    let mut hidden = false;
+    let mut paused = None;
+    let mut last: Option<(u32, u32, Vec<u8>)> = None;
     *status.lock().unwrap() = "waiting";
     loop {
         if sender.is_closed() {
@@ -99,16 +105,27 @@ fn run(
             2 => true,
             _ => return "local",
         };
-        if !presented && opening.elapsed() > Duration::from_secs(12) {
-            return "timeout";
-        }
-        if minimized && presented {
+        if minimized {
+            paused.get_or_insert_with(Instant::now);
+            hidden = true;
             *status.lock().unwrap() = "hidden";
+        } else if paused.take().is_some_and(|t| t.elapsed() >= Duration::from_secs(1)) {
+            // The host can discard its copy during a pause. An unchanged
+            // desktop on resume no longer proves our pre-pause frame is current.
+            opening = Instant::now();
+            presented = false;
+            pending = None;
+            last = None;
+            refresh_still = true;
+            *status.lock().unwrap() = "waiting";
+        }
+        if !minimized && !presented && opening.elapsed() > Duration::from_secs(12) {
+            return "timeout";
         }
         if pending.is_none() && !minimized && Instant::now() >= next {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
             let mut misc = Misc::new();
-            misc.set_hdr_pull(HdrPull { id, display, ..Default::default() });
+            misc.set_hdr_pull(HdrPull { id, display, refresh_still, ..Default::default() });
             let mut msg = Message::new();
             msg.set_misc(misc);
             if sender.send(Data::Message(msg)).is_err() {
@@ -130,24 +147,54 @@ fn run(
         }
         pending = None;
         next = (sent + Duration::from_millis(100)).max(Instant::now() + Duration::from_millis(10));
+        if frame.status.enum_value() == Ok(Status::Busy) {
+            retries += 1;
+            if retries > 3 {
+                return "busy";
+            }
+            next = Instant::now() + Duration::from_millis(200);
+            continue;
+        }
+        retries = 0;
+        if refresh_still {
+            refreshed = Some(Instant::now());
+        }
+        refresh_still = false;
         match frame.status.enum_value() {
             Ok(Status::Frame) => {
                 let Some(pixels) = decode(&frame) else { return "invalid" };
-                match unsafe {
-                    mumudesk_hdr_present(window.0, pixels.as_ptr(), pixels.len(), frame.width, frame.height)
-                } {
-                    1 => {
-                        presented = true;
-                        *status.lock().unwrap() = "live";
-                    }
-                    2 => *status.lock().unwrap() = "hidden",
-                    _ => return "local",
-                }
+                last = Some((frame.width, frame.height, pixels));
             }
-            Ok(Status::Unchanged) if presented => {}
-            Ok(Status::Unchanged) => *status.lock().unwrap() = "waiting",
-            Ok(Status::Busy) => return "busy",
+            Ok(Status::Unchanged) if last.is_none() => {
+                // DXGI may have already delivered the static desktop to SDR.
+                // A recent preview can still be inside the host's cooldown.
+                // Allow one more request before the opening timeout.
+                refresh_still = refreshed.map_or(true, |t| t.elapsed() >= Duration::from_secs(6));
+                *status.lock().unwrap() = "waiting";
+                continue;
+            }
+            Ok(Status::Unchanged) if hidden => {}
+            Ok(Status::Unchanged) => continue,
             _ => return "remote",
+        }
+        if minimized {
+            continue;
+        }
+        // Show the latest confirmed frame again when restoring a static view.
+        let Some((width, height, pixels)) = &last else { continue };
+        match unsafe {
+            mumudesk_hdr_present(window.0, pixels.as_ptr(), pixels.len(), *width, *height)
+        } {
+            1 => {
+                presented = true;
+                hidden = false;
+                *status.lock().unwrap() = "live";
+            }
+            2 => {
+                hidden = true;
+                *status.lock().unwrap() = "hidden";
+            }
+            _ => return "local",
         }
     }
 }

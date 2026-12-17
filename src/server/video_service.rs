@@ -840,9 +840,15 @@ fn run(vs: VideoService) -> ResultType<()> {
             Vec::new()
         };
         #[cfg(windows)]
+        let hdr_viewer = match hdr_requests.as_slice() {
+            [(viewer, _)] if gray_owner.is_none() => Some(*viewer),
+            _ => None,
+        };
+        #[cfg(windows)]
         if !hdr_requests.is_empty() && gray_owner.is_none() {
             if let Some(slot) = c.hdr_snapshot() {
                 slot.frame = None;
+                slot.subscriber = hdr_viewer;
                 slot.requested = true;
             }
         }
@@ -955,11 +961,14 @@ fn run(vs: VideoService) -> ResultType<()> {
             let mut unchanged = false;
             if let Some(slot) = c.hdr_snapshot() {
                 slot.requested = false;
-                if gray_owner.is_none() && res.is_ok() {
-                    snapshot = slot.frame.take();
-                }
                 unchanged = gray_owner.is_none()
                     && res.as_ref().is_err_and(|e| e.kind() == WouldBlock);
+                if gray_owner.is_none() && (res.is_ok() || unchanged) {
+                    snapshot = slot.frame.take();
+                }
+            }
+            if unchanged && snapshot.is_none() {
+                snapshot = hdr_viewer.and_then(|viewer| c.take_idle_hdr(viewer));
             }
             send_hdr(&sp, display_idx, hdr_requests, snapshot, unchanged);
         }
@@ -1350,7 +1359,7 @@ fn send_hdr(
     snapshot: Option<(u32, u32, Vec<u8>)>,
     unchanged: bool,
 ) {
-    use base::message_proto::{hdr_frame::Status, HdrFrame};
+    use base::message_proto::hdr_frame::Status;
     let mut frame = HdrFrame {
         display: display as i32,
         status: if unchanged { Status::Unchanged } else { Status::Unavailable }.into(),

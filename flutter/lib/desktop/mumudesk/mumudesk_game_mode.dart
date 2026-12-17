@@ -68,7 +68,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
 
   String get _hdrText => switch (_hdrState) {
     'opening' => '正在检查主控端的 Windows HDR 输出',
-    'waiting' => '等待远端 HDR 帧，请让远端画面发生变化',
+    'waiting' => '正在获取远端 HDR 首帧，静止桌面会自动请求刷新',
     'live' => '独立窗口正在预览 scRGB 画面，操作仍在主窗口进行',
     'hidden' => '预览窗口被遮挡或最小化',
     'busy' => '请先关闭灰度或已有预览后重试',

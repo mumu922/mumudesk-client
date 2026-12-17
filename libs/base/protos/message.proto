@@ -698,6 +698,7 @@ message GameResult {
 message HdrPull {
   uint64 id = 1;
   int32 display = 2;
+  bool refresh_still = 3;
 }
 
 message HdrFrame {

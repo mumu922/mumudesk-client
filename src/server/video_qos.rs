@@ -279,26 +279,30 @@ struct HdrTicket {
     time: Instant,
     id: u64,
     display: Option<usize>,
+    refreshed: Option<Instant>,
 }
 
 #[cfg(windows)]
 impl VideoQoS {
-    pub(super) fn request_hdr(&mut self, conn: i32, display: usize, id: u64) -> bool {
-        let Some(user) = self.users.get_mut(&conn) else { return false };
+    pub(super) fn request_hdr(&mut self, conn: i32, display: usize, id: u64, still: bool) -> Option<bool> {
+        let user = self.users.get_mut(&conn)?;
         if id == 0 || user.grayscale.is_some() ||
             user.hdr.as_ref().is_some_and(|ticket| {
                 ticket.time.elapsed() < Duration::from_millis(80)
                     || (ticket.id != 0 && ticket.time.elapsed() < Duration::from_secs(5))
             })
         {
-            return false;
+            return None;
         }
+        let refreshed = user.hdr.as_ref().and_then(|ticket| ticket.refreshed);
+        let refresh = still && refreshed.map_or(true, |last| last.elapsed() >= Duration::from_secs(5));
         user.hdr = Some(HdrTicket {
             time: Instant::now(),
             id,
             display: Some(display),
+            refreshed: if refresh { Some(Instant::now()) } else { refreshed },
         });
-        true
+        Some(refresh)
     }
 
     pub(super) fn take_hdr(&mut self, display: usize) -> Vec<(i32, u64)> {
@@ -1042,6 +1046,28 @@ impl RttCalculator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn game_hdr_refresh_is_limited_and_only_the_recipient_can_finish_a_pull() {
+        let mut qos = VideoQoS::default();
+        assert_eq!(qos.request_hdr(1, 2, 1, true), None);
+        qos.on_connection_open(1);
+        assert_eq!(qos.request_hdr(1, 2, 0, true), None);
+        assert_eq!(qos.request_hdr(1, 2, 1, true), Some(true));
+        assert!(qos.take_hdr(0).is_empty());
+        assert_eq!(qos.take_hdr(2), vec![(1, 1)]);
+        assert!(qos.take_hdr(2).is_empty());
+        // The request interval has elapsed, but the socket write is still pending.
+        qos.users.get_mut(&1).unwrap().hdr.as_mut().unwrap().time -= Duration::from_millis(100);
+        qos.hdr_sent(2, 1);
+        qos.hdr_sent(1, 2);
+        assert_eq!(qos.request_hdr(1, 2, 2, true), None);
+        qos.hdr_sent(1, 1);
+        assert_eq!(qos.request_hdr(1, 2, 2, true), Some(false));
+        qos.on_connection_close(1);
+        assert!(qos.take_hdr(2).is_empty());
+    }
 
     #[test]
     fn game_grayscale_is_confirmed_by_output_and_cleared_for_another_viewer() {

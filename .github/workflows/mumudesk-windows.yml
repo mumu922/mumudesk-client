@@ -183,13 +183,20 @@ jobs:
           Copy-Item -LiteralPath ./mumudesk-drivers/printer_driver_adapter.dll -Destination ./mumudesk-dist/
           if (!(Test-Path ./mumudesk-dist/drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf -PathType Leaf)) { throw 'Printer driver INF missing' }
 
-      - name: Check MuMuDesk account, address book and ID behavior
+      - name: Check native Windows behavior with the shipping features
+        shell: bash
+        run: |
+          set -euo pipefail
+          features=$(python ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
+          cargo test --locked --release --lib --features "$features" -- mumudesk game_ hdr_rejects locked_fps_ --test-threads=1
+
+      - name: Check MuMuDesk accounts, sessions, Windows controls and devices
         working-directory: flutter
-        run: >
-          flutter test --no-pub --timeout 90s
-          test/id_formatter_test.dart test/mumudesk_api_test.dart
-          test/account_password_login_test.dart test/remote_id_autocomplete_test.dart
-          test/mumudesk_account_reporter_test.dart
+        shell: bash
+        run: |
+          flutter test --no-pub --timeout 120s --reporter expanded \
+            test/id_formatter_test.dart test/account_password_login_test.dart \
+            test/remote_id_autocomplete_test.dart test/mumudesk_*_test.dart
 
       - name: Package portable executable and installer
         run: |

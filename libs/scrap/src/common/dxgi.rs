@@ -56,6 +56,13 @@ impl TraitCapturer for Capturer {
         Some(&mut self.inner.hdr_snapshot)
     }
 
+    fn take_idle_hdr(&mut self, subscriber: i32) -> Option<(u32, u32, Vec<u8>)> {
+        if self.inner.is_gdi() {
+            return None;
+        }
+        self.inner.take_idle_hdr(subscriber)
+    }
+
     fn frame<'a>(&'a mut self, timeout: Duration) -> io::Result<Frame<'a>> {
         match self.inner.frame(timeout.as_millis() as _) {
             Ok(frame) => Ok(frame),

@@ -1,8 +1,10 @@
 # 沐木远控交接记录
 
-更新于 2026-12-17 14:20 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
+更新于 2026-12-17 14:29 UTC。产品 1.0.0，核心 1.5.5。代码和交接推送到 `main`，每次提交使用 `[skip ci]` 避免自动打包。
 
 ## 当前交接与问题卡（优先于下文历史记录）
+
+本轮从 `b2a3eee4c` 继续，逐项进度按时间顺序记录。参见 [Windows 功能表](WINDOWS_FEATURES.md) 和 [Windows 真机验收单](WINDOWS_ACCEPTANCE.md)。真机项尚未勾选。
 
 ### 2026-12-17 Windows 继续开发（从 `b2a3eee4c` 快进接手）
 
@@ -53,6 +55,13 @@
 - **手柄。** `src/server/gamepad.rs` 和 `flutter/lib/{models/game_input,common/widgets/game_controls}.dart`。ViGEmBus 的就绪等待移到独立线程，队列有上限。先发送中立报告，实际 update 成功才启用透传。新端对持续按键续发，输入中断约四秒后被控端释放，失焦、拔出或撤权立即请求解除。仍支持独立 XInput 键位映射，不捆绑 ViGEmBus。
 - **Windows Ink。** `src/platform/windows_pen.cc`、`src/{ipc,server/input_service,server/portable_service}.rs` 及 `flutter/lib/models/windows_pen.dart`。被控端 Windows 合成笔 API 实际接受首次接触后回执，支持便携辅助进程按连接转发。确认失败或六秒超时后关闭接管。旧端只说明本机开启。能否产生正确压感仍需在支持 Ink 的绘图软件中确认。
 - **检查。** Windows x64 GNU Rust 1.75 库和测试目标编译、MinGW 数位板语法检查、Dart 定向分析通过。新增 `flutter/test/mumudesk_device_test.dart`，同步 `flutter/test/mumudesk_windows_test.dart`，尚未执行测试。真机还需复核低权限桌面、服务切换、手柄和笔拔插、多个控制会话、不同 DPI、多屏负坐标与按键释放。
+
+### HDR 首帧、静止更新与统一验证（接 `991349723`）
+
+- 用户已确认云端先完成可验证项，另留真机清单。只允许本次 Windows 非发布打包。通过 `workflow_dispatch` 选择 `publish=false`，保留推送的 `[skip ci]`。不用业务服务，不发真实邮件，不发布。
+- `libs/base/protos/message.proto`、`libs/scrap/src/{common/{mod,dxgi},dxgi/{mod,hdr}}.rs`、`src/{client/hdr,server/connection/game,server/video_service,server/video_qos}.rs` 对同一会话限速拉取和刷新静止首帧，复用已订阅采集。每屏在短期活动期间仅为对应请求者保留一份变化的 GPU 图像。`src/platform/windows_hdr.cc` 优先在前台 HDR 屏呈现，其次选择其他合规输出。最小化暂停，长时间暂停恢复后重新取帧。标题帧率按实际成功呈现计数。更新 `mumudesk_game_mode.dart` 及 [功能表](WINDOWS_FEATURES.md)。
+- `.github/workflows/mumudesk-windows.yml` 在打包前按本包功能集运行 Windows Rust 定向测试、14 个 Flutter 测试文件。`scripts/mumudesk-smoke.ps1` 在启用出站阻断的临时 Windows 构建机上检查引导、服务、版本、驱动文件、权限选项关闭与恢复，不代表已完成驱动安装和双机交互。
+- 当前 Linux 云端 Flutter 定向 50 项通过、4 项 Windows 专有限制跳过，本机回环后端测试 13 项通过。C++ MinGW 语法检查通过。最终 Windows 检查、统一打包和真机验收按后续记录为准。
 
 ### 2026-12-17 12:16 历史存档
 
