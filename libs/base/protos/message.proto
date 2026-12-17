@@ -104,6 +104,10 @@ message Features {
   bool privacy_mode = 1;
   bool terminal = 2;
   bool port_forward_mux = 3;
+  uint32 max_fps = 4;
+  bool lock_fps = 5;
+  bool show_desktop_background = 6;
+  bool custom_resolution = 7;
 }
 
 message CodecAbility {
@@ -634,6 +638,8 @@ message DisplayResolution {
   Resolution resolution = 2;
 }
 
+message RestoreDisplayResolution {}
+
 message SupportedResolutions { repeated Resolution resolutions = 1; }
 
 message SwitchDisplay {
@@ -734,6 +740,8 @@ message OptionMessage {
   BoolOption disable_camera = 17;
   BoolOption terminal_persistent = 18;
   BoolOption show_my_cursor = 19;
+  BoolOption lock_fps = 20;
+  BoolOption show_desktop_background = 21;
 }
 
 message TestDelay {
@@ -907,6 +915,7 @@ message Misc {
     // is rebuilt, and held again, the next time it is shown, before any connection names it
     // by id again, so the shape just selected is always there to give.
     uint64 request_cursor_data = 39;
+    RestoreDisplayResolution restore_display_resolution = 40;
   }
 }
 

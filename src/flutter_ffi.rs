@@ -3082,6 +3082,14 @@ pub fn session_get_common(
         if key == "mumudesk-game-fps" {
             return s.game_mode(&param);
         }
+        #[cfg(windows)]
+        if key == "mumudesk-game-lock-fps" {
+            return s.game_setting("lock-fps", &param);
+        }
+        #[cfg(windows)]
+        if key == "mumudesk-game-background" {
+            return s.game_setting("show-desktop-background", &param);
+        }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if key == "mumudesk-open-local-service" {
             return s.open_local_service(&param).map(|port| port.to_string());

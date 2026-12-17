@@ -1581,9 +1581,16 @@ impl<T: InvokeUiSession> Remote<T> {
         let custom_fps = self.handler.lc.read().unwrap().custom_fps.clone();
         let custom_fps = custom_fps.lock().unwrap().clone();
         let mut custom_fps = custom_fps.unwrap_or(30);
-        if custom_fps < 5 || custom_fps > 120 {
+        if custom_fps < 5 || custom_fps > (if cfg!(windows) { 144 } else { 120 }) {
             custom_fps = 30;
         }
+        #[cfg(all(windows, feature = "flutter"))]
+        let lock_fps = {
+            let login = self.handler.lc.read().unwrap();
+            login.features.as_ref().is_some_and(|f| f.lock_fps) && login.get_option("lock-fps") == "Y"
+        };
+        #[cfg(not(all(windows, feature = "flutter")))]
+        let lock_fps = false;
         let inactive_threshold = 15;
         let max_queue_len = self
             .video_threads
@@ -1638,7 +1645,7 @@ impl<T: InvokeUiSession> Remote<T> {
         let trendings: Vec<_> = displays.iter().map(|k| fps_trending(*k)).collect();
         let should_decrease = trendings.iter().any(|v| *v == Some(false));
         let should_increase = !should_decrease && trendings.iter().any(|v| *v == Some(true));
-        if last_auto_fps.is_none() || should_decrease || should_increase {
+        if !lock_fps && (last_auto_fps.is_none() || should_decrease || should_increase) {
             // limited_fps to ensure decoding is faster than encoding
             let mut auto_fps = limited_fps;
             if should_decrease && limited_fps < max_queue_len {

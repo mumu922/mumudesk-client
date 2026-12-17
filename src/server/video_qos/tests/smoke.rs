@@ -65,3 +65,18 @@ fn smoke_capacity_with_short_stalls() {
         }
     }
 }
+
+#[test]
+fn locked_fps_survives_bad_network_samples_and_probe_timeout() {
+    let mut qos = session(MAX_FPS, Quality::Low);
+    qos.user_lock_fps(1, true);
+    assert_eq!(qos.fps(), MAX_FPS);
+
+    for delay in [300, 800, 1500, 3000] {
+        qos.advance_ms(1000);
+        qos.user_network_delay(1, delay);
+        assert_eq!(qos.fps(), MAX_FPS);
+    }
+    qos.user_delay_response_elapsed(1, 4000);
+    assert_eq!(qos.fps(), MAX_FPS);
+}

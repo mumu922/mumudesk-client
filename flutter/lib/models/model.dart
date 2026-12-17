@@ -1489,6 +1489,14 @@ class FfiModel with ChangeNotifier {
       }
       Map<String, dynamic> features = json.decode(evt['features']);
       _pi.features.privacyMode = features['privacy_mode'] == true;
+      if (isWindows && appName == 'MuMuDesk') {
+        final cap = (features['max_fps'] as num?)?.toInt() ?? 0;
+        _pi.features.maxFps = cap > 0 ? cap.clamp(5, 144).toInt() : 120;
+        _pi.features.lockFps = features['lock_fps'] == true;
+        _pi.features.showDesktopBackground =
+            features['show_desktop_background'] == true;
+        _pi.features.customResolution = features['custom_resolution'] == true;
+      }
       if (!isCache) {
         handleResolutions(peerId, evt["resolutions"]);
       }
@@ -4548,6 +4556,10 @@ class Resolution {
 
 class Features {
   bool privacyMode = false;
+  int maxFps = 120;
+  bool lockFps = false;
+  bool showDesktopBackground = false;
+  bool customResolution = false;
 }
 
 const kInvalidDisplayIndex = -1;

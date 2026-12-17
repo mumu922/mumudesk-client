@@ -50,7 +50,7 @@ delay:
 // Constants
 pub const FPS: u32 = 30;
 pub const MIN_FPS: u32 = 1;
-pub const MAX_FPS: u32 = 120;
+pub const MAX_FPS: u32 = if cfg!(windows) { 144 } else { 120 };
 pub const INIT_FPS: u32 = 15;
 const MIN_AUTO_FPS: u32 = 5;
 
@@ -262,6 +262,7 @@ impl UserDelay {
 struct UserData {
     auto_adjust_fps: Option<u32>, // reserve for compatibility
     custom_fps: Option<u32>,
+    lock_fps: bool,
     quality: Option<(i64, Quality)>, // (time, quality)
     delay: UserDelay,
     record: bool,
@@ -272,9 +273,11 @@ impl UserData {
     // The frame rate this viewer asked for, from its custom or auto-adjust limit.
     fn fps_cap(&self) -> u32 {
         let mut fps = self.custom_fps.unwrap_or(FPS);
-        if let Some(auto_adjust_fps) = self.auto_adjust_fps {
-            if fps == 0 || auto_adjust_fps < fps {
-                fps = auto_adjust_fps;
+        if !self.lock_fps {
+            if let Some(auto_adjust_fps) = self.auto_adjust_fps {
+                if fps == 0 || auto_adjust_fps < fps {
+                    fps = auto_adjust_fps;
+                }
             }
         }
         fps.clamp(MIN_FPS, MAX_FPS)
@@ -420,7 +423,23 @@ impl VideoQoS {
         }
         if let Some(user) = self.users.get_mut(&id) {
             user.custom_fps = Some(fps);
+            if user.lock_fps {
+                user.delay.fps = Some(user.fps_cap());
+            }
         }
+        #[cfg(windows)]
+        self.adjust_fps();
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn user_lock_fps(&mut self, id: i32, lock: bool) {
+        if let Some(user) = self.users.get_mut(&id) {
+            user.lock_fps = lock;
+            if lock {
+                user.delay.fps = Some(user.fps_cap());
+            }
+        }
+        self.adjust_fps();
     }
 
     pub fn user_auto_adjust_fps(&mut self, id: i32, fps: u32) {
@@ -563,6 +582,9 @@ impl VideoQoS {
             fps = user
                 .delay
                 .accelerate_startup(current_fps, fps, user_cap, delay, braked);
+            if user.lock_fps {
+                fps = user_cap;
+            }
             reduce_bitrate = bitrate_first
                 && user.delay.needs_bitrate_reduction()
                 && user.delay.replies_after_bitrate_reduction.is_none();
@@ -608,6 +630,16 @@ impl VideoQoS {
         user.delay.add_delay(elapsed as u32);
         // Halve for every second the probe stays out beyond the first: two seconds
         // halve, three quarter, and so on down to the floor.
+        if user.lock_fps {
+            log::trace!(
+                "qos_trace t={} id={id} timeout={elapsed} fps={} locked=true",
+                hbb_common::get_time(),
+                user.fps_cap()
+            );
+            self.adjust_ratio(false);
+            self.adjust_fps();
+            return;
+        }
         let reference = match user.delay.stall_reference_fps {
             Some(reference) => reference,
             None => {

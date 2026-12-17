@@ -3409,12 +3409,25 @@ impl LoginConfigHandler {
                 return None;
             }
         }
+        #[cfg(all(windows, feature = "flutter"))]
+        if self.conn_type.eq(&ConnType::DEFAULT_CONN) {
+            match self.get_option("lock-fps").as_str() {
+                "Y" => msg.lock_fps = BoolOption::Yes.into(),
+                "N" => msg.lock_fps = BoolOption::No.into(),
+                _ => {}
+            }
+            match self.get_option("show-desktop-background").as_str() {
+                "Y" => msg.show_desktop_background = BoolOption::Yes.into(),
+                "N" => msg.show_desktop_background = BoolOption::No.into(),
+                _ => {}
+            }
+        }
         let q = self.image_quality.clone();
+        let allow_more = !crate::using_public_server() || self.direct == Some(true);
         if let Some(q) = self.get_image_quality_enum(&q, ignore_default) {
             msg.image_quality = q.into();
         } else if q == "custom" {
             let config = self.load_config();
-            let allow_more = !crate::using_public_server() || self.direct == Some(true);
             let quality = if config.custom_image_quality.is_empty() {
                 50
             } else {
@@ -3425,9 +3438,14 @@ impl LoginConfigHandler {
                 quality
             };
             msg.custom_image_quality = quality << 8;
-            #[cfg(feature = "flutter")]
+        }
+        #[cfg(feature = "flutter")]
+        if q == "custom" || (cfg!(windows) && self.conn_type.eq(&ConnType::DEFAULT_CONN)) {
             if let Some(custom_fps) = self.options.get("custom-fps") {
                 let mut custom_fps = custom_fps.parse().unwrap_or(30);
+                if cfg!(windows) && !(5..=144).contains(&custom_fps) {
+                    custom_fps = 30;
+                }
                 if !allow_more && custom_fps > 30 {
                     custom_fps = 30;
                 }
