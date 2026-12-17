@@ -2,6 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/utils/mumudesk_api.dart';
 
 void main() {
+  test('ID errors distinguish an accepted server change from uncertain status', () {
+    expect(muMuDeskChangeIdError('id_not_saved'), contains('服务器已确认'));
+    expect(muMuDeskChangeIdError('id_busy'), contains('处理中'));
+    expect(muMuDeskChangeIdError('id_unconfirmed'), contains('核对'));
+    expect(muMuDeskChangeIdError('id_service_unavailable'), contains('本机服务'));
+  });
   test('book read-back compares only IDs and aliases and rejects duplicates',
       () {
     final first = muMuBookSnapshot({

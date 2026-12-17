@@ -1001,6 +1001,10 @@ pub fn main_get_login_device_info() -> SyncReturn<String> {
 }
 
 pub fn main_change_id(new_id: String) {
+    #[cfg(windows)]
+    if crate::mumudesk::is_windows_client() {
+        return crate::mumudesk::device_id::start(new_id);
+    }
     change_id(new_id)
 }
 
@@ -2755,6 +2759,10 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
+    #[cfg(windows)]
+    if let Some(id) = key.strip_prefix("mumudesk-id-status:") {
+        return crate::mumudesk::device_id::status(id).to_owned();
+    }
     #[cfg(windows)]
     if key == "mumudesk-history" {
         return crate::mumudesk::history::list();

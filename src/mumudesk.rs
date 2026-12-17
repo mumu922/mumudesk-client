@@ -3,6 +3,8 @@ use hbb_common::config;
 
 #[cfg(any(all(windows, feature = "flutter"), test))]
 pub(crate) mod account;
+#[cfg(any(all(windows, feature = "flutter"), all(test, target_os = "linux", feature = "flutter")))]
+pub(crate) mod device_id;
 #[cfg(any(all(windows, feature = "flutter"), test))]
 pub(crate) mod history;
 

@@ -43,6 +43,18 @@ String? muMuBookTag(Map<String, String> headers) {
 
 String? muMuDeskChangeIdError(String status) {
   switch (status) {
+    case 'id_unchanged':
+      return '新 ID 与当前设备 ID 相同';
+    case 'id_service_unavailable':
+      return '无法向本机服务确认当前 ID，请先启动服务';
+    case 'id_start_failed':
+      return '未能启动修改任务，请稍后重试';
+    case 'id_busy':
+      return '另一个 ID 修改请求仍在处理中';
+    case 'id_unconfirmed':
+      return '未能确认本次修改结果，请先核对本机 ID 再重试';
+    case 'id_not_saved':
+      return '服务器已确认修改，但本机服务未确认保存。请先核对当前 ID，避免重复提交';
     case 'UUID_MISMATCH':
       return '设备身份校验失败，无法修改 ID，请确认当前设备的注册信息';
     case 'Not available':

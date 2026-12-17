@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_hbb/common/formatter/id_formatter.dart' show trimID;
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -71,6 +72,7 @@ class RegexValidationRule extends ValidationRule {
 }
 
 void changeIdDialog() {
+  final windowsClient = isWindows && appName == 'MuMuDesk';
   var newId = "";
   var msg = "";
   var isInProgress = false;
@@ -85,6 +87,7 @@ void changeIdDialog() {
 
   gFFI.dialogManager.show((setState, close, context) {
     submit() async {
+      if (windowsClient && isInProgress) return;
       debugPrint("onSubmit");
       newId = controller.text.trim();
 
@@ -101,13 +104,40 @@ void changeIdDialog() {
       setState(() {
         msg = "";
         isInProgress = true;
-        bind.mainChangeId(newId: newId);
+        if (!windowsClient) bind.mainChangeId(newId: newId);
       });
 
-      var status = await bind.mainGetAsyncStatus();
-      while (status == " ") {
-        await Future.delayed(const Duration(milliseconds: 100));
+      String status;
+      if (windowsClient) {
+        try {
+          await bind.mainChangeId(newId: newId).timeout(const Duration(seconds: 5));
+          final elapsed = Stopwatch()..start();
+          do {
+            if (!context.mounted) return;
+            status = await bind
+                .mainGetCommon(key: 'mumudesk-id-status:$newId')
+                .timeout(const Duration(seconds: 5));
+            if (status != ' ') break;
+            await Future.delayed(const Duration(milliseconds: 250));
+          } while (elapsed.elapsed < const Duration(seconds: 80));
+          if (status.trim().isEmpty) status = 'id_unconfirmed';
+          if (status == 'id_saved') {
+            await gFFI.serverModel.fetchID();
+            status = trimID(gFFI.serverModel.serverId.text) == newId
+                ? ''
+                : 'id_unconfirmed';
+          }
+        } catch (_) {
+          status = 'id_unconfirmed';
+        }
+        if (!context.mounted) return;
+        if (status.isEmpty) showToast('本机 ID 已更新');
+      } else {
         status = await bind.mainGetAsyncStatus();
+        while (status == " ") {
+          await Future.delayed(const Duration(milliseconds: 100));
+          status = await bind.mainGetAsyncStatus();
+        }
       }
       if (status.isEmpty) {
         // ok
@@ -133,6 +163,7 @@ void changeIdDialog() {
             height: 12.0,
           ),
           TextField(
+            readOnly: windowsClient && isInProgress,
             decoration: InputDecoration(
                 labelText: translate('Your new ID'),
                 errorText: msg.isEmpty ? null : translate(msg),
@@ -179,11 +210,13 @@ void changeIdDialog() {
         ],
       ),
       actions: [
-        dialogButton("Cancel", onPressed: close, isOutline: true),
-        dialogButton("OK", onPressed: submit),
+        dialogButton("Cancel",
+            onPressed: windowsClient && isInProgress ? null : close,
+            isOutline: true),
+        dialogButton("OK", onPressed: windowsClient && isInProgress ? null : submit),
       ],
       onSubmit: submit,
-      onCancel: close,
+      onCancel: windowsClient && isInProgress ? null : close,
     );
   });
 }

@@ -1601,13 +1601,20 @@ pub async fn change_id_shared_(id: String, old_id: String) -> &'static str {
             }
         }));
     }
-    join_all(futs).await;
+    let replies = join_all(futs).await;
+    if crate::mumudesk::is_windows_client() && replies.iter().any(Result::is_err) {
+        return "id_unconfirmed";
+    }
     let err = *err.lock().unwrap();
     if err.is_empty() {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Err(error) = crate::ipc::set_config_async("id", id.to_owned()).await {
             log::error!("Failed to persist changed id: {error}");
-            return UNKNOWN_ERROR;
+            return if crate::mumudesk::is_windows_client() {
+                "id_not_saved"
+            } else {
+                UNKNOWN_ERROR
+            };
         }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
