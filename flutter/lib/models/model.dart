@@ -1170,7 +1170,9 @@ class FfiModel with ChangeNotifier {
         hasRetry = shouldAutoRetryOnOffline(type, title, text);
       }
       if (!hasRetry &&
-          title == 'Connection Error' &&
+          (title == 'Connection Error' ||
+              (title == 'Login Error' &&
+                  text == 'No permission of file transfer')) &&
           parent.target?.connType == ConnType.fileTransfer &&
           isWindows &&
           appName == 'MuMuDesk') {
