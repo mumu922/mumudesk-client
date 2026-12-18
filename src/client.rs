@@ -94,6 +94,7 @@ use crate::ui_session_interface::SessionPermissionConfig;
 pub use super::lang::*;
 
 mod login_method;
+mod mumudesk_relay;
 #[cfg(any(all(windows, feature = "flutter"), test))]
 mod game_mode;
 #[cfg(all(windows, feature = "flutter"))]
@@ -421,6 +422,13 @@ impl Client {
                 }
             }
             Ok(x) => {
+                if crate::mumudesk::is_windows_client() && !crate::common::is_direct_ip_access(peer) {
+                    log::info!(
+                        "MuMuDesk route nat={} forced={} direct={} transport={} secured={}",
+                        Config::get_nat_type(), interface.is_policy_relay(), x.0.1, x.0.4,
+                        x.0.0.is_secured()
+                    );
+                }
                 // Set x.2 to true only in the connect() function to indicate that direct_failures needs to be updated; everywhere else it should be set to false.
                 if x.2 {
                     let direct_failures = interface.get_lch().read().unwrap().direct_failures;
@@ -1079,7 +1087,11 @@ impl Client {
                         }
                     }
                     Some(rendezvous_message::Union::RelayResponse(mut rr)) => {
-                        rr.relay_server = crate::mumudesk::relay_server(rr.relay_server);
+                        if crate::mumudesk::is_windows_client()
+                            && !crate::mumudesk::relay::approved(&rr.relay_server).await
+                        {
+                            rr.relay_server = crate::mumudesk::PRIMARY_RELAY.to_owned();
+                        }
                         log::info!(
                             "relay requested from peer, time used: {:?}, relay_server: {}",
                             start.elapsed(),
@@ -1223,7 +1235,18 @@ impl Client {
                         }
                         // The ? / secure_connection failures below return early; webrtc_guard stays
                         // in scope and closes the offerer on any such exit (loss, error, cancellation).
-                        let (mut conn, kcp, mut typ, mut direct) = race_result?;
+                        let (mut conn, kcp, mut typ, mut direct) = match race_result {
+                            Ok(result) => result,
+                            Err(err) if crate::mumudesk::is_windows_client() => {
+                                drop(webrtc_guard.take());
+                                let result = Self::mumudesk_relay(
+                                    &peer, &signed_id_pk, &rendezvous_server, &key, &token,
+                                    conn_type, interface, Some((&relay_server_rr, err)),
+                                ).await?;
+                                return Ok((result, (rr.feedback, rendezvous_server), false));
+                            }
+                            Err(err) => return Err(err),
+                        };
                         feedback = rr.feedback;
                         log::info!("{:?} used to establish {typ} connection", start.elapsed());
                         let pk = match Self::secure_connection(
@@ -1235,6 +1258,16 @@ impl Client {
                         .await
                         {
                             Ok(pk) => pk,
+                            Err(err) if crate::mumudesk::is_windows_client()
+                                && retry_direct_handshake(&err) => {
+                                drop(webrtc_guard.take());
+                                let result = Self::mumudesk_relay(
+                                    &peer, &signed_id_pk, &rendezvous_server, &key, &token,
+                                    conn_type, interface,
+                                    (!direct && typ != "WebRTC").then_some((relay_server_rr.as_str(), err)),
+                                ).await?;
+                                return Ok((result, (feedback, rendezvous_server), false));
+                            }
                             Err(e) if typ == "WebRTC" => {
                                 // WebRTC won the race but identity/DTLS binding failed. Fall back
                                 // to a freshly-coordinated relay (request_relay negotiates a new
@@ -1579,6 +1612,17 @@ impl Client {
         // the relay requirement, and under ws-forced relay a direct full-ICE connection is the
         // preferred outcome, not a violation.
         if (interface.is_force_relay() && typ != "WebRTC") || conn.is_err() {
+            if crate::mumudesk::is_windows_client() {
+                drop(webrtc_guard.take());
+                if let Err(error) = &conn {
+                    log::info!("MuMuDesk direct result kind={} nat={} peer_nat={:?} elapsed_ms={} reason={}",
+                        punch_type, my_nat_type, peer_nat_type, start.elapsed().as_millis(),
+                        mumudesk_relay::failure_reason(error, interface.is_force_relay()));
+                }
+                return Self::mumudesk_relay(
+                    peer_id, &signed_id_pk, rendezvous_server, key, token, conn_type, interface, None,
+                ).await;
+            }
             if !relay_server.is_empty() {
                 let switch_code = interface.get_switch_code();
                 conn = Self::request_relay(
@@ -1613,6 +1657,12 @@ impl Client {
         let res = Self::secure_connection(peer_id, signed_id_pk.clone(), key, &mut conn).await;
         let pk: Option<Vec<u8>> = match res {
             Ok(pk) => pk,
+            Err(err) if crate::mumudesk::is_windows_client() && retry_direct_handshake(&err) => {
+                drop(webrtc_guard.take());
+                return Self::mumudesk_relay(
+                    peer_id, &signed_id_pk, rendezvous_server, key, token, conn_type, interface, None,
+                ).await;
+            }
             Err(e)
                 if !relay_server.is_empty()
                     && (typ == "WebRTC"
@@ -1724,6 +1774,9 @@ impl Client {
         }
         let sign_pk = match sign_pk {
             Some(v) => v,
+            None if crate::mumudesk::is_windows_client() => {
+                bail!("Handshake failed: unverified peer identity");
+            }
             None => {
                 // No trusted peer identity (key-less deployment, or a blob that does not verify
                 // under our root), so no fingerprint binding is possible. Fall through like TCP's
@@ -1817,6 +1870,9 @@ impl Client {
             None => {
                 bail!("Reset by the peer");
             }
+        }
+        if crate::mumudesk::is_windows_client() && !conn.is_secured() {
+            bail!("Handshake failed: end-to-end encryption required");
         }
         Ok(option_pk)
     }

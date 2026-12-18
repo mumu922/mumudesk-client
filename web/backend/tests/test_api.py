@@ -632,6 +632,36 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(device_ids(), before)
 
 
+    def test_12_relay_approval_and_meter_are_scoped_to_one_node(self):
+        call = self.srv.call
+        admin = self.login_admin()
+        credentials = {"email": "relaytester@qq.com", "password": secrets.token_urlsafe(16)}
+        self.assertEqual(call("POST", "/api/admin/users", credentials, admin)[0], 201)
+        login = {"username": credentials["email"], "password": credentials["password"], "type": "account"}
+        owner = call("POST", "/api/login", login)[1]["access_token"]
+        path = "/api/console/relays"
+        item = {"label": "测试中转", "endpoint": "192.168.64.1:32117"}
+        status, node, _ = call("POST", path, item, owner)
+        self.assertEqual(status, 201)
+        review = f"/api/admin/relays/{node['id']}/status"
+        usage = f"/api/relay/nodes/{node['id']}/usage"
+        approve = {"status": "approved"}
+        self.assertEqual(call("POST", review, approve, owner)[0], 403)
+        self.assertEqual(call("POST", usage, {"transferred": 22}, owner)[0], 401)
+        self.assertEqual(call("GET", "/api/relay/nodes")[1]["nodes"], [])
+        self.assertEqual(call("POST", review, approve, admin)[0], 200)
+        self.assertEqual(call("GET", "/api/relay/nodes")[1]["nodes"], [])
+        for n, expected in [(22, 200), (22, 200), (21, 409)]:
+            self.assertEqual(call("POST", usage, {"transferred": n}, node["report_token"])[0], expected)
+        self.assertEqual(call("GET", path, token=owner)[1]["nodes"][0]["transferred"], 22)
+        self.assertEqual(call("GET", "/api/relay/nodes")[1]["nodes"],
+                         [{"endpoint": item["endpoint"], "shared": True}])
+        self.assertEqual(call("DELETE", f"{path}/{node['id']}", token=admin)[0], 404)
+        self.assertEqual(call("DELETE", f"{path}/{node['id']}", token=owner)[0], 200)
+        self.assertEqual(call("GET", "/api/relay/nodes")[1]["nodes"], [])
+        self.assertEqual(call("POST", usage, {"transferred": 23}, node["report_token"])[0], 401)
+
+
 class PasswordAndTurnstileTest(unittest.TestCase):
     def test_hash_roundtrip(self):
         stored = security.hash_password("Secret123")

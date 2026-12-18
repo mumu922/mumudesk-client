@@ -31,6 +31,7 @@ import secrets
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -91,6 +92,7 @@ class Api:
         self._login_failures: Dict[str, List[float]] = collections.defaultdict(list)
         self.routes: List[Tuple[str, str, Callable[..., Response]]] = [
             ("GET", r"/api/health", self.health),
+            ("GET", r"/api/updates/windows/(manifest\.json|chunks/[0-9a-f]{64})", self.update_file),
             ("GET", r"/api/config", self.get_config),
             ("POST", r"/api/login-options", self.login_options),
             ("POST", r"/api/login", self.login),
@@ -125,6 +127,8 @@ class Api:
             ("POST", r"/api/admin/invite_codes/([^/]+)/disable", self.admin_invite_disable),
             ("DELETE", r"/api/admin/invite_codes/([^/]+)", self.admin_invite_delete),
         ]
+        from .relays import RelayRegistry
+        self.routes.extend(RelayRegistry(self).routes())
 
     # ------------------------------------------------------------------ plumbing
 
@@ -147,6 +151,21 @@ class Api:
         except Exception:  # pragma: no cover - safety net
             log.exception("unhandled error for %s %s", req.method, req.path)
             return json_response({"error": "服务器内部错误，请稍后重试"}, 500)
+
+    def update_file(self, req: Request, name: str) -> Response:
+        if not self.cfg.update_dir:
+            raise ApiError(404, "没有可用的更新源")
+        root = Path(self.cfg.update_dir).resolve()
+        path = (root / name).resolve()
+        if root not in path.parents or not path.is_file():
+            raise ApiError(404, "找不到更新文件")
+        manifest = name == "manifest.json"
+        with path.open("rb") as file:
+            content = file.read(1048577)
+        if len(content) > 1048576:
+            raise ApiError(500, "更新文件超过大小限制")
+        return Response(200, content, "application/json" if manifest else "application/octet-stream",
+                        {"Cache-Control": "no-store" if manifest else "public, max-age=86400, immutable"})
 
     def _db(self):
         return db.connect(self.cfg.db_path)

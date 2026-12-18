@@ -424,6 +424,19 @@ impl ClipboardContext {
         force: bool,
     ) -> ResultType<Vec<ClipboardData>> {
         let _lock = ARBOARD_MTX.lock().unwrap();
+        // A screenshot or a received clipboard must not be sent back, including
+        // on initial sync. Check ownership before opening large image formats.
+        #[cfg(windows)]
+        let force = force && !crate::mumudesk::is_windows_client();
+        #[cfg(windows)]
+        if !force && crate::mumudesk::is_windows_client() {
+            let owner = ClipboardFormat::Special(RUSTDESK_CLIPBOARD_OWNER_FORMAT);
+            if self.get_formats(&[owner])?.iter().any(|item| {
+                matches!(item, ClipboardData::Special((_, bytes)) if side.is_owner(bytes))
+            }) {
+                return Ok(Vec::new());
+            }
+        }
         let data = self.get_formats(formats)?;
         if data.is_empty() {
             return Ok(data);

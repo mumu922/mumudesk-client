@@ -88,6 +88,8 @@ class Config:
     password_min_length: int = 8
     session_days: int = 90
     online_window: int = 60
+    official_relays: Tuple[str, ...] = ()
+    update_dir: str = ""
 
     # Optional admin bootstrap (environment only)
     bootstrap_admin_email: str = ""
@@ -142,6 +144,9 @@ class Config:
             password_min_length=_as_int(os.environ.get("MUMUDESK_PASSWORD_MIN_LENGTH"), 8),
             session_days=_as_int(os.environ.get("MUMUDESK_SESSION_DAYS"), 90),
             online_window=_as_int(os.environ.get("MUMUDESK_ONLINE_WINDOW"), 60),
+            official_relays=tuple(s.strip() for s in os.environ.get(
+                "MUMUDESK_OFFICIAL_RELAYS", "").split(",") if s.strip()),
+            update_dir=os.environ.get("MUMUDESK_UPDATE_DIR", "").strip(),
             bootstrap_admin_email=os.environ.get("MUMUDESK_ADMIN_EMAIL", "").strip(),
             bootstrap_admin_password=os.environ.get("MUMUDESK_ADMIN_PASSWORD", ""),
             bootstrap_invite_code=os.environ.get("MUMUDESK_BOOTSTRAP_INVITE", "").strip(),

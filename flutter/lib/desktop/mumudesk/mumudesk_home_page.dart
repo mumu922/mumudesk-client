@@ -16,6 +16,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 
 import 'mumudesk_connect.dart';
+import 'mumudesk_device_panel.dart';
 import 'mumudesk_nav.dart';
 import 'mumudesk_service.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -1689,6 +1690,9 @@ class _AddressPeerCardState extends State<_AddressPeerCard> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        onTap: isWindows && appName == 'MuMuDesk'
+            ? () => showMuMuDevicePanel(context, peer)
+            : null,
         onDoubleTap: _connect,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),

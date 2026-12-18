@@ -9,9 +9,13 @@ pub(crate) mod device_id;
 pub(crate) mod history;
 #[cfg(all(windows, feature = "flutter"))]
 pub(crate) mod host;
+pub(crate) mod relay;
+#[cfg(all(windows, feature = "flutter"))]
+pub(crate) mod update;
 
 pub const NAME: &str = "MuMuDesk";
 pub const SERVER: &str = "124.220.192.148";
+pub const PRIMARY_RELAY: &str = SERVER;
 pub const API: &str = "https://desk.521015.xyz";
 pub const PUBLIC_KEY: &str = "EmriYtsTPIL2TTKHtjG+AuClg+U9QaNZ2+whDezyfFA=";
 
@@ -34,7 +38,7 @@ pub(crate) fn check_peer_id(id: &str) -> ResultType<()> {
 
 pub(crate) fn relay_server(offered: String) -> String {
     if is_windows_client() {
-        SERVER.to_owned()
+        PRIMARY_RELAY.to_owned()
     } else {
         offered
     }
@@ -47,7 +51,7 @@ pub fn init() {
     config::OVERWRITE_SETTINGS.write().unwrap().extend(
         [
             (keys::OPTION_CUSTOM_RENDEZVOUS_SERVER, SERVER),
-            (keys::OPTION_RELAY_SERVER, SERVER),
+            (keys::OPTION_RELAY_SERVER, PRIMARY_RELAY),
             (keys::OPTION_API_SERVER, API),
             (keys::OPTION_KEY, PUBLIC_KEY),
             (keys::OPTION_ALLOW_AUTO_UPDATE, "N"),

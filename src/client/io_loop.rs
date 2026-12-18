@@ -84,6 +84,8 @@ pub struct Remote<T: InvokeUiSession> {
     handler: Session<T>,
     audio_sender: MediaSender,
     receiver: mpsc::UnboundedReceiver<Data>,
+    #[cfg(all(windows, feature = "flutter"))]
+    input_receiver: Option<mpsc::UnboundedReceiver<Data>>,
     sender: mpsc::UnboundedSender<Data>,
     // Stop sending local audio to remote client.
     stop_voice_call_sender: Option<std::sync::mpsc::Sender<()>>,
@@ -149,6 +151,8 @@ impl<T: InvokeUiSession> Remote<T> {
             handler,
             audio_sender: crate::client::start_audio_thread(),
             receiver,
+            #[cfg(all(windows, feature = "flutter"))]
+            input_receiver: None,
             sender,
             read_jobs: Vec::new(),
             write_jobs: Vec::new(),
@@ -344,7 +348,18 @@ impl<T: InvokeUiSession> Remote<T> {
                                 break;
                             }
                         }
-                        d = self.receiver.recv() => {
+                        d = async {
+                            #[cfg(all(windows, feature = "flutter"))]
+                            if let Some(input) = self.input_receiver.as_mut() {
+                                // Keep mouse, pen and key events ordered together. The outer
+                                // select still gives video, timers and permission changes a turn.
+                                return tokio::select! {
+                                    Some(data) = input.recv() => Some(data),
+                                    data = self.receiver.recv() => data,
+                                };
+                            }
+                            self.receiver.recv().await
+                        } => {
                             if let Some(d) = d {
                                 if !self.handle_msg_from_ui(d, &mut peer).await {
                                     break;
@@ -2023,6 +2038,14 @@ impl<T: InvokeUiSession> Remote<T> {
                         #[cfg(all(windows, feature = "flutter"))]
                         if !self.is_connected {
                             self.history = crate::mumudesk::history::Session::outgoing(&self.handler).await;
+                            if crate::mumudesk::is_windows_client() && self.handler.is_default() {
+                                let current = self.handler.sender.read().unwrap();
+                                if current.as_ref().is_some_and(|tx| tx.same_channel(&self.sender)) {
+                                    let (tx, rx) = mpsc::unbounded_channel();
+                                    *self.handler.input_sender.write().unwrap() = Some(tx);
+                                    self.input_receiver = Some(rx);
+                                }
+                            }
                         }
                         self.is_connected = true;
                     }

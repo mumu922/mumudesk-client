@@ -27,6 +27,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 import 'mumudesk_theme.dart';
 import 'mumudesk_service.dart';
+import 'mumudesk_update.dart';
 import 'mumudesk_usb_host.dart';
 
 enum MuMuSettingsTab { general, safety, network, display, printer, about }
@@ -1561,6 +1562,9 @@ class _NetworkTabState extends State<_NetworkTab> {
                   local: true),
               _option(kOptionEnableWebrtc, 'WebRTC P2P', '开启后可调整等待直连的时间。',
                   local: true),
+              if (isWindows && appName == 'MuMuDesk')
+                _option('allow-mumudesk-shared-relay', '允许使用朋友共享的中转',
+                    '双方开启后，可选用管理员已核准的共享节点。节点能看到网络地址和流量，画面与输入保持端到端加密。'),
               if (webRtc) const _RelayDelay(),
             ],
           ),
@@ -2326,6 +2330,7 @@ class _AboutTabState extends State<_AboutTab> {
               ),
             ],
           ),
+          if (isWindows && appName == 'MuMuDesk') const MuMuUpdateCard(),
           MuMuSettingsCard(
             title: '版本信息',
             icon: Icons.fingerprint_rounded,

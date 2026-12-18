@@ -247,6 +247,9 @@ fn execute(path: PathBuf, args: Vec<String>, _ui: bool) {
     }
 
     cmd.env(APPNAME_RUNTIME_ENV_KEY, exe_name);
+    if exe_name.to_string_lossy().to_ascii_lowercase().starts_with("mumudesk") {
+        cmd.env("MUMUDESK_LAUNCH_PACKAGE", &exe);
+    }
     if use_null_stdio() {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())

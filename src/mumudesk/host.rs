@@ -48,6 +48,7 @@ pub(crate) fn server_status() -> String {
         "password": password,
         "twoFactor": crate::auth_2fa::get_2fa(None).is_some(),
         "printerAdapter": crate::server::printer_service::adapter_initialized(),
+        "idle": crate::updater::has_no_active_conns(),
     }).to_string()
 }
 

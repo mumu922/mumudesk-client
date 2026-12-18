@@ -202,6 +202,11 @@ impl Handler {
                     log::error!("Failed to read clipboard from cm: {}", e);
                 }
                 Ok(data) => {
+                    // The connection manager already filtered our own writes.
+                    // A second read from the service could echo them to the peer.
+                    if data.is_empty() && crate::mumudesk::is_windows_client() {
+                        return None;
+                    }
                     // Skip sending empty clipboard data.
                     // Maybe there's something wrong reading the clipboard data in cm, but no error msg is returned.
                     // The clipboard data should not be empty, the last line will try again to get the clipboard data.

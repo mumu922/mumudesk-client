@@ -64,6 +64,8 @@ pub struct Session<T: InvokeUiSession> {
     pub args: Vec<String>,
     pub lc: Arc<RwLock<LoginConfigHandler>>,
     pub sender: Arc<RwLock<Option<mpsc::UnboundedSender<Data>>>>,
+    #[cfg(all(windows, feature = "flutter"))]
+    pub(crate) input_sender: Arc<RwLock<Option<mpsc::UnboundedSender<Data>>>>,
     pub thread: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     pub ui_handler: T,
     pub server_keyboard_enabled: Arc<RwLock<bool>>,
@@ -1873,6 +1875,18 @@ impl<T: InvokeUiSession> Interface for Session<T> {
 
     fn send(&self, data: Data) {
         if let Some(sender) = self.sender.read().unwrap().as_ref() {
+            #[cfg(all(windows, feature = "flutter"))]
+            if matches!(&data, Data::Message(msg) if matches!(&msg.union,
+                Some(message::Union::MouseEvent(_) | message::Union::KeyEvent(_)
+                    | message::Union::PointerDeviceEvent(_))))
+            {
+                if let Some(input) = self.input_sender.read().unwrap().as_ref() {
+                    if let Err(err) = input.send(data) {
+                        log::trace!("Input channel closed: {}", err);
+                    }
+                    return;
+                }
+            }
             sender.send(data).ok();
         }
     }
@@ -2056,7 +2070,12 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
     let (sender, receiver) = mpsc::unbounded_channel::<Data>();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let (sender, mut receiver) = mpsc::unbounded_channel::<Data>();
-    *handler.sender.write().unwrap() = Some(sender.clone());
+    {
+        let mut current = handler.sender.write().unwrap();
+        #[cfg(all(windows, feature = "flutter"))]
+        handler.input_sender.write().unwrap().take();
+        *current = Some(sender.clone());
+    }
     let token = crate::get_local_option("access_token");
     let key = crate::get_key(false).await;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

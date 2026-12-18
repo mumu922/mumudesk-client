@@ -708,8 +708,14 @@ impl RendezvousMediator {
 
     async fn handle_request_relay(&self, rr: RequestRelay, server: ServerPtr) -> ResultType<()> {
         if let Err(err) = self.check_relay_request(&rr, Instant::now()) {
-            hbb_common::throttled_log!(PUNCH_LOG_INTERVAL, warn, "Ignored relay request: {}", err);
-            return Ok(());
+            if !crate::mumudesk::is_windows_client()
+                || !rr.secure
+                || crate::common::check_relay_uuid(&rr.uuid).is_err()
+                || !crate::mumudesk::relay::approved(&rr.relay_server).await
+            {
+                hbb_common::throttled_log!(PUNCH_LOG_INTERVAL, warn, "Ignored relay request: {}", err);
+                return Ok(());
+            }
         }
         let addr = AddrMangle::decode(&rr.socket_addr);
         let last = *LAST_RELAY_MSG.lock().await;
@@ -749,6 +755,11 @@ impl RendezvousMediator {
         webrtc_sdp_answer: String,
         meta: ConnectionMeta,
     ) -> ResultType<()> {
+        let relay_server = if initiate && crate::mumudesk::is_windows_client() {
+            crate::mumudesk::relay::ranked().await.into_iter().next().unwrap_or(relay_server)
+        } else {
+            relay_server
+        };
         let peer_addr = AddrMangle::decode(&socket_addr);
         log::info!(
             "create_relay requested from {:?}, relay_server: {}, uuid: {}, secure: {}",
@@ -1374,7 +1385,7 @@ impl RendezvousMediator {
 
     fn get_relay_server(&self, provided_by_rendezvous_server: String) -> String {
         if crate::mumudesk::is_windows_client() {
-            return crate::mumudesk::SERVER.to_owned();
+            return crate::mumudesk::PRIMARY_RELAY.to_owned();
         }
         let mut relay_server = Config::get_option("relay-server");
         if relay_server.is_empty() {

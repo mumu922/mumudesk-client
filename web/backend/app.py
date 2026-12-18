@@ -44,7 +44,7 @@ MIME_TYPES = {
     ".woff2": "font/woff2",
 }
 
-SPA_PATHS = {"/", "/login", "/register", "/devices", "/ab", "/account", "/admin"}
+SPA_PATHS = {"/", "/login", "/register", "/devices", "/ab", "/account", "/admin", "/relays"}
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",

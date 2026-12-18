@@ -80,6 +80,20 @@ CREATE TABLE IF NOT EXISTS devices (
 CREATE INDEX IF NOT EXISTS idx_devices_id ON devices(id);
 CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen);
 
+CREATE TABLE IF NOT EXISTS relay_nodes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  endpoint TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  report_hash TEXT NOT NULL,
+  transferred INTEGER NOT NULL DEFAULT 0,
+  last_report INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_relay_endpoint ON relay_nodes(endpoint)
+  WHERE status != 'withdrawn';
+
 CREATE TABLE IF NOT EXISTS invite_codes (
   code TEXT PRIMARY KEY COLLATE NOCASE,
   owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,

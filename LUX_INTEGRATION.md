@@ -4,6 +4,12 @@
 
 ## 交付与隔离
 
+### 本轮新增的联调项
+
+1. 隔离环境通过 MUMUDESK_OFFICIAL_RELAYS 填入最多两个逗号分隔的 IPv4:端口，GET /api/relay/nodes 返回 nodes 数组，每项含 endpoint、shared。客户端保留内置首选地址，目录缓存 30 秒。Lux 需验证两端目录一致、hbbs 允许指定中继、各 hbbr 接受同一测试公钥。分开记录直连、强制中转、首节点停服重连和会话中途断开。生产腾讯与华为节点由 Lux 另行联调。
+2. 贡献者在 /api/console/relays 登记、撤回，管理员在 /api/admin/relays 审批或暂停。只向节点维护者提供一次性显示的上报凭证。用环境变量 MUMUDESK_REPORT_TOKEN 注入 [计量进程](web/backend/relay_meter.py)，配置 --bind、--port、--hbbr-port、--console、--node、--state。仅公开计量入口，限制后端 hbbr 端口，禁止使用回环管理口。上报 POST /api/relay/nodes/{id}/usage 采用累计 transferred 字节，计量文件须持久化。审批通过且 90 秒内上报才进目录，客户端默认关闭共享。自报下行量不能用于结算，仍缺独立审计、滥用限流和每会话流量归属。撤回不强制切断已有 TCP 连接。
+3. 更新需离线 Ed25519 签名。构建配置 MUMUDESK_UPDATE_PUBLIC_KEY 和递增 MUMUDESK_BUILD_NUMBER。用 [制包工具](web/backend/prepare_windows_update.py) 传入新包、--previous 旧包、--key 离线密钥路径、--build 新构建号、--output 发布目录。仅将公开清单和分块部署到 MUMUDESK_UPDATE_DIR。核对 /api/updates/windows/manifest.json 和分块路由。测试夹具用历史 #26 至 #27 包重组，完整 26793984 字节，差量 18394109 字节。活动会话只允许准备更新，实际空闲安装、签名密钥轮换与回退恢复仍需联调。请勿将私钥放入源码、站点或客户端。
+
 - 交付同一提交的 [Web 前端](web/frontend)、[账号后端](web/backend) 和 [回环测试](web/backend/tests/test_api.py)。在 `web/backend` 执行 `python -B -m unittest discover -s tests -v`。测试使用回环、临时 SQLite 和邮件替身。部署参数见 [Web 说明](web/README.md) 和 [config.py](web/backend/mumudesk/config.py)。
 - Windows 的注册服务器、中转、公钥和 HTTPS 地址由 [src/mumudesk.rs](src/mumudesk.rs) 固定。双机联调前先封禁生产出口。使用隔离测试构建与匹配的测试密钥、有效证书和测试路由。若更换域名，须同步核对 [HTTP 校验](flutter/lib/utils/http_service.dart)、[地址簿模式](flutter/lib/models/ab_model.dart) 和 [冒烟脚本](scripts/mumudesk-smoke.ps1) 中的部署判断。禁止关闭证书校验、复制生产私钥或将测试构建用于发布。
 - Web 和 API 同源，由 HTTPS 反代到本机服务。覆盖外部传入的 `X-Forwarded-For`，后端读取首段 IP 限流。透传 `Authorization`、`If-Match`、`ETag`、原状态码和响应体。禁缓存账号数据。隔离库只放合成账号，SMTP 仅投递至本地捕获器，禁用外发。关闭开发模式，密钥和凭据留在部署环境。

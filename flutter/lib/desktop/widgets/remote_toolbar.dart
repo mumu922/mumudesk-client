@@ -29,6 +29,7 @@ import 'package:flutter_hbb/common/widgets/custom_scale_base.dart';
 import '../mumudesk/mumudesk_game_mode.dart';
 import '../mumudesk/mumudesk_relay_switch.dart';
 import '../mumudesk/mumudesk_screen_wall.dart';
+import '../mumudesk/mumudesk_session_status.dart';
 import '../mumudesk/mumudesk_theme.dart';
 import '../mumudesk/mumudesk_whiteboard.dart';
 import 'tabbar_widget.dart' show DesktopTabController;
@@ -851,6 +852,15 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       }
     }));
 
+    if (isWindows && appName == 'MuMuDesk' &&
+        widget.ffi.connType == ConnType.defaultConn) {
+      toolbarItems.add(MuMuSessionStatus(
+        ffi: widget.ffi,
+        compact: !isHorizontal || MediaQuery.sizeOf(context).width < 850,
+        displaySettings:
+            bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) != 'Y',
+      ));
+    }
     toolbarItems
         .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
     if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=

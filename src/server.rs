@@ -237,6 +237,9 @@ pub async fn create_tcp_connection(
             bail!("evicted to make room for a newer unauthenticated connection");
         }
     }
+    if secure && crate::mumudesk::is_windows_client() && !stream.is_secured() {
+        bail!("Handshake failed: end-to-end encryption required");
+    }
 
     #[cfg(target_os = "macos")]
     {
@@ -407,6 +410,9 @@ async fn create_relay_connection_(
     ipv4: bool,
     meta: ConnectionMeta,
 ) -> ResultType<()> {
+    if crate::mumudesk::is_windows_client() && !secure {
+        bail!("Handshake failed: refusing unencrypted relay");
+    }
     // The proxy's address family does not constrain the relay target.
     let relay_server = crate::check_port(relay_server, RELAY_PORT);
     let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server));

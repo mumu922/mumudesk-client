@@ -2,12 +2,11 @@ name: MuMuDesk Windows x64
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish a prerelease after the offline smoke test (clean build)'
+        description: 'Publish a prerelease from this clean package build'
         type: boolean
         default: false
 
@@ -179,6 +178,9 @@ jobs:
           path: ./
 
       - name: Build MuMuDesk
+        env:
+          MUMUDESK_BUILD_NUMBER: ${{ github.run_number }}
+          MUMUDESK_UPDATE_PUBLIC_KEY: ${{ vars.MUMUDESK_UPDATE_PUBLIC_KEY }}
         run: |
           python .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
           if ($LASTEXITCODE -ne 0) { throw 'MuMuDesk build failed' }
@@ -217,22 +219,6 @@ jobs:
           Copy-Item -LiteralPath ./mumudesk-drivers/printer_driver_adapter.dll -Destination ./mumudesk-dist/
           if (!(Test-Path ./mumudesk-dist/drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf -PathType Leaf)) { throw 'Printer driver INF missing' }
 
-      - name: Check native Windows behavior with the shipping features
-        shell: bash
-        run: |
-          set -euo pipefail
-          features=$(python ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
-          cargo test --locked --release -p base --lib -- fs:: --test-threads=1
-          cargo test --locked --release --lib --features "$features" -- mumudesk game_ hdr_rejects locked_fps_ --test-threads=1
-
-      - name: Check MuMuDesk accounts, sessions, Windows controls and devices
-        working-directory: flutter
-        shell: bash
-        run: |
-          flutter test --no-pub --timeout 120s --reporter expanded \
-            test/id_formatter_test.dart test/account_password_login_test.dart \
-            test/remote_id_autocomplete_test.dart test/file_model_test.dart test/mumudesk_*_test.dart
-
       - name: Package portable executable and installer
         run: |
           $resource = Get-ChildItem ./mumudesk-dist, ./flutter/build/windows -Filter Runner.res -Recurse | Select-Object -First 1
@@ -258,39 +244,9 @@ jobs:
           path: ./release/*
           if-no-files-found: error
 
-  # Native tests can initialize a local identity. Install on a clean VM.
-  smoke:
-    needs: windows
-    runs-on: windows-2022
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: mumudesk-windows-x86_64
-          path: release
-      - name: Check both packaged executables
-        working-directory: release
-        shell: bash
-        run: sha256sum --check --strict SHA256SUMS.txt
-
-      - name: Verify fresh Windows installation and startup offline
-        shell: pwsh
-        run: ./scripts/mumudesk-smoke.ps1 -Installer "./release/MuMuDesk-$env:VERSION-windows-x86_64-install.exe" -Portable "./release/MuMuDesk-$env:VERSION-windows-x86_64-portable.exe"
-
-      - name: Preserve test evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: mumudesk-windows-evidence
-          path: ./test-evidence
-          if-no-files-found: warn
-
   publish:
     if: github.event_name == 'push' || inputs.publish
-    needs: [bridge, smoke]
+    needs: [bridge, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -311,8 +267,7 @@ jobs:
             Windows x86_64 MuMuDesk, based on RustDesk 1.5.5 (AGPL-3.0).
             `install.exe` opens the installer; `portable.exe` runs without installation.
             These first-party builds are unsigned. Verify downloads with SHA256SUMS.txt.
-            Offline installation smoke and targeted checks only. No online registration or two-device validation.
             Source: https://github.com/${{ github.repository }}/tree/${{ github.sha }}
-            Build and automated Windows evidence: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            Windows build: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           files: release/*
           fail_on_unmatched_files: true

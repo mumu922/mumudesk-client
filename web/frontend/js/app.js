@@ -879,6 +879,7 @@ function buildSidebar(shell) {
   const items = [
     { path: '/', label: '我的设备', icon: 'monitor', active: current === '/' || current === '/devices' },
     { path: '/ab', label: '地址簿', icon: 'book', active: current === '/ab' },
+    { path: '/relays', label: '共享中转', icon: 'globe', active: current === '/relays' },
     { path: '/account', label: '账户', icon: 'user', active: current === '/account' },
   ];
   if (user.is_admin) {
@@ -921,7 +922,11 @@ function buildShell(root) {
   const sidebar = buildSidebar(shell);
   const scrim = h('div', { class: 'drawer-scrim', onclick: () => shell.classList.remove('nav-open') });
   const content = h('div', { class: 'page' });
-  const main = h('div', { class: 'main' }, buildTopbar(shell), content);
+  const bar = h('header', { class: 'workspace-bar' },
+    icon('monitor', 16), '控制台', icon('chevronRight', 14),
+    h('strong', {}, sidebar.querySelector('.nav-item.active')?.textContent || '沐木远控'),
+    h('span', { class: 'workspace-user' }, session.user?.display_name || session.user?.name || ''));
+  const main = h('div', { class: 'main' }, buildTopbar(shell), bar, content);
   shell.append(sidebar, scrim, main);
   root.replaceChildren(shell);
   return { shell, content };
@@ -958,9 +963,13 @@ async function renderDevices(root) {
   const refreshBtn = h('button', { class: 'btn btn-outline btn-sm', type: 'button' }, icon('refresh', 15), '刷新');
   content.appendChild(pageHead('我的设备', '按设备 ID 显示最近上报情况。远控能否连接，请在客户端确认。', [refreshBtn]));
 
-  const statsRow = h('div', { class: 'chip-row' });
+  const statsRow = h('div', { class: 'device-overview' });
+  const search = h('input', { type: 'search', class: 'input', placeholder: '搜索设备名、系统或 ID', 'aria-label': '搜索设备' });
+  const filter = h('select', { class: 'input', 'aria-label': '筛选上报状态' },
+    ...['全部设备', '近期上报', '上报超时', '状态未知'].map((name) => h('option', {}, name)));
+  const tools = h('div', { class: 'device-tools', hidden: true }, search, filter);
   const body = h('div');
-  content.append(statsRow, body);
+  content.append(statsRow, tools, body);
 
   let cancelled = false;
   let loading = false;
@@ -971,11 +980,15 @@ async function renderDevices(root) {
 
   const renderList = (devices, stale = false) => {
     const online = devices.filter((d) => d.online).length;
+    const metric = (label, amount, note) => h('div', { class: 'card dashboard-metric' },
+      h('span', {}, label), h('strong', {}, amount), h('small', {}, note));
+    const latest = devices.reduce((max, d) => Math.max(max, d.last_seen || 0), 0);
     statsRow.replaceChildren(
-      h('span', { class: 'stat-chip' }, icon('monitor', 13), '共 ', h('strong', {}, String(devices.length)), ' 个设备 ID'),
-      stale ? h('span', { class: 'stat-chip', role: 'status' }, '刷新失败，显示上次记录')
-        : h('span', { class: 'stat-chip' }, h('span', { class: `dot ${online ? 'online' : ''}` }), '近期上报 ', h('strong', {}, String(online)), ' 个'),
+      metric('设备总数', devices.length + ' 台', stale ? '刷新失败，显示上次记录' : '按设备 ID 统计'),
+      metric('近期上报', stale ? '—' : online + ' 台', stale ? '状态未知' : '每 15 秒刷新'),
+      metric('上报超时', stale ? '—' : (devices.length - online) + ' 台', '最近上报 ' + relTime(latest)),
     );
+    tools.hidden = devices.length === 0;
     if (!devices.length) {
       body.replaceChildren(h('div', { class: 'card empty-state' },
         h('div', { class: 'empty-icon' }, icon('monitor', 30)),
@@ -985,7 +998,18 @@ async function renderDevices(root) {
       ));
       return;
     }
-    body.replaceChildren(h('div', { class: 'device-grid' }, devices.map(deviceCard)));
+    function display() {
+      const query = search.value.trim().replaceAll(' ', '').toLowerCase();
+      const matches = devices.filter((device) =>
+        (!filter.selectedIndex || reportStatus(device) === filter.value) &&
+        [device.id, device.hostname, device.os].some((s) =>
+          String(s || '').toLowerCase().replaceAll(' ', '').includes(query)));
+      body.replaceChildren(matches.length
+        ? h('div', { class: 'device-grid' }, matches.map(deviceCard))
+        : h('div', { class: 'card empty-state' }, '没有符合筛选条件的设备'));
+    }
+    search.oninput = filter.onchange = display;
+    display();
   };
 
   async function load(manual = false) {
@@ -2211,6 +2235,107 @@ async function renderAdmin(root) {
   await loadPane();
 }
 
+async function renderRelays(root) {
+  document.title = '共享中转 · 沐木远控控制台';
+  const { content } = buildShell(root);
+  const admin = session.user.is_admin;
+  const pane = h('div', { class: 'relay-pane' });
+  const refresh = h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: load }, icon('refresh', 15), '刷新');
+  const add = h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: submit }, icon('plus', 15), '贡献节点');
+  content.append(pageHead('共享中转', '直连失败后，双方均允许共享中转时才会尝试已核准的节点。', [refresh, add]), pane);
+  const labels = { pending: '待审核', approved: '已核准', paused: '已暂停', withdrawn: '已撤回' };
+
+  function submit() {
+    const label = h('input', { class: 'input', maxlength: 40, placeholder: '节点名称', 'aria-label': '节点名称' });
+    const endpoint = h('input', { class: 'input', placeholder: '公网 IPv4:端口', 'aria-label': '中转地址' });
+    const alert = h('div', { class: 'alert alert-error', hidden: true });
+    const save = h('button', { class: 'btn btn-primary', type: 'button' }, '提交审核');
+    const modal = openModal({
+      title: '贡献自己的中转', icon: 'globe',
+      subtitle: '请确保你有权共享此地址与带宽。核准并开始上报后，节点地址将对客户端公开。',
+      body: h('div', { class: 'relay-pane' }, label, endpoint, alert),
+      footer: [save],
+    });
+    save.onclick = async () => {
+      save.disabled = true;
+      try {
+        const data = await api('POST', '/api/console/relays', { label: label.value.trim(), endpoint: endpoint.value.trim() });
+        if (!content.isConnected) return;
+        if (!data.report_token || !data.id) throw new Error('服务器未返回节点上报凭证');
+        modal.close();
+        const info = openModal({
+          title: '节点已登记，等待审核', icon: 'key',
+          subtitle: '上报凭证仅显示一次，请在节点上单独保存。不要把账号密码或设备密钥交给节点。',
+          body: h('div', { class: 'relay-pane' },
+            h('span', {}, '节点编号 ' + data.id),
+            h('input', { class: 'input', readonly: true, value: data.report_token, 'aria-label': '节点上报凭证' })),
+        });
+        addCleanup(info.close);
+        await load();
+      } catch (err) { showAlert(alert, errText(err)); }
+      finally { save.disabled = false; }
+    };
+    addCleanup(modal.close);
+  }
+
+  async function change(node, status) {
+    const revoke = status === 'withdrawn';
+    const action = revoke ? '撤回' : status === 'approved' ? '核准' : '暂停';
+    if (!await confirmDialog({ title: action + '节点', confirmText: action, danger: revoke,
+      message: node.label + ' · ' + node.endpoint + (revoke ? '。撤回后上报凭证也会失效。'
+        : status === 'approved' ? '。请先核实所有权、网络地址与中转配置。' : '。新连接将停止选用此节点。') })) return;
+    if (!content.isConnected) return;
+    try {
+      const data = revoke ? await api('DELETE', '/api/console/relays/' + node.id)
+        : await api('POST', '/api/admin/relays/' + node.id + '/status', { status });
+      if (!data.ok) throw new Error('服务器未确认操作');
+      await load();
+    } catch (err) { toast(errText(err), 'error'); }
+  }
+
+  function table(data, review) {
+    const fields = ['节点名称', '中转地址', '审批状态', '上次上报', '累计转发', '操作'];
+    const rows = data.nodes.map((node) => {
+      const active = node.status === 'approved';
+      const status = review ? (active ? 'paused' : 'approved') : 'withdrawn';
+      const button = node.status === 'withdrawn' ? '—' : h('button', {
+        class: 'btn btn-outline btn-xs', type: 'button', onclick: () => change(node, status),
+      }, review ? (active ? '暂停' : '核准') : '撤回');
+      const values = [node.label, node.endpoint, labels[node.status] || '未知',
+        node.last_report ? fullTime(node.last_report) : '暂无上报',
+        node.last_report ? Number(node.transferred).toLocaleString() + ' B' : '—', button];
+      return h('tr', {}, values.map((v, i) => h('td', { 'data-label': fields[i] }, v)));
+    });
+    return sectionCard({
+      icon: review ? 'shield' : 'globe', title: review ? '节点审核' : '我的贡献',
+      subtitle: '按节点上报的累计转发字节统计。上报时间仅代表最近一次采集。',
+      children: rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+        h('thead', {}, h('tr', {}, fields.map((v) => h('th', {}, v)))), h('tbody', {}, rows)))
+        : h('p', { class: 'page-sub' }, review ? '暂无节点登记' : '还没有贡献节点'),
+    });
+  }
+
+  async function load() {
+    if (refresh.disabled || !content.isConnected) return;
+    refresh.disabled = true;
+    try {
+      const data = await api('GET', '/api/console/relays');
+      const review = admin ? await api('GET', '/api/admin/relays') : null;
+      if (!content.isConnected) return;
+      pane.replaceChildren(sectionCard({
+        icon: 'shield', title: '官方中转', subtitle: '客户端按实际 TCP 建连耗时选路。这里列出控制台已配置的地址。',
+        children: h('div', { class: 'chip-row' }, data.official.length
+          ? data.official.map((ip) => h('span', { class: 'stat-chip' }, ip))
+          : h('span', { class: 'page-sub' }, '控制台未下发地址，客户端使用内置中转。')),
+      }), table(data, false));
+      if (review) pane.append(table(review, true));
+    } catch (err) { pane.replaceChildren(errorBlock(errText(err), load)); }
+    finally { refresh.disabled = false; }
+  }
+  pane.append(loadingBlock('正在加载中转节点…'));
+  await load();
+}
+
 /* ------------------------------------------------------------------ routing */
 
 const ROUTES = {
@@ -2218,6 +2343,7 @@ const ROUTES = {
   '/register': { render: renderRegister, public: true },
   '/': { render: renderDevices },
   '/devices': { render: renderDevices },
+  '/relays': { render: renderRelays },
   '/ab': { render: renderAddressBook },
   '/account': { render: renderAccount },
   '/admin': { render: renderAdmin, admin: true },

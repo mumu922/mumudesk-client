@@ -396,6 +396,9 @@ async function main() {
     await page.navigate(`${BASE}/`);
     await page.waitFor("document.querySelectorAll('.device-card').length === 2", 'two device cards', 15000);
     await page.screenshot('06-dashboard-devices.png');
+    await page.typeInto('.device-tools input', '112 233');
+    check(await page.evaluate("document.querySelectorAll('.device-card').length === 1 && document.querySelector('.id-mono').textContent.replaceAll(' ', '') === '112233445'"), '按带空格的 ID 筛选设备');
+    await page.typeInto('.device-tools input', '');
     const reports = "[...document.querySelectorAll('.status-pill')].map(p => p.textContent.trim()).join(',')";
     check(await page.evaluate(reports) === '近期上报,上报超时', '设备卡片按最近上报区分状态');
     await cdp.send('Network.enable');
@@ -419,6 +422,24 @@ async function main() {
     await page.screenshot('07-device-detail-modal.png');
     await page.click('.modal-close');
     await page.waitFor("!document.querySelector('.modal-scrim')", 'modal closed');
+
+    await page.click('a.nav-item[href="/relays"]');
+    await page.waitFor("document.querySelector('.relay-pane .card')", 'relay page');
+    await page.clickByText('贡献节点');
+    await page.typeInto('input[aria-label="节点名称"]', '测试节点');
+    await page.typeInto('input[aria-label="中转地址"]', '192.168.64.128:32117');
+    await page.clickByText('提交审核', '.modal button');
+    await page.waitFor("document.querySelector('input[aria-label=\"节点上报凭证\"]')", 'node registration confirmed');
+    await page.click('.modal-close');
+    await page.waitFor("document.querySelector('.relay-pane').textContent.includes('待审核')", 'pending relay');
+    check(!await page.evaluate("document.querySelector('.relay-pane').textContent.includes('已核准')"), '待审核中转不会显示为已核准');
+    await page.waitFor("!document.querySelector('#toasts .toast')", 'previous notices have expired');
+    await page.screenshot('relay-pending.png');
+    await page.clickByText('撤回', '.relay-pane button');
+    await page.waitFor("document.querySelector('.modal .btn-danger-solid')", 'withdraw confirmation');
+    await page.click('.modal .btn-danger-solid');
+    await page.waitFor("document.querySelector('.relay-pane').textContent.includes('已撤回')", 'relay withdrawn');
+    check(true, '贡献者可撤回自己的中转节点');
 
     // 6) Address book: empty state, add two devices, delete one
     await page.navigate(`${BASE}/ab`);
