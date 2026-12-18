@@ -198,7 +198,7 @@ jobs:
               if ([MainWindow]::GetAncestor([MainWindow]::WindowFromPoint(([long]220 -shl 32) -bor 960),2) -ne $h) {throw 'File window obscured'}
               $bmp = [Drawing.Bitmap]::new(223,300)
               $gfx = [Drawing.Graphics]::FromImage($bmp)
-              $gfx.CopyFromScreen(770,85,0,0,$bmp.Size)
+              $gfx.CopyFromScreen(770,55,0,0,$bmp.Size)
               $bmp.Save((Join-Path (Resolve-Path test-evidence) "$name.png"),[Drawing.Imaging.ImageFormat]::Png)
               $gfx.Dispose()
               return $bmp
@@ -206,7 +206,7 @@ jobs:
             Start-Sleep -Milliseconds 220
             $card=Get-TransferCard 'active'
             $rows=@()
-            for($y=56;$y -lt 270;$y++) {
+            for($y=15;$y -lt 87;$y++) {
               $blue=0
               for($x=170;$x -lt 223;$x++) {
                 $p=$card.GetPixel($x,$y)
@@ -217,7 +217,7 @@ jobs:
             $card.Dispose()
             Write-Host "Geometry card rows=$($rows.Count) last=$($rows[-1]) active=$offset"
             if ($rows.Count -lt 8) {throw 'Missing cancellation button'}
-            Click-FileButton 977 (85+$rows[-1]-10)
+            Click-FileButton 960 (55+[int](($rows[0]+$rows[-1])/2))
             Start-Sleep -Seconds 2
             (Get-TransferCard 'message').Dispose()
             function Test-TransferCleared {
