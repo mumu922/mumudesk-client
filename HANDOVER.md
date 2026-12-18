@@ -1,5 +1,11 @@
 # 沐木远控 Windows 交接
 
+**大文件从头传输**　[脚本 b8837e8d2](https://github.com/mumu922/mumudesk-client/actions/runs/50260985092) 使用 Windows #26 原包在两个独立的隔离回环环境分别上传与下载。每个源文件 4,297,064,448 字节，含随机首尾和中间零数据。两组原窗口都显示完成，实际落盘长度与源一致，SHA-256 匹配，暂存及摘要清理。[上传报告](https://github.com/mumu922/mumudesk-client/actions/runs/50260985092/artifacts/17209753858)和[下载报告](https://github.com/mumu922/mumudesk-client/actions/runs/50260985092/artifacts/17210802425)已核验归档摘要。
+
+**续传偏移边界**　[脚本 f0a5a2717](https://github.com/mumu922/mumudesk-client/actions/runs/50258553473) 停服后按源文件内容补齐暂存前缀并锁定两端前缀，断点由脚本构造。4,294,967,295 字节处双向均能继续写入，原句柄长度达到 4,297,064,448，文件 ID 和最终哈希通过。另四组存在同名目标，原件哈希未变。Windows 接收端在 libs/base/src/fs/download.rs 遇已有目标时先走冲突判断，不能用这四组证明偏移上限。
+
+[脚本 473b98c9b](https://github.com/mumu922/mumudesk-client/actions/runs/50260053603) 单独验证无同名目标的 4,294,967,296 和 4,294,967,297 字节断点。上传和下载四组均显示“续传位置已达到 4 GiB，请从头传输。”每组仅恢复一次，暂存文件 ID 和长度保持不变，摘要保留，无目标文件。临时工作流已移除。以上结果仅覆盖 Windows #26 单机回环，未测试旧端互传。
+
 **当前交付**　[Windows #26](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529) 构建提交 `4ddbbcbf9`，手动触发，发布跳过。逐项回读五个作业的 GitHub 检查注解均为 0。Windows 2022 上 base 文件测试通过 22 项、忽略 3 项、过滤 1 项，应用定向通过 39 项，Flutter 定向通过 86 项。[独立安装检查](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529/artifacts/17206641055) 12 项通过，未接生产，未测试在线注册。
 
 [安装版和便携版 #26](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529/artifacts/17206072784) 各 26,789,376 字节，未签名。已核验归档摘要和两个 EXE，文件 SHA-256 均为 `cd42a74ffd1dddbf58e7f830d911d303a1e7a63d7c82529983a1423a3e222c5f`。安装包和报告保存在下载目录 MuMuDesk-1.0.0-x64-4ddbbcbf9。
