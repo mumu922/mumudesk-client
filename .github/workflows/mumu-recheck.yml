@@ -368,8 +368,10 @@ jobs:
                   "$([MainWindow]::GetClipboardSequenceNumber())/$owner/$([MainWindow]::Marker())"
                 }
                 Write-Host "Geometry sync=$env:CLIPBOARD_SYNC writers=$($samples -join ',')"
+                $endSeq=[MainWindow]::GetClipboardSequenceNumber()
                 $shot=[Windows.Forms.Clipboard]::GetImage()
-                if(!$shot -or [MainWindow]::GetClipboardSequenceNumber() -eq $seq){throw 'No fresh clipboard image'}
+                Write-Host "Geometry seqBeforeClick=$seq seqBeforeRead=$endSeq present=$($null -ne $shot) imageFormat=$([Windows.Forms.Clipboard]::ContainsImage())"
+                if(!$shot -or $endSeq -eq $seq){throw 'No fresh clipboard image'}
                 try {
                   $hits=0
                   for($dx=-48;$dx -lt 48;$dx+=8){for($dy=-48;$dy -lt 48;$dy+=8){
@@ -385,6 +387,11 @@ jobs:
             } finally { if ($sourceGraphics) { $sourceGraphics.Dispose() }; if ($source) { $source.Dispose() }; if ($graphics) { $graphics.Dispose() }; if ($bitmap) { $bitmap.Dispose() }; $form.Dispose() }
           } finally {
             Show-ConnectionCounts 'after connection'
+            foreach ($term in 'clipboard updated on client','clipboard updated on host','Failed to set clipboard','Failed to get clipboard','Failed to read clipboard from cm','peer info supported_encoding') {
+              $allLogs=@($logs,(Join-Path $env:windir 'ServiceProfiles/LocalService/AppData/Roaming/MuMuDesk/log'))
+              $count=@(Get-ChildItem -LiteralPath $allLogs -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue | Select-String -SimpleMatch $term).Count
+              Write-Host "Geometry $term count=$count"
+            }
             foreach ($pattern in 'Cannot save local session history','direct access from','peer info supported_encoding','Received first video frame','decode first frame failed','Wrong Password','no such window','Failed to connect','Connection Error','blocked by the peer') {
               $n = @(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch $pattern).Count
               Write-Host "Sample $pattern = $n"
