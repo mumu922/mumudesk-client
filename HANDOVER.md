@@ -1,5 +1,7 @@
 # 沐木远控 Windows 交接
 
+**断线复测卡点**　[256 MiB 文件窗口回环](https://github.com/mumu922/mumudesk-client/actions/runs/50236366183)，脚本 `148742e54`。上传在停服后保留 61,079,552 字节，重启服务后自动完成，原窗口与 NTFS 文件 ID 相同，原句柄长度增至 268,435,456，哈希相同，暂存和摘要均已清理。下载停在 23,199,744 字节，重启服务后 95 秒未完成。下载日志只有一次 peer info，restore write_job 为零。尚缺重连过程中的监听状态、窗口和日志时间线，下载自动续传未验收通过。
+
 **文件冲突与占用**　[六组原包复测](https://github.com/mumu922/mumudesk-client/actions/runs/50229377921) 脚本 `302b9dde9`，上传和下载各测覆盖、跳过与目标文件占用，六份报告归档摘要均已校验。确认前原件哈希未变。覆盖后四份文件均与源一致，跳过保留原件并完成其他三份文件。两种成功路径均没有 .download 残留。目标文件被占用时，原件保留，.download 暂存文件与源文件哈希一致，未替换目标。此次未核对占用时的界面错误提示。[第一次测试](https://github.com/mumu922/mumudesk-client/actions/runs/50227960285) 只查蓝色，漏掉了青绿色确认按钮。复测实测确认按钮中心纵坐标 479，品牌色采样点 993 个。
 
 **2026-12-18 文件窗口实测**　[Windows #25 原包双向传输](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302) 的脚本提交为 `afc6be151`。两个 Windows Server 2022 任务各自隔离外联，在本机回环打开真实文件窗口，分别点击上传和下载。源和目标使用不同的临时目录。两个方向各 4 份文件全部落盘，长度与预先计算的 SHA-256 一致，包含空文件、25 字节中文嵌套文件、2,097,189 字节随机数据和 524,301 字节零数据。空目录均已创建，残留 .download 数量均为 0。[上传报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17194504386) 与 [下载报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17195392477) 已校验归档摘要并保存至 #25 下载目录下的 file-upload、file-download。
