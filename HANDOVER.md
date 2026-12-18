@@ -1,5 +1,7 @@
 # 沐木远控 Windows 交接
 
+**文件冲突检查卡点**　[第一次冲突测试](https://github.com/mumu922/mumudesk-client/actions/runs/50227960285) 脚本 `66e07ef36` 已启动发送，确认按钮区域未识别，尚未点击覆盖或跳过。先取原件摘要和实际弹窗位置，再分别复测。普通双向传输通过的结果仍有效。
+
 **2026-12-18 文件窗口实测**　[Windows #25 原包双向传输](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302) 的脚本提交为 `afc6be151`。两个 Windows Server 2022 任务各自隔离外联，在本机回环打开真实文件窗口，分别点击上传和下载。源和目标使用不同的临时目录。两个方向各 4 份文件全部落盘，长度与预先计算的 SHA-256 一致，包含空文件、25 字节中文嵌套文件、2,097,189 字节随机数据和 524,301 字节零数据。空目录均已创建，残留 .download 数量均为 0。[上传报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17194504386) 与 [下载报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17195392477) 已校验归档摘要并保存至 #25 下载目录下的 file-upload、file-download。
 
 **接续位置**　继续用 #25 原包验证冲突处理、文件占用及断线，不重复编译。真实双机与外设验收、Lux 隔离联调仍缺授权环境和明确接收渠道，遇到阻塞先记下实际证据，继续可独立验证的项目。禁止连接生产，录像跳过，HDR 仅预览。
