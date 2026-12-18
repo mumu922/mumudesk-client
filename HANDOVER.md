@@ -1,5 +1,9 @@
 # 沐木远控 Windows 交接
 
+**2026-12-18 文件窗口实测**　[Windows #25 原包双向传输](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302) 的脚本提交为 `afc6be151`。两个 Windows Server 2022 任务各自隔离外联，在本机回环打开真实文件窗口，分别点击上传和下载。源和目标使用不同的临时目录。两个方向各 4 份文件全部落盘，长度与预先计算的 SHA-256 一致，包含空文件、25 字节中文嵌套文件、2,097,189 字节随机数据和 524,301 字节零数据。空目录均已创建，残留 .download 数量均为 0。[上传报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17194504386) 与 [下载报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17195392477) 已校验归档摘要并保存至 #25 下载目录下的 file-upload、file-download。
+
+**接续位置**　继续用 #25 原包验证冲突处理、文件占用及断线，不重复编译。真实双机与外设验收、Lux 隔离联调仍缺授权环境和明确接收渠道，遇到阻塞先记下实际证据，继续可独立验证的项目。禁止连接生产，录像跳过，HDR 仅预览。
+
 **2026-12-18 画面与服务复测**　[两种显示模式](https://github.com/mumu922/mumudesk-client/actions/runs/50190981244) 使用脚本提交 `50c11ce87` 和 #25 原包，两个 Windows Server 2022 任务分别在本机回环。停止服务后监听关闭，重新启动后服务进程 ID 改变，白名单、验证方式、批准方式和直连配置均回读一致。固定测试密码仍能建立桌面连接。系统重启到登录屏幕和跨机无人值守仍待验。
 
 **实际画面**　源桌面 1024×768，查看器 717×630。核对源窗口可见、与查看器不重叠、采样点归属和已保存的显示模式后，固定同一个 96×96 区域，每 8 像素采样。粉、绿、粉三次均命中 144/144 点，反色 0 点。[原始比例报告](https://github.com/mumu922/mumudesk-client/actions/runs/50190981244/artifacts/17179247201) 和 [自适应报告](https://github.com/mumu922/mumudesk-client/actions/runs/50190981244/artifacts/17179047452) 已核验归档 SHA-256。此前[固定窗口对照](https://github.com/mumu922/mumudesk-client/actions/runs/50184482333) 的原始比例未检出左侧色块。此次左右左移动时全窗粉色点数分别为 2152、2763、2763，未证明视口按原路返回，早期未检出的原因仍需双机验证。自适应三次均为 975。隔离运行时 `src/common.rs:730` 的 NAT 测试访问 21116 被防火墙拒绝，错误码 10013，发生在桌面连接之前。测试工作流已移除，未改 Windows 运行代码。
