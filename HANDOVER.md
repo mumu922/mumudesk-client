@@ -1,8 +1,19 @@
 # 沐木远控 Windows 交接
 
-**重连时撤权**　接续 `802b807b2`。停服期间撤销权限，文件重新登录会返回 Login Error 和 No permission of file transfer。此时也要结束活动任务并显示权限错误。已复跑文件模型 19 项通过，尚缺真实停服撤权后的界面证据。
+**当前交付**　[Windows #26](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529) 构建提交 `4ddbbcbf9`，手动触发，发布跳过。逐项回读五个作业的 GitHub 检查注解均为 0。Windows 2022 上 base 文件测试通过 22 项、忽略 3 项、过滤 1 项，应用定向通过 39 项，Flutter 定向通过 86 项。[独立安装检查](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529/artifacts/17206641055) 12 项通过，未接生产，未测试在线注册。
 
-**断线恢复改动**　Windows 沐木文件窗口登录后，活动传输遇直连重置 10054 或服务未就绪 10061，使用已有倒计时按 1、2、4、8、16 秒重试。到期复查窗口及任务，重新登录重置计数，耗尽后向活动任务报告失败。首次连接、普通远控、撤权及用户取消不走新增重试。Flutter 文件模型 19 项通过，相关三文件分析无错误和警告，12 条既有 info。需重跑非发布构建及下列四组验收。
+[安装版和便携版 #26](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529/artifacts/17206072784) 各 26,789,376 字节，未签名。已核验归档摘要和两个 EXE，文件 SHA-256 均为 `cd42a74ffd1dddbf58e7f830d911d303a1e7a63d7c82529983a1423a3e222c5f`。安装包和报告保存在下载目录 MuMuDesk-1.0.0-x64-4ddbbcbf9。
+
+**断线复测通过**　[四组隔离回环](https://github.com/mumu922/mumudesk-client/actions/runs/50251451773) 使用 #26 原包，脚本见 `1624352e1:.github/workflows/mumu-recheck.yml`，验收后已移除。每组传输 256 MiB 随机文件，停服后锁住源端和接收端已传前缀，独立句柄读取均报 Win32 33。恢复后原文件窗口和 NTFS 文件 ID 保持不变，原句柄长度达到 268,435,456，目标 SHA-256 匹配，暂存及摘要清理。四份报告已核验归档摘要。
+
+| 停服 | 上传锁定字节 | 下载锁定字节 | 原窗口重连证据 |
+| --- | ---: | ---: | --- |
+| 2 秒 | 57,671,680 | 19,791,872 | 两次 peer info，分别恢复 read_job 和 write_job |
+| 8 秒 | 57,671,680 | 24,772,608 | 两端各遇两次 10061 后重新登录，下载还记录了 10054 |
+
+**重连时撤权**　`4ddbbcbf9` 接续 `802b807b2`，重连返回 Login Error 和 No permission of file transfer 时结束活动任务并显示权限错误。额外本地 Flutter 窗口测试通过首次失败、取消、撤权、耗尽五次重试四种情形，使用模拟桥接，脚本保存在 #26 下载目录的 evidence 下。真实停服撤权后的界面待验。
+
+**断线恢复改动**　Windows 沐木文件窗口登录后，活动传输遇直连重置 10054 或服务未就绪 10061，使用已有倒计时按 1、2、4、8、16 秒重试。到期复查窗口及任务，重新登录重置计数，耗尽后向活动任务报告失败。首次连接、普通远控、撤权及用户取消不走新增重试。Flutter 文件模型 19 项通过，相关三文件分析无错误和警告，12 条既有 info。
 
 **断线诊断**　[脚本 352ed69d5 的四组复现](https://github.com/mumu922/mumudesk-client/actions/runs/50237817895) 使用 #25 原包，双向各停服 2 秒及 8 秒。四组恢复时监听已开启，原窗口在，连接数为零，只有一次 peer info，均未进入任务恢复。三组记录到 client.rs 的 10054，直连被重置后进入 relay-hint 手动选择。另一组上传先重试，收到 10061 时服务尚未启动，Failed to connect 被判为不可重试。修复范围限定于已经登录的 Windows 沐木文件会话和活动任务，原包尚未通过此项。
 
@@ -12,13 +23,13 @@
 
 **2026-12-18 文件窗口实测**　[Windows #25 原包双向传输](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302) 的脚本提交为 `afc6be151`。两个 Windows Server 2022 任务各自隔离外联，在本机回环打开真实文件窗口，分别点击上传和下载。源和目标使用不同的临时目录。两个方向各 4 份文件全部落盘，长度与预先计算的 SHA-256 一致，包含空文件、25 字节中文嵌套文件、2,097,189 字节随机数据和 524,301 字节零数据。空目录均已创建，残留 .download 数量均为 0。[上传报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17194504386) 与 [下载报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17195392477) 已校验归档摘要并保存至 #25 下载目录下的 file-upload、file-download。
 
-**接续位置**　[Windows #26](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529) 已按 `4ddbbcbf9` 手动触发，关闭发布。用此构建的原包复测四组断线，停服后锁住源文件和暂存文件的已传前缀，独立句柄读取必须报 Win32 33。恢复后核对文件 ID、原句柄长度、SHA-256、原窗口和暂存清理。真实双机与外设验收、Lux 隔离联调仍缺授权环境和明确接收渠道。禁止连接生产，录像跳过，HDR 仅预览。
+**接续位置**　真实双机与外设验收、Lux 隔离联调仍缺授权环境和明确接收渠道。禁止连接生产，录像跳过，HDR 仅预览。后续可复用 #26 原包，独立核验原窗口撤权和取消行为。
 
 **2026-12-18 画面与服务复测**　[两种显示模式](https://github.com/mumu922/mumudesk-client/actions/runs/50190981244) 使用脚本提交 `50c11ce87` 和 #25 原包，两个 Windows Server 2022 任务分别在本机回环。停止服务后监听关闭，重新启动后服务进程 ID 改变，白名单、验证方式、批准方式和直连配置均回读一致。固定测试密码仍能建立桌面连接。系统重启到登录屏幕和跨机无人值守仍待验。
 
 **实际画面**　源桌面 1024×768，查看器 717×630。核对源窗口可见、与查看器不重叠、采样点归属和已保存的显示模式后，固定同一个 96×96 区域，每 8 像素采样。粉、绿、粉三次均命中 144/144 点，反色 0 点。[原始比例报告](https://github.com/mumu922/mumudesk-client/actions/runs/50190981244/artifacts/17179247201) 和 [自适应报告](https://github.com/mumu922/mumudesk-client/actions/runs/50190981244/artifacts/17179047452) 已核验归档 SHA-256。此前[固定窗口对照](https://github.com/mumu922/mumudesk-client/actions/runs/50184482333) 的原始比例未检出左侧色块。此次左右左移动时全窗粉色点数分别为 2152、2763、2763，未证明视口按原路返回，早期未检出的原因仍需双机验证。自适应三次均为 975。隔离运行时 `src/common.rs:730` 的 NAT 测试访问 21116 被防火墙拒绝，错误码 10013，发生在桌面连接之前。测试工作流已移除，未改 Windows 运行代码。
 
-**当前交付**　[Windows #25](https://github.com/mumu922/mumudesk-client/actions/runs/50151286914) 使用 `ce13dd38c`，构建和独立安装验收成功，发布跳过。运行 47 分 24 秒，恢复 16 个原生依赖包。Windows 2022 上 base 文件测试 22 项通过、3 项忽略、1 项过滤，应用定向 39 项和 Flutter 定向 85 项通过。#24 由 #25 取代。录像跳过，HDR 限于只读预览。
+**上轮交付**　[Windows #25](https://github.com/mumu922/mumudesk-client/actions/runs/50151286914) 使用 `ce13dd38c`，构建和独立安装验收成功，发布跳过。运行 47 分 24 秒，恢复 16 个原生依赖包。Windows 2022 上 base 文件测试 22 项通过、3 项忽略、1 项过滤，应用定向 39 项和 Flutter 定向 85 项通过。#24 由 #25 取代。录像跳过，HDR 限于只读预览。
 
 [安装版和便携版 #25](https://github.com/mumu922/mumudesk-client/actions/runs/50151286914/artifacts/17165526516) 为同一未签名启动程序，保留各自文件名。两个 EXE 分别核验 SHA-256 均为 `97519fa83da7c8ef5a28f5a7b1f17748e7495755c7539515defb850b48e0000c`。[离线安装报告](https://github.com/mumu922/mumudesk-client/actions/runs/50151286914/artifacts/17165551615) 12 项通过，在线注册未测试。
 
