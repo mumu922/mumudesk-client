@@ -192,21 +192,25 @@ jobs:
               try {
                 $graphics.CopyFromScreen(580,395,0,0,$bitmap.Size)
                 $blue = @()
+                $teal = 0
                 foreach ($y in 0..179) {
                   $count = 0
                   for ($x=0;$x -lt 160;$x+=3) {
                     $p=$bitmap.GetPixel($x,$y)
+                    if ($p.R -eq 38 -and $p.G -eq 125 -and $p.B -eq 108) { $count++; $teal++ }
                     if ($p.R -lt 35 -and $p.G -gt 75 -and $p.G -lt 151 -and $p.B -gt 211) { $count++ }
                   }
                   if ($count -gt 10) { $blue += $y }
                 }
+                Write-Host "Geometry button rows=$($blue.Count) teal=$teal"
                 if ($blue.Count -ge 10) { return 395+[int](($blue[0]+$blue[-1])/2) }
               } finally { $graphics.Dispose(); $bitmap.Dispose() }
             }
             $cy=Get-ConfirmCenter
             Write-Host "Geometry scenario=$env:SCENARIO confirmY=$cy"
-            if (!$cy) { throw 'Confirmation dialog absent' }
             if ((Get-FileHash -LiteralPath $target).Hash -ne $previous) {throw 'Original changed before confirmation'}
+            Write-Host "Geometry original intact; destination count=$(@(Get-ChildItem -LiteralPath $dstDir -Recurse -File).Count)"
+            if (!$cy) { throw 'Confirmation button not located' }
             $choice = if ($env:SCENARIO -eq 'skip') { 551 } else { 665 }
             Click-FileButton $choice $cy
             Start-Sleep -Seconds 2
