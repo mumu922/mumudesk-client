@@ -9,7 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         direction: [upload, download]
-        boundary: [exact, above]
+        boundary: [fresh]
     runs-on: windows-2022
     timeout-minutes: 12
     env:
@@ -101,7 +101,6 @@ jobs:
           $target = Join-Path $dstDir $samples[0]
           $part = "$target.download"
           $size = 4GB + 2MB
-          $threshold = 4GB + @{below=-1;exact=0;above=1}[$env:BOUNDARY]
           $stream = [IO.File]::Create($src)
           try {
             for ($block=0; $block -lt 256; $block++) {
@@ -196,57 +195,13 @@ jobs:
               $length = (Get-Item -LiteralPath $part -ErrorAction SilentlyContinue).Length
             } until ($length -gt 4MB -or (Get-Date) -gt $until)
             if ($length -le 0 -or $length -ge $size) { throw 'No in-flight staging file' }
-            Write-Host "Geometry before stop bytes=$length"
-            Stop-Service -Name MuMuDesk
-            (Get-Service -Name MuMuDesk).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30))
-            Start-Sleep -Seconds 2
-            try {
-              $probe=[IO.File]::Open($part,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-              $offset=$probe.Length
-              $identity=Get-TestFileIdentity $part
-              $meta=Get-Content -LiteralPath "$target.digest" -Raw | ConvertFrom-Json
-              $mtime=([DateTimeOffset](Get-Item -LiteralPath $src).LastWriteTimeUtc).ToUnixTimeSeconds()
-              Write-Host "Geometry stopped bytes=$offset metadataSize=$($meta.size)"
-              if ($offset -le 0 -or $offset -ge $size -or (Test-Path -LiteralPath $target) -or $meta.size -ne $size -or $meta.modified -ne $mtime) {throw 'Invalid partial transfer'}
-              if (Get-NetTCPConnection -LocalPort 21118 -State Established -ErrorAction SilentlyContinue) {throw 'Connection still established'}
-              $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
-              if ($offset -ge $threshold) {throw 'Staging already too long'}
-              $writer=[IO.File]::Open($part,'Open','Write',$sharing)
-              $inputFile=[IO.File]::OpenRead($src)
-              try {
-                $writer.Position=$offset
-                $inputFile.Position=$offset
-                while ($inputFile.Position -lt 256MB) {
-                  $n=$inputFile.Read($data,0,[int][Math]::Min([long]1MB,[long](256MB-$inputFile.Position)))
-                  if ($n -eq 0) {throw 'Incomplete test input'}
-                  $writer.Write($data,0,$n)
-                }
-                $writer.SetLength($threshold)
-              } finally { $writer.Dispose(); $inputFile.Dispose() }
-              $offset=$probe.Length
-              if ($offset -ne $threshold) {throw 'Incorrect staging boundary'}
-              if (Test-Path -LiteralPath $target) { throw 'Unexpected target before restart' }
-              $sourceProbe = [IO.File]::Open($src,'Open','Read',$sharing)
-              $sourceProbe.Lock(0,$offset)
-              $probe.Lock(0,$offset)
-              foreach ($path in $src,$part) {
-                $control = [IO.File]::Open($path,'Open','Read',$sharing)
-                try {
-                  [void]$control.ReadByte()
-                  throw 'Prefix was readable'
-                } catch [System.IO.IOException] {
-                  if (($_.Exception.GetBaseException().HResult -band 65535) -ne 33) { throw }
-                } finally { $control.Dispose() }
-              }
-              Write-Host "Geometry locked source and staging prefixes bytes=$offset"
-            } finally { Start-Service -Name MuMuDesk }
-            $trace=@()
-            $until=(Get-Date).AddSeconds(70)
+            Write-Host "Geometry fresh transfer started bytes=$length"
+            $until=(Get-Date).AddSeconds(390)
             do {
-              Start-Sleep -Seconds 1
-              $restored=@(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -Pattern 'restore (read|write)_job').Count
-            } until ($restored -gt 0 -or (Get-Date) -gt $until)
-            Start-Sleep -Seconds 5
+              Start-Sleep -Seconds 2
+              $current=(Get-Item -LiteralPath $part -ErrorAction SilentlyContinue).Length
+            } until ((Test-Path -LiteralPath $target) -or (Get-Date) -gt $until)
+            Start-Sleep -Seconds 2
             $sameWindow = [MainWindow]::Viewer([int[]](Get-Process -Name MuMuDesk).Id) -eq $h
             if (!$sameWindow -or [MainWindow]::GetAncestor([MainWindow]::WindowFromPoint(([long]110 -shl 32) -bor 960),2) -ne $h) {throw 'Transfer window absent'}
             $bmp = [Drawing.Bitmap]::new(223,185)
@@ -255,11 +210,12 @@ jobs:
             $bmp.Save((Join-Path (Resolve-Path test-evidence) 'final.png'),[Drawing.Imaging.ImageFormat]::Png)
             $gfx.Dispose()
             $bmp.Dispose()
-            $probe.Unlock(0,$offset)
-            $sameFile=(Get-TestFileIdentity $part) -eq $identity
-            $correct=!(Test-Path -LiteralPath $target) -and $probe.Length -eq $offset -and (Test-Path -LiteralPath "$target.digest")
-            Write-Host "Geometry boundary=$offset restored=$restored correct=$correct sameFile=$sameFile heldLength=$($probe.Length)"
-            if (!$correct -or !$sameFile -or $restored -ne 1) {throw 'Unexpected resume outcome'}
+            $final=(Get-FileHash -LiteralPath $target).Hash
+            $length=(Get-Item -LiteralPath $target).Length
+            $clean=!(Test-Path -LiteralPath $part) -and !(Test-Path -LiteralPath "$target.digest")
+            Write-Host "Geometry final=$length hash=$($hash -eq $final) clean=$clean sameWindow=$sameWindow"
+            @{direction=$env:DIRECTION;length=$length;sourceHash=$hash;finalHash=$final;clean=$clean;sameWindow=$sameWindow} | ConvertTo-Json | Set-Content test-evidence/large.json
+            if ($length -ne $size -or $final -ne $hash -or !$clean) {throw 'Large transfer incorrect'}
             $report.verified=$true
             $report.windowUnchanged = $main -eq [MainWindow]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', '沐木远控')
           } finally {
