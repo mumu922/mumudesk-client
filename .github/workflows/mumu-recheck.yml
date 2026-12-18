@@ -60,6 +60,8 @@ jobs:
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
             [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
             [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+            [DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool CloseClipboard();
             [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint data,UIntPtr info);
             [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
             [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
@@ -282,6 +284,8 @@ jobs:
                 $seq=[MainWindow]::GetClipboardSequenceNumber()
                 [Windows.Forms.SendKeys]::SendWait('^%+p')
                 Start-Sleep -Seconds 4
+                $captureColor=$form.BackColor
+                foreach ($blocked in $true,$false) {
                 $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size)
                 $groups=@()
                 for($iy=[int]($height/2);$iy -lt $height-70;$iy+=3){
@@ -305,17 +309,32 @@ jobs:
                 if ([MainWindow]::GetAncestor([MainWindow]::WindowFromPoint($point),2) -ne $h) {throw 'Copy button obscured'}
                 [Windows.Forms.Cursor]::Position=[Drawing.Point]::new($cx,$cy)
                 Start-Sleep -Milliseconds 300
+                if ($blocked -and ![MainWindow]::OpenClipboard($form.Handle)) {throw 'Unable to hold clipboard'}
+                try {
                 [MainWindow]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
                 Start-Sleep -Milliseconds 80
                 [MainWindow]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
                 Start-Sleep -Seconds 2
+                } finally {
+                  if ($blocked -and ![MainWindow]::CloseClipboard()) {throw 'Clipboard release failed'}
+                }
+                if ($blocked) {
+                  if ([MainWindow]::GetClipboardSequenceNumber() -ne $seq){throw 'Clipboard changed under contention'}
+                  $form.BackColor=[Drawing.Color]::FromArgb(25,36,246)
+                  $form.Refresh()
+                  Start-Sleep -Seconds 2
+                  $sourceGraphics.CopyFromScreen($sx,$sy,0,0,$source.Size)
+                  if ($source.GetPixel(0,0).ToArgb() -ne $form.BackColor.ToArgb()){throw 'Cannot verify replacement color'}
+                  Write-Host 'Geometry clipboard unchanged and source now blue'
+                }
+                }
                 $shot=[Windows.Forms.Clipboard]::GetImage()
                 if(!$shot -or [MainWindow]::GetClipboardSequenceNumber() -eq $seq){throw 'No fresh clipboard image'}
                 try {
                   $hits=0
                   for($dx=-48;$dx -lt 48;$dx+=8){for($dy=-48;$dy -lt 48;$dy+=8){
                     $p=$shot.GetPixel($sx+$dx,$sy+$dy)
-                    if ([Math]::Abs($p.R-$form.BackColor.R) -lt 30 -and [Math]::Abs($p.G-$form.BackColor.G) -lt 30 -and [Math]::Abs($p.B-$form.BackColor.B) -lt 30) {$hits++}
+                    if ([Math]::Abs($p.R-$captureColor.R) -lt 30 -and [Math]::Abs($p.G-$captureColor.G) -lt 30 -and [Math]::Abs($p.B-$captureColor.B) -lt 30) {$hits++}
                   }}
                   Write-Host "Geometry screenshot pink=$pink width=$($shot.Width) height=$($shot.Height) matches=$hits"
                   if ($shot.Size -ne $screen.Size -or $hits -ne 144){throw 'Incorrect screenshot'}
