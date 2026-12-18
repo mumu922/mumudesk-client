@@ -1,419 +1,55 @@
-name: Isolated Windows session verification
+name: Windows clipboard format check
 on: workflow_dispatch
 permissions:
   contents: read
-  actions: read
 jobs:
-  smoke:
-    strategy:
-      fail-fast: false
-      matrix:
-        view: [adaptive]
-        clipboard: ['Y', 'N']
+  probe:
     runs-on: windows-2022
-    timeout-minutes: 12
-    env:
-      VERSION: '1.0.0'
-      VIEW_MODE: ${{ matrix.view }}
-      CLIPBOARD_SYNC: ${{ matrix.clipboard }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: mumudesk-windows-x86_64
-          run-id: 50278979618
-          github-token: ${{ github.token }}
-          path: release
       - shell: pwsh
         run: |
-          foreach ($type in 'install', 'portable') {
-            $file = "./release/MuMuDesk-1.0.0-windows-x86_64-$type.exe"
-            $hash = (Get-FileHash $file).Hash.ToLowerInvariant()
-            if ((Get-Content ./release/SHA256SUMS.txt) -notcontains "$hash  $(Split-Path $file -Leaf)") { throw 'Wrong binary' }
-            Write-Host "$type SHA256 $hash"
-          }
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable VM required' }
-          $cfg=Join-Path $env:APPDATA 'MuMuDesk/config/MuMuDesk_local.toml'
-          if (Test-Path -LiteralPath $cfg) { throw 'Existing configuration' }
-          New-Item -ItemType Directory -Path (Split-Path $cfg) -Force | Out-Null
-          @('[options]', 'keyboard-shortcuts = ''{"enabled":true,"pass_through":false,"bindings":[{"action":"screenshot","mods":["primary","alt","shift"],"key":"p"}]}''') | Set-Content -LiteralPath $cfg -Encoding utf8NoBOM
-          ./scripts/mumudesk-smoke.ps1 -Installer ./release/MuMuDesk-1.0.0-windows-x86_64-install.exe -Portable ./release/MuMuDesk-1.0.0-windows-x86_64-portable.exe
-      - name: Exercise installed client on localhost only
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable VM required' }
-          $app = Join-Path $env:ProgramFiles 'MuMuDesk/MuMuDesk.exe'
-          $root = Join-Path $env:APPDATA 'MuMuDesk'
-          $logs = Join-Path $env:APPDATA 'MuMuDesk/log'
-          $block = New-NetFirewallRule -DisplayName 'Loopback test ingress isolation' -Direction Inbound -Action Block -Protocol TCP -LocalPort 21118 -Profile Any
-          if ($block.Enabled -ne 'True') { throw 'Missing inbound block' }
-          function Set-TestOption($key, $val) {
-            & $app --option $key $val | Out-Null
-            $actual = (& $app --option $key | Out-String).Trim()
-            if ($actual -cne $val) { throw "Configuration rejected for $key" }
-          }
-          Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          public static class MainWindow {
-            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-            [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
-            [DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
-            public static int Writer() {GetWindowThreadProcessId(GetClipboardOwner(),out int pid); return pid;}
-            [DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr h);
-            [DllImport("user32.dll")] public static extern bool CloseClipboard();
-            [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
-            [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint fmt);
-            [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr h);
-            [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
-            [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint fmt);
-            [DllImport("kernel32.dll")] static extern UIntPtr GlobalSize(IntPtr h);
-            public static string Marker() {
-              uint fmt=RegisterClipboardFormat("dyn.com.rustdesk.owner");
-              if (!OpenClipboard(IntPtr.Zero)) return "busy";
-              try {
-                var data=GetClipboardData(fmt);
-                if (data==IntPtr.Zero) return "missing";
-                var ptr=GlobalLock(data);
-                if (ptr==IntPtr.Zero) return "unreadable";
-                try {
-                  var png=RegisterClipboardFormat("PNG");
-                  return Marshal.ReadByte(ptr)+"/dib="+IsClipboardFormatAvailable(17)+"/png="+IsClipboardFormatAvailable(png)+"/len="+GlobalSize(GetClipboardData(17)).ToUInt64();
-                } finally { GlobalUnlock(data); }
-              } finally {CloseClipboard();}
-            }
-            [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint data,UIntPtr info);
-            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
-            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
-            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect rect);
-            [StructLayout(LayoutKind.Sequential)] public struct Rect {public int Left,Top,Right,Bottom;}
-            private delegate bool Visitor(IntPtr h, IntPtr arg);
-            [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor cb, IntPtr arg);
-            [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
-            [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, System.Text.StringBuilder title, int size);
-            public static IntPtr Viewer(int[] owners) {
-              IntPtr result=IntPtr.Zero;
-              EnumWindows((h,arg)=>{
-                GetWindowThreadProcessId(h, out int pid);
-                if(Array.IndexOf(owners,pid)<0) return true;
-                var title=new System.Text.StringBuilder(512);
-                GetWindowText(h,title,512);
-                if(!title.ToString().Contains("Remote Desktop")) return true;
-                result=h;return false;
-              },IntPtr.Zero);
-              return result;
-            }
-            [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(long xy);
-            [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
-            [DllImport("user32.dll", CharSet=CharSet.Unicode)]
-            public static extern IntPtr FindWindow(string cls, string title);
-          }
-          '@
-          $main = [MainWindow]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', '沐木远控')
-          if ($main -eq [IntPtr]::Zero) { throw 'Expected running Chinese main window' }
-          $secret = 'Test9+Z&#' + [guid]::NewGuid().ToString('N').Substring(0,10)
-          Write-Host "::add-mask::$secret"
-          if ((& $app --password $secret | Out-String).Trim() -ne 'Done!') { throw 'Test password not set' }
-          Set-TestOption 'whitelist' '127.0.0.1'
-          Set-TestOption 'verification-method' 'use-permanent-password'
-          Set-TestOption 'approve-mode' 'password'
-          Set-TestOption 'enable-clipboard' $env:CLIPBOARD_SYNC
-          function Show-ConnectionCounts($stage) {
-            $files = Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log'
-            foreach ($match in ($files | Select-String -SimpleMatch 'failed to connect')) {
-              $line = $match.Line
-              $location = [regex]::Match($line,'[A-Za-z_]+\.rs:\d+').Value
-              $errorCode = [regex]::Match($line,'(?i)(os error |code: )\d{1,5}\b').Value
-              $kind = @('ipc','pipe','proxy','signal','server','service','tcp','udp','socket','rendezvous','relay','KCP','http','timeout','localhost','127.0.0.1','21116','21117','21118','denied','refused','forbidden','unreachable','DNS','WebRTC') | Where-Object { $line.Contains($_,[StringComparison]::OrdinalIgnoreCase) }
-              Write-Host "Sample failure location=$location code=$errorCode categories=$($kind -join ',')"
-            }
-            foreach ($term in 'failed to connect','failed to connect to ipc_service','Failed to connect to rendezvous server','Failed to connect to server','Failed to connect to connection manager','Failed to connect to relay server') {
-              $count = @($files | Select-String -SimpleMatch $term).Count
-              Write-Host "Sample $stage $term = $count"
-            }
-          }
-          Show-ConnectionCounts 'before restart'
-          $defaults = Join-Path $root 'config/MuMuDesk_default.toml'
-          if (Test-Path -LiteralPath $defaults) {throw 'Unexpected existing user defaults'}
-          @('[options]', "view_style = '$env:VIEW_MODE'") | Set-Content -LiteralPath $defaults -Encoding utf8NoBOM
-          $report = [ordered]@{restarted=$false;rendered=$false;desktop=$false;desktopIn=$false;firstFrame=$false;listenerClosed=$false;windowUnchanged=$false}
-          try {
-            Set-TestOption 'direct-server' 'Y'
-            $deadline = (Get-Date).AddSeconds(30)
-            while (!(Get-NetTCPConnection -LocalPort 21118 -State Listen -ErrorAction SilentlyContinue)) {
-              if ((Get-Date) -gt $deadline) { throw 'Listener did not start' }
-              Start-Sleep -Seconds 1
-            }
-            $oldPid = (Get-CimInstance Win32_Service -Filter "Name='MuMuDesk'").ProcessId
-            Stop-Service -Name MuMuDesk
-            (Get-Service -Name MuMuDesk).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(25))
-            $deadline = (Get-Date).AddSeconds(30)
-            while (Get-NetTCPConnection -LocalPort 21118 -State Listen -ErrorAction SilentlyContinue) {
-              if ((Get-Date) -gt $deadline) { throw 'Stopped service left listener open' }
-              Start-Sleep -Seconds 1
-            }
-            Start-Service -Name MuMuDesk
-            $deadline = (Get-Date).AddSeconds(40)
-            while (!(Get-NetTCPConnection -LocalPort 21118 -State Listen -ErrorAction SilentlyContinue)) {
-              if ((Get-Date) -gt $deadline) { throw 'Listener did not resume' }
-              Start-Sleep -Seconds 1
-            }
-            $service = Get-CimInstance Win32_Service -Filter "Name='MuMuDesk'"
-            if ($service.State -ne 'Running' -or $service.ProcessId -eq $oldPid) { throw 'Service not restarted' }
-            foreach ($key in 'whitelist','verification-method','approve-mode','direct-server') {
-              $expected = @{'whitelist'='127.0.0.1';'verification-method'='use-permanent-password';'approve-mode'='password';'direct-server'='Y'}
-              if ((& $app --option $key | Out-String).Trim() -cne $expected[$key]) {throw "Setting lost after restart: $key"}
-            }
-            $report.restarted = $true
-            Show-ConnectionCounts 'before connection'
-            foreach ($kind in 'desktop') {
-              $mode = if ($kind -eq 'desktop') { '--connect' } else { '--file-transfer' }
-              Start-Process -FilePath $app -WindowStyle Hidden -ArgumentList $mode,'127.0.0.1:21118','--password',$secret
-              $deadline = (Get-Date).AddSeconds(22)
-              do {
-                Start-Sleep -Seconds 2
-                foreach ($item in (Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Directory.Name -eq 'connection-history' })) {
-                  $row = Get-Content -LiteralPath $item.FullName -Raw | ConvertFrom-Json
-                  Write-Host "History dir=$($item.Directory.Parent.Name) type=$($row.kind) incoming=$($row.incoming) direct=$($row.direct) open=$($item.Extension -eq '.open')"
-                  if (!$row.incoming -and $row.kind -eq $kind -and $row.direct -eq $true -and $item.Extension -eq '.open') { $report[$kind] = $true }
-                  if ($row.incoming -and $row.kind -eq $kind -and $item.Extension -eq '.open') { $report[$kind+'In'] = $true }
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Disposable VM required'}
+          $probe = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/clipboard-test"
+          Copy-Item Cargo.lock $probe.FullName
+          Set-Location $probe.FullName
+          @'
+          [package]
+          name="clipboard-probe"
+          version="0.0.1"
+          edition="2021"
+          [dependencies]
+          arboard = { git = "https://github.com/rustdesk-org/arboard", features = ["wayland-data-control"] }
+          clipboard-win = "=5.4.0"
+          '@ | Set-Content Cargo.toml
+          New-Item -ItemType Directory src | Out-Null
+          @'
+          use arboard::{Clipboard, ClipboardFormat as F, ClipboardData as D, ImageData};
+          const OWNER:&str="dyn.com.rustdesk.owner";
+          fn main(){
+            let mut clipboard = Clipboard::new().unwrap();
+            let mut reader = Clipboard::new().unwrap();
+            let all = [F::Text,F::Html,F::Rtf,F::ImageRgba,F::ImagePng,F::ImageSvg,F::Special("XML Spreadsheet"),F::Special(OWNER)];
+            for n in [1,2,4,8] {
+              let mut data=vec![0;n]; data[0]=2;
+              let pixels=ImageData::rgba(1024,768,vec![99;1024*768*4].into());
+              clipboard.set_formats(&[D::Special((OWNER.to_string(),data)),D::Image(pixels)]).unwrap();
+              for (label,formats) in [("marker",&all[7..]),("all",&all[..]),("after",&all[7..])] {
+                let result=reader.get_formats(formats);
+                match result {
+                  Ok(rows)=>{
+                    let marker=rows.iter().find_map(|x|match x {D::Special((key,data)) if key==OWNER=>Some((data.len(),data.first().copied())),_=>None});
+                    let images=rows.iter().filter(|x|matches!(x,D::Image(_))).count();
+                    println!("Geometry written={n} mode={label} marker={marker:?} images={images}");
+                  }, Err(e)=>println!("Geometry written={n} mode={label} error={e:?}"),
                 }
-                $lines = @(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch 'Received first video frame')
-                if ($lines.Count -gt 0) { $report.firstFrame = $true }
-              } until (($report[$kind] -and $report[$kind+'In'] -and ($kind -eq 'file' -or $report.firstFrame)) -or (Get-Date) -gt $deadline)
-            }
-            $report.windowUnchanged = $main -eq [MainWindow]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', '沐木远控')
-            $views = @(Get-ChildItem -LiteralPath (Join-Path $root 'config/peers') -Filter '*.toml' | Select-String -Pattern '^view_style\s*=' | ForEach-Object { if ($_.Line -match '\b(adaptive|original)\b') { $Matches[1] } })
-            Write-Host "Geometry saved mode=$($views -join ',') expected=$env:VIEW_MODE"
-            if ($views -notcontains $env:VIEW_MODE) {throw 'Cannot confirm view mode'}
-            Add-Type -AssemblyName System.Windows.Forms
-            $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $h = [MainWindow]::Viewer([int[]](Get-Process -Name MuMuDesk).Id)
-            if ($h -eq [IntPtr]::Zero) { throw 'Remote desktop window absent' }
-            $w = [int]($screen.Width * 0.70)
-            $height = [int]($screen.Height * 0.82)
-            [void][MainWindow]::ShowWindow($h,9)
-            if (![MainWindow]::SetWindowPos($h, [IntPtr](-1), $screen.Width-$w, 30, $w, $height, 0x40)) { throw 'Cannot position viewer' }
-            Start-Sleep -Seconds 2
-            $rect = [MainWindow+Rect]::new()
-            if (![MainWindow]::GetWindowRect($h,[ref]$rect)) {throw 'Cannot query viewer bounds'}
-            $w = $rect.Right-$rect.Left
-            $height = $rect.Bottom-$rect.Top
-            Write-Host "Geometry desktop=$($screen.Width)x$($screen.Height) viewer=$w x $height at $($rect.Left),$($rect.Top)"
-            $form = New-Object Windows.Forms.Form
-            $form.FormBorderStyle='None'
-            $form.StartPosition='Manual'
-            $form.TopMost=$true
-            $form.SetBounds(8,[int]($screen.Height*0.28),[int]($screen.Width*0.22),[int]($screen.Height*0.42))
-            $form.Show()
-            try {
-              if ($form.Right -ge $rect.Left -or $rect.Left -lt 100) {throw 'Overlapping source and viewer'}
-              $transitions = 0
-              $measurements = @()
-              $x = $null
-              $bitmap = [Drawing.Bitmap]::new($w,$height)
-              $graphics = [Drawing.Graphics]::FromImage($bitmap)
-              $source = [Drawing.Bitmap]::new(5,5)
-              $sourceGraphics = [Drawing.Graphics]::FromImage($source)
-              $form.BackColor=[Drawing.Color]::FromArgb(240,20,211)
-              $form.Refresh()
-              $probeCounts = @()
-              foreach ($side in 'left','right','left') {
-                $mouseX = if ($side -eq 'left') { $rect.Left+24 } else { $rect.Right-24 }
-                [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($mouseX,$rect.Top+[int]($height/2))
-                for ($turn=0; $turn -lt 12; $turn++) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
-                $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size)
-                $pixels=0
-                for ($iy=64; $iy -lt $height; $iy+=8) { for ($ix=0; $ix -lt $w; $ix+=8) {
-                  $pixel=$bitmap.GetPixel($ix,$iy)
-                  if ($pixel.R -gt 175 -and $pixel.B -gt 155 -and $pixel.G -lt 85) { $pixels++ }
-                }}
-                $probeCounts += $pixels
-                Write-Host "Geometry side=$side viewerPink=$pixels"
               }
-              foreach ($pink in $true,$false,$true) {
-                $form.BackColor=if($pink){[Drawing.Color]::FromArgb(240,20,211)}else{[Drawing.Color]::FromArgb(12,220,42)}
-                $form.Refresh()
-                $until=(Get-Date).AddSeconds(12)
-                $maxHits = 0
-                $sourceSeen = $false
-                $sourceOwner = $false
-                $pinkPixels = 0
-                do {
-                  [Windows.Forms.Application]::DoEvents()
-                  Start-Sleep -Milliseconds 350
-                  if (![MainWindow]::GetWindowRect($h,[ref]$rect) -or $form.Right -ge $rect.Left) {throw 'Source overlaps viewer'}
-                  $sx=$form.Left+[int]($form.Width/2)
-                  $sy=$form.Top+[int]($form.Height/2)
-                  $sourceOwner = [MainWindow]::GetAncestor([MainWindow]::WindowFromPoint(([long]$sy -shl 32) -bor $sx),2) -eq $form.Handle
-                  $sourceGraphics.CopyFromScreen($sx,$sy,0,0,$source.Size)
-                  $sourceSeen = $source.GetPixel(0,0).ToArgb() -eq $form.BackColor.ToArgb()
-                  if (!$sourceOwner -or !$sourceSeen) { $n=0; $other=0; continue }
-                  $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size)
-                  if ($null -eq $x) {
-                    $n = 0
-                    $other = 0
-                    :findTile for ($cy=72; $cy -lt $height-104; $cy+=24) {
-                      for ($cx=12; $cx -lt $w-104; $cx+=24) {
-                        $hits=0
-                        foreach ($dx in 0,48,95) { foreach ($dy in 0,48,95) {
-                          $pixel = $bitmap.GetPixel($cx+$dx,$cy+$dy)
-                          if ($pixel.R -gt 175 -and $pixel.B -gt 155 -and $pixel.G -lt 85) { $hits++ }
-                        }}
-                        $maxHits=[Math]::Max($maxHits,$hits)
-                        if ($hits -eq 9) { $x=$cx; $y=$cy; break findTile }
-                      }
-                    }
-                    if ($null -eq $x) {
-                      $pinkPixels=0
-                      for ($iy=64; $iy -lt $height; $iy+=8) { for ($ix=0; $ix -lt $w; $ix+=8) {
-                        $pixel=$bitmap.GetPixel($ix,$iy)
-                        if ($pixel.R -gt 175 -and $pixel.B -gt 155 -and $pixel.G -lt 85) { $pinkPixels++ }
-                      }}
-                      continue
-                    }
-                    Write-Host "Geometry sample at viewer offset $x,$y"
-                  }
-                  foreach ($dx in 0,48,95) { foreach ($dy in 0,48,95) {
-                    $point = ([long]($rect.Top+$y+$dy) -shl 32) -bor ($rect.Left+$x+$dx)
-                    if ([MainWindow]::GetAncestor([MainWindow]::WindowFromPoint($point),2) -ne $h) {throw 'Viewer obscured'}
-                  }}
-                  $p = 0
-                  $g = 0
-                  for ($j=0; $j -lt 96; $j+=8) { for ($i=0; $i -lt 96; $i+=8) {
-                    $c = $bitmap.GetPixel($x+$i,$y+$j)
-                    if ($c.R -gt 175 -and $c.B -gt 155 -and $c.G -lt 85) { $p++ }
-                    if ($c.R -lt 85 -and $c.G -gt 165 -and $c.B -lt 105) { $g++ }
-                  }}
-                  $n,$other = if ($pink) { $p,$g } else { $g,$p }
-                } until (($n -ge 50 -and $other -lt 20) -or (Get-Date) -gt $until)
-                Write-Host "Color pink=$pink matches=$n opposite=$other sourceOwner=$sourceOwner sourceVisible=$sourceSeen tileHits=$maxHits globalPinkBeforeMatch=$pinkPixels"
-                if ($n -lt 50 -or $other -ge 20) {throw 'Viewer did not reproduce the new color'}
-                $measurements += @{color=($(if ($pink) {'pink'} else {'green'}));matches=$n;opposite=$other}
-                $transitions++
-              }
-              $report.rendered = $transitions -eq 3
-              @{appCommit='5566891ac';view=$env:VIEW_MODE;leftRightLeft=$probeCounts;viewerWidth=$w;viewerHeight=$height;sampleX=$x;sampleY=$y;sampleSize=96;step=8;measurements=$measurements} | ConvertTo-Json -Depth 4 | Set-Content test-evidence/render.json
-              $shots=@()
-              function Save-DialogRegion([string]$step) {
-                Write-Host "Geometry step=$step seq=$([MainWindow]::GetClipboardSequenceNumber()) image=$([Windows.Forms.Clipboard]::ContainsImage()) focus=$([MainWindow]::GetForegroundWindow() -eq $h)"
-              }
-              foreach ($pink in $true,$false) {
-                $form.BackColor=if($pink){[Drawing.Color]::FromArgb(240,20,211)}else{[Drawing.Color]::FromArgb(12,220,42)}
-                $form.Refresh()
-                [void][MainWindow]::SetForegroundWindow($h)
-                [Windows.Forms.Cursor]::Position=[Drawing.Point]::new($rect.Left+120,$rect.Top+340)
-                Start-Sleep -Seconds 2
-                if ([MainWindow]::GetForegroundWindow() -ne $h) {throw 'Viewer not focused'}
-                $seq=[MainWindow]::GetClipboardSequenceNumber()
-                [Windows.Forms.SendKeys]::SendWait('^%+p')
-                Start-Sleep -Seconds 4
-                $captureColor=$form.BackColor
-                foreach ($blocked in $true,$false) {
-                $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size)
-                $groups=@()
-                for($iy=[int]($height/2);$iy -lt $height-70;$iy+=3){
-                  $spans=@();$start=-1
-                  for($ix=60;$ix -lt $w-45;$ix++) {
-                    $p=$bitmap.GetPixel($ix,$iy)
-                    if ($p.G -gt 90 -and $p.G -lt 160 -and $p.R -lt 70 -and $p.B -gt 65 -and $p.B -lt 140) {
-                      if($start -lt 0){$start=$ix}
-                    } elseif ($start -ge 0) {
-                      if ($ix-$start -ge 44) {$spans+=[int](($start+$ix)/2)}
-                      $start=-1
-                    }
-                  }
-                  if($spans.Count -eq 3){$groups+=@{x=$spans[1];y=$iy}}
-                }
-                Write-Host "Geometry dialogRows=$($groups.Count)"
-                if ($groups.Count -lt 2) { throw 'Screenshot choices not found' }
-                $cx=$rect.Left+$groups[0].x
-                $cy=$rect.Top+[int](($groups[0].y+$groups[-1].y)/2)
-                Write-Host "Geometry blocked=$blocked click=$cx,$cy"
-                Save-DialogRegion "before-$blocked"
-                $point=([long]$cy -shl 32) -bor $cx
-                if ([MainWindow]::GetAncestor([MainWindow]::WindowFromPoint($point),2) -ne $h) {throw 'Copy button obscured'}
-                [Windows.Forms.Cursor]::Position=[Drawing.Point]::new($cx,$cy)
-                Start-Sleep -Milliseconds 300
-                if ($blocked) {
-                  $limit=(Get-Date).AddSeconds(3)
-                  while (![MainWindow]::OpenClipboard($form.Handle)) {
-                    if ((Get-Date) -gt $limit) {throw 'Unable to hold clipboard'}
-                    Start-Sleep -Milliseconds 15
-                  }
-                }
-                $seq=[MainWindow]::GetClipboardSequenceNumber()
-                try {
-                [MainWindow]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-                Start-Sleep -Milliseconds 80
-                [MainWindow]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-                Start-Sleep -Seconds 2
-                if ($blocked -and [MainWindow]::GetClipboardSequenceNumber() -ne $seq){throw 'Clipboard changed while held'}
-                } finally {
-                  if ($blocked -and ![MainWindow]::CloseClipboard()) {throw 'Clipboard release failed'}
-                }
-                if ($blocked) {
-                  $form.BackColor=[Drawing.Color]::FromArgb(25,36,246)
-                  $form.Refresh()
-                  Start-Sleep -Seconds 2
-                  $sourceGraphics.CopyFromScreen($sx,$sy,0,0,$source.Size)
-                  if ($source.GetPixel(0,0).ToArgb() -ne $form.BackColor.ToArgb()){throw 'Cannot verify replacement color'}
-                  Write-Host 'Geometry clipboard unchanged and source now blue'
-                }
-                }
-                Save-DialogRegion 'after'
-                $samples = foreach ($index in 1..10) {
-                  Start-Sleep -Milliseconds 150
-                  $writer=[MainWindow]::Writer()
-                  $owner=if ($writer -gt 0){(Get-Process -Id $writer -ErrorAction SilentlyContinue).ProcessName}else{'none'}
-                  "$([MainWindow]::GetClipboardSequenceNumber())/$owner/$([MainWindow]::Marker())"
-                }
-                Write-Host "Geometry sync=$env:CLIPBOARD_SYNC writers=$($samples -join ',')"
-                $endSeq=[MainWindow]::GetClipboardSequenceNumber()
-                $shot=[Windows.Forms.Clipboard]::GetImage()
-                Write-Host "Geometry seqBeforeClick=$seq seqBeforeRead=$endSeq present=$($null -ne $shot) imageFormat=$([Windows.Forms.Clipboard]::ContainsImage())"
-                if(!$shot -or $endSeq -eq $seq){throw 'No fresh clipboard image'}
-                try {
-                  $hits=0
-                  for($dx=-48;$dx -lt 48;$dx+=8){for($dy=-48;$dy -lt 48;$dy+=8){
-                    $p=$shot.GetPixel($sx+$dx,$sy+$dy)
-                    if ([Math]::Abs($p.R-$captureColor.R) -lt 30 -and [Math]::Abs($p.G-$captureColor.G) -lt 30 -and [Math]::Abs($p.B-$captureColor.B) -lt 30) {$hits++}
-                  }}
-                  Write-Host "Geometry screenshot pink=$pink width=$($shot.Width) height=$($shot.Height) matches=$hits"
-                  if ($shot.Size -ne $screen.Size -or $hits -ne 144){throw 'Incorrect screenshot'}
-                  $shots+=@{pink=$pink;width=$shot.Width;height=$shot.Height;matches=$hits}
-                } finally {$shot.Dispose()}
-              }
-              $shots | ConvertTo-Json | Set-Content test-evidence/shots.json
-            } finally { if ($sourceGraphics) { $sourceGraphics.Dispose() }; if ($source) { $source.Dispose() }; if ($graphics) { $graphics.Dispose() }; if ($bitmap) { $bitmap.Dispose() }; $form.Dispose() }
-          } finally {
-            Show-ConnectionCounts 'after connection'
-            $logsBoth=@($logs,(Join-Path $env:windir 'ServiceProfiles/LocalService/AppData/Roaming/MuMuDesk/log'))
-            $errorsSeen=Get-ChildItem -LiteralPath $logsBoth -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue | Select-String 'clipboard.*(fail|error)|failed to .*clipboard|error reading.*clipboard' | ForEach-Object {
-              ([regex]::Matches($_.Line,'(?i)[a-z_]+[.]rs:[0-9]+|os error [0-9]+|code: [0-9]+|OSError[(][0-9]+|occupied|special format|access denied|not available|clipboard not open|failed to (set|get|read)|clipboard data|content not available|error reading [a-z]+').Value -join ',')
             }
-            $errorsSeen | Group-Object | Select-Object -First 10 | ForEach-Object {Write-Host "Geometry errorClass=$($_.Name) count=$($_.Count)"}
-            foreach ($term in 'clipboard updated on client','clipboard updated on host','Failed to set clipboard','Failed to get clipboard','Failed to read clipboard from cm','peer info supported_encoding') {
-              $allLogs=@($logs,(Join-Path $env:windir 'ServiceProfiles/LocalService/AppData/Roaming/MuMuDesk/log'))
-              $count=@(Get-ChildItem -LiteralPath $allLogs -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue | Select-String -SimpleMatch $term).Count
-              Write-Host "Geometry $term count=$count"
-            }
-            foreach ($pattern in 'Cannot save local session history','direct access from','peer info supported_encoding','Received first video frame','decode first frame failed','Wrong Password','no such window','Failed to connect','Connection Error','blocked by the peer') {
-              $n = @(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch $pattern).Count
-              Write-Host "Sample $pattern = $n"
-            }
-            Set-TestOption 'direct-server' 'N'
-            Start-Sleep -Seconds 3
-            $report.listenerClosed = !(Get-NetTCPConnection -LocalPort 21118 -State Listen -ErrorAction SilentlyContinue)
-            $report | ConvertTo-Json | Tee-Object -FilePath test-evidence/localhost.json
           }
-          if ($report.Values -contains $false) { throw 'Loopback session verification incomplete' }
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: mumudesk-windows-evidence-${{ matrix.clipboard }}
-          path: test-evidence
+          '@ | Set-Content src/main.rs
+          cargo run --quiet
+          if ($LASTEXITCODE) {throw 'Probe failed'}
+          if (!(Select-String -Path Cargo.lock -SimpleMatch 'arboard#c7d5781f563176df9efd8df6287e823fb1b9bed5')) {throw 'Unexpected arboard revision'}
