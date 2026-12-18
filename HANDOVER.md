@@ -25,7 +25,11 @@
 
 **2026-12-18 文件窗口实测**　[Windows #25 原包双向传输](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302) 的脚本提交为 `afc6be151`。两个 Windows Server 2022 任务各自隔离外联，在本机回环打开真实文件窗口，分别点击上传和下载。源和目标使用不同的临时目录。两个方向各 4 份文件全部落盘，长度与预先计算的 SHA-256 一致，包含空文件、25 字节中文嵌套文件、2,097,189 字节随机数据和 524,301 字节零数据。空目录均已创建，残留 .download 数量均为 0。[上传报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17194504386) 与 [下载报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17195392477) 已校验归档摘要并保存至 #25 下载目录下的 file-upload、file-download。
 
-**接续位置**　真实双机与外设验收、Lux 隔离联调仍缺授权环境和明确接收渠道。禁止连接生产，录像跳过，HDR 仅预览。后续可复用 #26 原包，独立核验原窗口取消行为。
+**取消与重连实测通过**　[原窗口取消](https://github.com/mumu922/mumudesk-client/actions/runs/50255955554)使用脚本 `39949d6cd`。#26 上传和下载都在任务卡片显示“已取消”，源文件哈希保持一致，目标与暂存文件均不存在。停服两秒再启动后，连接数和恢复数均为零。此前脚本从裁剪图第 56 行开始查找，漏掉了第 19 行的取消按钮，修正后才实际点击。
+
+**同窗口混合任务**　[脚本 9497a44f3](https://github.com/mumu922/mumudesk-client/actions/runs/50256873606) 在原窗口取消第一份 256 MiB 文件，第二份传输中断时上传暂存 164,233,216 字节，下载暂存 19,529,728 字节。两组均有两次登录、一次恢复、一个已建立连接。第一项仍为“已取消”，无目标或暂存。第二项完成，SHA-256 一致，暂存已清理。[上传](https://github.com/mumu922/mumudesk-client/actions/runs/50256873606/artifacts/17208687108)和[下载](https://github.com/mumu922/mumudesk-client/actions/runs/50256873606/artifacts/17207674436)报告已核验归档摘要，截图保存于 #26 下载目录的 mixed-upload 和 mixed-download。验收后已移除临时工作流。
+
+**接续位置**　真实双机与外设验收、Lux 隔离联调仍缺授权环境和明确接收渠道。禁止连接生产，录像跳过，HDR 仅预览。以上均为隔离单机回环。取消时卡片显示最近一次进度上报值，不能据此推算瞬时落盘字节数。
 
 **2026-12-18 画面与服务复测**　[两种显示模式](https://github.com/mumu922/mumudesk-client/actions/runs/50190981244) 使用脚本提交 `50c11ce87` 和 #25 原包，两个 Windows Server 2022 任务分别在本机回环。停止服务后监听关闭，重新启动后服务进程 ID 改变，白名单、验证方式、批准方式和直连配置均回读一致。固定测试密码仍能建立桌面连接。系统重启到登录屏幕和跨机无人值守仍待验。
 
