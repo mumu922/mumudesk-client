@@ -33,10 +33,21 @@ jobs:
             let mut clipboard = Clipboard::new().unwrap();
             let mut reader = Clipboard::new().unwrap();
             let all = [F::Text,F::Html,F::Rtf,F::ImageRgba,F::ImagePng,F::ImageSvg,F::Special("XML Spreadsheet"),F::Special(OWNER)];
-            for n in [1,2,4,8] {
+            if let Some(n)=std::env::args().nth(1) {
+            for (label,formats) in [("all-first",&all[..]),("marker",&all[7..]),("all",&all[..])] {
+              let rows=reader.get_formats(formats).unwrap();
+              let marker=rows.iter().find_map(|x|match x {D::Special((key,data)) if key==OWNER=>Some((data.len(),data.first().copied())),_=>None});
+              let images=rows.iter().filter(|x|matches!(x,D::Image(_))).count();
+              println!("Geometry child written={n} mode={label} marker={marker:?} images={images}");
+            }
+            return;
+            }
+            for n in [1,8] {
               let mut data=vec![0;n]; data[0]=2;
               let pixels=ImageData::rgba(1024,768,vec![99;1024*768*4].into());
               clipboard.set_formats(&[D::Special((OWNER.to_string(),data)),D::Image(pixels)]).unwrap();
+              let child=std::process::Command::new(std::env::current_exe().unwrap()).arg(n.to_string()).status().unwrap();
+              assert!(child.success());
               for (label,formats) in [("marker",&all[7..]),("all",&all[..]),("after",&all[7..])] {
                 let result=reader.get_formats(formats);
                 match result {
