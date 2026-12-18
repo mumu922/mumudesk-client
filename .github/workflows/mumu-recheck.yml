@@ -9,13 +9,11 @@ jobs:
       fail-fast: false
       matrix:
         direction: [upload, download]
-        scenario: [overwrite, skip, locked]
     runs-on: windows-2022
     timeout-minutes: 12
     env:
       VERSION: '1.0.0'
       DIRECTION: ${{ matrix.direction }}
-      SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -96,22 +94,23 @@ jobs:
           $remoteDir = (New-Item -ItemType Directory -Path "$basePath/remote" -Force).FullName
           $upload = $env:DIRECTION -eq 'upload'
           $srcDir,$dstDir = if ($upload) { $localDir,$remoteDir } else { $remoteDir,$localDir }
-          $samples = @('MuMuTest/empty.txt','MuMuTest/中文/嵌套.txt','MuMuTest/multiblock.bin','MuMuTest/zeros.dat')
-          New-Item -ItemType Directory -Path "$srcDir/MuMuTest/中文" -Force | Out-Null
-          New-Item -ItemType Directory -Path "$srcDir/MuMuTest/空目录" -Force | Out-Null
-          [IO.File]::WriteAllBytes("$srcDir/$($samples[0])",[byte[]]::new(0))
-          [IO.File]::WriteAllText("$srcDir/$($samples[1])",'沐木远控 隔离验收')
-          [IO.File]::WriteAllBytes("$srcDir/$($samples[2])",[Security.Cryptography.RandomNumberGenerator]::GetBytes(2097189))
-          [IO.File]::WriteAllBytes("$srcDir/$($samples[3])",[byte[]]::new(524301))
-          $hashes = @{}
-          foreach ($rel in $samples) { $hashes[$rel] = (Get-FileHash -LiteralPath "$srcDir/$rel").Hash }
-          New-Item -ItemType Directory -Path "$dstDir/MuMuTest" | Out-Null
-          $conflict = $samples[2]
-          $target = "$dstDir/$conflict"
-          [IO.File]::WriteAllText($target,'preserve this existing test file')
-          $previous = (Get-FileHash -LiteralPath $target).Hash
-          if ($env:SCENARIO -eq 'locked') {
-            $lock = [IO.File]::Open($target,'Open','Read','Read')
+          $samples = @('resumetest.bin')
+          $src = Join-Path $srcDir $samples[0]
+          $target = Join-Path $dstDir $samples[0]
+          $part = "$target.download"
+          $size = 256MB
+          $stream = [IO.File]::Create($src)
+          try {
+            for ($block=0; $block -lt 256; $block++) {
+              $data=[Security.Cryptography.RandomNumberGenerator]::GetBytes(1MB)
+              $stream.Write($data,0,$data.Length)
+            }
+          } finally { $stream.Dispose() }
+          $hash=(Get-FileHash -LiteralPath $src).Hash
+          function Get-TestFileIdentity([string]$path) {
+            $line = fsutil file queryfileid $path | Out-String
+            if ($LASTEXITCODE -ne 0 -or $line -notmatch '0x[0-9a-fA-F]+') {throw 'File ID unavailable'}
+            return $Matches[0]
           }
           $peers = Join-Path $root 'config/peers'
           New-Item -Path $peers -ItemType Directory -Force | Out-Null
@@ -164,7 +163,7 @@ jobs:
               [MainWindow]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
               Start-Sleep -Milliseconds 70
               [MainWindow]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-              Start-Sleep -Milliseconds 550
+              Start-Sleep -Milliseconds 10
             }
             $rowX,$buttonX=if($upload){90,320}else{474,450}
             Click-FileButton $rowX 253
@@ -185,70 +184,45 @@ jobs:
             Write-Host "Geometry active send rows=$($rows.Count) first=$($rows[0]) last=$($rows[-1])"
             if ($rows.Count -lt 8) { throw 'Missing active transfer button' }
             Click-FileButton $buttonX ([int](($rows[0]+$rows[-1])/2))
-            Start-Sleep -Seconds 2
-            function Get-ConfirmCenter {
-              $bitmap = [Drawing.Bitmap]::new(160,180)
-              $graphics = [Drawing.Graphics]::FromImage($bitmap)
-              try {
-                $graphics.CopyFromScreen(580,395,0,0,$bitmap.Size)
-                $blue = @()
-                $teal = 0
-                foreach ($y in 0..179) {
-                  $count = 0
-                  for ($x=0;$x -lt 160;$x+=3) {
-                    $p=$bitmap.GetPixel($x,$y)
-                    if ($p.R -eq 38 -and $p.G -eq 125 -and $p.B -eq 108) { $count++; $teal++ }
-                    if ($p.R -lt 35 -and $p.G -gt 75 -and $p.G -lt 151 -and $p.B -gt 211) { $count++ }
-                  }
-                  if ($count -gt 10) { $blue += $y }
-                }
-                Write-Host "Geometry button rows=$($blue.Count) teal=$teal"
-                if ($blue.Count -ge 10) { return 395+[int](($blue[0]+$blue[-1])/2) }
-              } finally { $graphics.Dispose(); $bitmap.Dispose() }
-            }
-            $cy=Get-ConfirmCenter
-            Write-Host "Geometry scenario=$env:SCENARIO confirmY=$cy"
-            if ((Get-FileHash -LiteralPath $target).Hash -ne $previous) {throw 'Original changed before confirmation'}
-            Write-Host "Geometry original intact; destination count=$(@(Get-ChildItem -LiteralPath $dstDir -Recurse -File).Count)"
-            if (!$cy) { throw 'Confirmation button not located' }
-            $choice = if ($env:SCENARIO -eq 'skip') { 551 } else { 665 }
-            Click-FileButton $choice $cy
-            Start-Sleep -Seconds 2
-            if (Get-ConfirmCenter) {throw 'Confirmation dialog still open'}
-            if ($env:SCENARIO -eq 'locked') {
-              $oldIntact = (Get-FileHash -LiteralPath $target).Hash -eq $previous
-              $staged = Test-Path -LiteralPath "$target.download"
-              $stagedMatch = $staged -and (Get-FileHash -LiteralPath "$target.download").Hash -eq $hashes[$conflict]
-              Write-Host "Geometry locked original=$oldIntact staged=$staged hashMatch=$stagedMatch"
-              @{direction=$env:DIRECTION;scenario=$env:SCENARIO;originalIntact=$oldIntact;staged=$staged;stagedMatch=$stagedMatch} | ConvertTo-Json | Set-Content test-evidence/transfer.json
-              if (!$oldIntact -or !$stagedMatch) {throw 'Cannot confirm locked target behavior'}
-            } else {
-            $until=(Get-Date).AddSeconds(30)
+            $until=(Get-Date).AddSeconds(25)
             do {
-              Start-Sleep -Seconds 1
-              $items = @(Get-ChildItem -LiteralPath $dstDir -Recurse -File -Force)
-              $pending = @($items | Where-Object Extension -eq '.download').Count
-            } until (($items.Count -eq $samples.Count -and !$pending) -or (Get-Date) -gt $until)
-            Write-Host "Geometry count=$($items.Count) pending=$pending"
-            if ($items.Count -ne $samples.Count -or $pending) { throw 'Destination incomplete' }
-            $files = foreach ($rel in $samples) {
-              $src = Get-Item -LiteralPath "$srcDir/$rel"
-              $dst = Get-Item -LiteralPath "$dstDir/$rel"
-              $digest=(Get-FileHash -LiteralPath $dst.FullName).Hash
-              if ($rel -eq $conflict -and $env:SCENARIO -eq 'skip') {
-                if ($digest -ne $previous) {throw 'Skip replaced the original'}
-              } elseif ($digest -ne $hashes[$rel] -or $src.Length -ne $dst.Length) {throw 'File content mismatch'}
-              @{name=$rel;bytes=$dst.Length;sha256=$digest;matched=$true}
-            }
-            $empty = Test-Path -LiteralPath "$dstDir/MuMuTest/空目录" -PathType Container
-            @{direction=$env:DIRECTION;scenario=$env:SCENARIO;files=$files;pending=$pending;emptyDirectory=$empty} | ConvertTo-Json -Depth 5 | Set-Content test-evidence/transfer.json
-            if (!$empty) {throw 'Empty directory missing'}
-            }
+              Start-Sleep -Milliseconds 20
+              $length = (Get-Item -LiteralPath $part -ErrorAction SilentlyContinue).Length
+            } until ($length -gt 4MB -or (Get-Date) -gt $until)
+            if ($length -le 0 -or $length -ge $size) { throw 'No in-flight staging file' }
+            Write-Host "Geometry before stop bytes=$length"
+            Stop-Service -Name MuMuDesk
+            (Get-Service -Name MuMuDesk).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30))
+            Start-Sleep -Seconds 2
+            try {
+              $probe=[IO.File]::Open($part,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+              $offset=$probe.Length
+              $identity=Get-TestFileIdentity $part
+              $meta=Get-Content -LiteralPath "$target.digest" -Raw | ConvertFrom-Json
+              $mtime=([DateTimeOffset](Get-Item -LiteralPath $src).LastWriteTimeUtc).ToUnixTimeSeconds()
+              Write-Host "Geometry stopped bytes=$offset metadataSize=$($meta.size)"
+              if ($offset -le 0 -or $offset -ge $size -or (Test-Path -LiteralPath $target) -or $meta.size -ne $size -or $meta.modified -ne $mtime) {throw 'Invalid partial transfer'}
+              if (Get-NetTCPConnection -LocalPort 21118 -State Established -ErrorAction SilentlyContinue) {throw 'Connection still established'}
+            } finally { Start-Service -Name MuMuDesk }
+            $until=(Get-Date).AddSeconds(95)
+            do {
+              Start-Sleep -Seconds 2
+              $current = (Get-Item -LiteralPath $part -ErrorAction SilentlyContinue).Length
+              if ($lastLength -ne $current) {Write-Host "Geometry progress=$current"; $lastLength=$current}
+            } until ((Test-Path -LiteralPath $target) -or (Get-Date) -gt $until)
+            if (!(Test-Path -LiteralPath $target)) {throw 'No automatic completion after service restart'}
+            $sameFile = (Get-TestFileIdentity $target) -eq $identity
+            $final=(Get-FileHash -LiteralPath $target).Hash
+            $sameWindow = [MainWindow]::Viewer([int[]](Get-Process -Name MuMuDesk).Id) -eq $h
+            $clean = !(Test-Path -LiteralPath $part) -and !(Test-Path -LiteralPath "$target.digest")
+            Write-Host "Geometry sameFile=$sameFile heldLength=$($probe.Length) hash=$($hash -eq $final) clean=$clean sameWindow=$sameWindow"
+            @{direction=$env:DIRECTION;offset=$offset;finalLength=$probe.Length;sourceHash=$hash;finalHash=$final;sameFile=$sameFile;clean=$clean;sameWindow=$sameWindow} | ConvertTo-Json | Set-Content test-evidence/transfer.json
+            if (!$sameFile -or !$sameWindow -or $probe.Length -ne $size -or !$clean -or $hash -ne $final) {throw 'Resume evidence incomplete'}
             $report.verified=$true
             $report.windowUnchanged = $main -eq [MainWindow]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', '沐木远控')
           } finally {
-            if ($lock) { $lock.Dispose() }
-            foreach ($pattern in 'Cannot save local session history','send files, is remote','Failed to load peer config','peer info supported_encoding','Received first video frame','decode first frame failed','Wrong Password','no such window','Failed to connect','Connection Error','blocked by the peer') {
+            if ($probe) { $probe.Dispose() }
+            foreach ($pattern in 'restore read_job','restore write_job','Reset by the peer','Failed to rename received file','Cannot save local session history','send files, is remote','Failed to load peer config','peer info supported_encoding','Received first video frame','decode first frame failed','Wrong Password','no such window','Failed to connect','Connection Error','blocked by the peer') {
               $n = @(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch $pattern).Count
               Write-Host "Sample $pattern = $n"
             }
@@ -261,5 +235,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: mumudesk-windows-evidence-${{ matrix.scenario }}-${{ matrix.direction }}
+          name: mumudesk-windows-evidence-${{ matrix.direction }}
           path: test-evidence
