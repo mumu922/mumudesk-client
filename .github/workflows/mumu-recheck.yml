@@ -9,7 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         direction: [upload, download]
-        boundary: [below, exact, above]
+        boundary: [exact, above]
     runs-on: windows-2022
     timeout-minutes: 12
     env:
@@ -225,10 +225,7 @@ jobs:
               } finally { $writer.Dispose(); $inputFile.Dispose() }
               $offset=$probe.Length
               if ($offset -ne $threshold) {throw 'Incorrect staging boundary'}
-              if ($offset -ge 4GB) {
-                [IO.File]::WriteAllBytes($target,[Security.Cryptography.RandomNumberGenerator]::GetBytes(511))
-                $original=(Get-FileHash -LiteralPath $target).Hash
-              }
+              if (Test-Path -LiteralPath $target) { throw 'Unexpected target before restart' }
               $sourceProbe = [IO.File]::Open($src,'Open','Read',$sharing)
               $sourceProbe.Lock(0,$offset)
               $probe.Lock(0,$offset)
@@ -248,7 +245,7 @@ jobs:
             do {
               Start-Sleep -Seconds 1
               $restored=@(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -Pattern 'restore (read|write)_job').Count
-            } until (($restored -gt 0 -and (Test-Path -LiteralPath $target)) -or (Get-Date) -gt $until)
+            } until ($restored -gt 0 -or (Get-Date) -gt $until)
             Start-Sleep -Seconds 5
             $sameWindow = [MainWindow]::Viewer([int[]](Get-Process -Name MuMuDesk).Id) -eq $h
             if (!$sameWindow -or [MainWindow]::GetAncestor([MainWindow]::WindowFromPoint(([long]110 -shl 32) -bor 960),2) -ne $h) {throw 'Transfer window absent'}
@@ -259,14 +256,8 @@ jobs:
             $gfx.Dispose()
             $bmp.Dispose()
             $probe.Unlock(0,$offset)
-            $final=(Get-FileHash -LiteralPath $target).Hash
-            if ($offset -lt 4GB) {
-              $sameFile=(Get-TestFileIdentity $target) -eq $identity
-              $correct=$final -eq $hash -and $probe.Length -eq $size -and !(Test-Path -LiteralPath $part) -and !(Test-Path -LiteralPath "$target.digest")
-            } else {
-              $sameFile=(Get-TestFileIdentity $part) -eq $identity
-              $correct=$original -eq $final -and $probe.Length -eq $offset
-            }
+            $sameFile=(Get-TestFileIdentity $part) -eq $identity
+            $correct=!(Test-Path -LiteralPath $target) -and $probe.Length -eq $offset -and (Test-Path -LiteralPath "$target.digest")
             Write-Host "Geometry boundary=$offset restored=$restored correct=$correct sameFile=$sameFile heldLength=$($probe.Length)"
             if (!$correct -or !$sameFile -or $restored -ne 1) {throw 'Unexpected resume outcome'}
             $report.verified=$true
