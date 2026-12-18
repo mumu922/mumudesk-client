@@ -197,6 +197,30 @@ void main() {
     }
   });
 
+  test('only interrupted active transfers recover from Windows socket errors',
+      () async {
+    platformFFI.setBindingForTesting(_FileBinding());
+    final model = JobController(() => _sessionId, () => null);
+    const reset = 'Connection reset by peer (os error 10054)';
+    const refused = 'Failed to connect to 127.0.0.1:21118: Connection refused '
+        '(os error 10061): Please try later';
+    expect(model.interruptedTransfer('relay-hint', reset), isFalse);
+    for (final download in [false, true]) {
+      final id = model.addTransferJob(Entry()..size = 7, download);
+      final job = model.jobTable[model.getJob(id)];
+      expect(model.interruptedTransfer('relay-hint', reset), isTrue);
+      expect(model.interruptedTransfer('error', refused), isTrue);
+      expect(model.interruptedTransfer('error', 'No permission of file transfer'),
+          isFalse);
+      expect(model.interruptedTransfer('relay-hint', 'deadline'), isFalse);
+      job.state = JobState.paused;
+      expect(model.interruptedTransfer('error', refused), isFalse);
+      job.state = JobState.inProgress;
+      await model.cancelJob(job.id);
+      expect(model.interruptedTransfer('relay-hint', reset), isFalse);
+    }
+  }, skip: !isWindows);
+
   test('reconnect resumes only a matching active transfer', () async {
     final binding = _FileBinding();
     platformFFI.setBindingForTesting(binding);

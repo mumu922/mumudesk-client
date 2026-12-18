@@ -1303,6 +1303,18 @@ class JobController {
     jobTable.refresh();
   }
 
+  bool get hasActiveTransfer => jobTable.any((job) =>
+      job.type == JobType.transfer && job.state == JobState.inProgress);
+
+  bool interruptedTransfer(String type, String text) {
+    final reset = (type == 'relay-hint' || type == 'relay-hint2') &&
+        text.contains('(os error 10054)');
+    final refused = type == 'error' &&
+        text.startsWith('Failed to connect to ') &&
+        text.contains('(os error 10061)');
+    return (reset || refused) && hasActiveTransfer;
+  }
+
   void endTransfers(String reason) {
     for (final job in jobTable) {
       if (job.type != JobType.transfer || job.state != JobState.inProgress) {

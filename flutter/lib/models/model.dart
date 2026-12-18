@@ -1145,6 +1145,17 @@ class FfiModel with ChangeNotifier {
       showWaitUacDialog(sessionId, dialogManager, type);
     } else if (type == 'elevation-error') {
       showElevationError(sessionId, type, title, text, dialogManager);
+    } else if (isWindows &&
+        appName == 'MuMuDesk' &&
+        title == 'Connection Error' &&
+        parent.target?.connType == ConnType.fileTransfer &&
+        parent.target?.closed == false &&
+        _pi.isSet.isTrue &&
+        parent.target!.fileModel.jobController.interruptedTransfer(type, text)) {
+      final retry = _reconnects <= 16;
+      if (!retry) parent.target!.fileModel.jobController.endTransfers(text);
+      showMsgBox(sessionId, 'error', title, text, link, retry, dialogManager,
+          transferRetry: true);
     } else if (type == 'relay-hint' || type == 'relay-hint2') {
       showRelayHintDialog(sessionId, type, title, text, dialogManager, peerId);
     } else if (text == kMsgboxTextWaitingForImage) {
@@ -1257,7 +1268,7 @@ class FfiModel with ChangeNotifier {
   /// Show a message box with [type], [title] and [text].
   showMsgBox(SessionID sessionId, String type, String title, String text,
       String link, bool hasRetry, OverlayDialogManager dialogManager,
-      {bool? hasCancel}) async {
+      {bool? hasCancel, bool transferRetry = false}) async {
     final noteAllowed = parent.target != null &&
         allowAskForNoteAtEndOfConnection(parent.target, false) &&
         (title == "Connection Error" || type == "restarting");
@@ -1287,6 +1298,11 @@ class FfiModel with ChangeNotifier {
     _timer?.cancel();
     if (hasRetry) {
       _timer = Timer(Duration(seconds: _reconnects), () {
+        if (transferRetry &&
+            (parent.target?.closed != false ||
+                !parent.target!.fileModel.jobController.hasActiveTransfer)) {
+          return;
+        }
         reconnect(dialogManager, sessionId, false);
       });
       _reconnects *= 2;
@@ -1637,6 +1653,12 @@ class FfiModel with ChangeNotifier {
       }
     }
     if (connType == ConnType.fileTransfer) {
+      if (!isCache && isWindows && appName == 'MuMuDesk') {
+        _timer?.cancel();
+        _timer = null;
+        _reconnects = 1;
+        _offlineReconnectStartTime = null;
+      }
       parent.target?.fileModel.onReady();
     } else if (connType == ConnType.terminal) {
       // Call onReady on all registered terminal models
