@@ -4,6 +4,8 @@ use arboard::{ClipboardData, ClipboardFormat};
 use arboard::{LinuxClipboardKind, SetExtLinux};
 use hbb_common::{bail, log, ResultType};
 use base::message_proto::*;
+#[cfg(windows)]
+mod windows_bitmap;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -437,6 +439,8 @@ impl ClipboardContext {
                 return Ok(Vec::new());
             }
         }
+        #[cfg(windows)]
+        let sequence = clipboard_win::raw::seq_num();
         let data = self.get_formats(formats)?;
         if data.is_empty() {
             return Ok(data);
@@ -450,6 +454,12 @@ impl ClipboardContext {
                 }
             }
         }
+        #[cfg(windows)]
+        let data = if crate::mumudesk::is_windows_client() {
+            windows_bitmap::correct_windows_bitmap(data, sequence)?
+        } else {
+            data
+        };
         Ok(data
             .into_iter()
             .filter(|c| match c {

@@ -43,9 +43,18 @@
 2. 选择「加入地址簿」，取消后另一会话仍应读到空簿。再次选择并保存，检查 If-Match 和回执 ETag。在另一会话刷新地址簿，确认设备只出现一次，原窗口的候选列表已去重。测试见[账号窗口用例](flutter/test/account_password_login_test.dart)。
 3. 网络故障时手动刷新，检查候选列表显示读取失败，已登录账号和原地址簿保留。切换账号后再返回旧请求的结果，检查旧设备没有出现。远控在线状态和能否建立连接要分别验收。
 
-## 注册、中转与缺口
+## 自定义 ID（未通过，服务端阻塞待 Lux）
 
-**自定义 ID 阻塞待 Lux**。本机 RustDesk Server OSS 1.1.16 的 `src/rendezvous_server.rs` TCP RegisterPk 分支固定返回 NOT_SUPPORT。用合成新旧 ID 和临时 UUID 向本地测试端口发出改名请求，响应体为 `82 01 02 08 06`，结果 6，设备表 ID 集合不变。Windows 的 check_id 将其映射为 server_not_support。需由 Lux 提供支持改名并校验设备所有权的 hbbs 版本或实现，对重复 ID、错误设备、限频和成功后的旧 ID 失效分别给出回执。不要把登录账号改名或本机备注当作远控 ID 改名。
+2026-12-19 05:07:36 北京时间，在 VMnet8 的隔离 TCP 36116 复测 RustDesk Server OSS 1.1.16。用合成新旧 ID 和一次性 UUID 发送 `RegisterPk`。应答体 `82 01 02 08 06` 解码为 `RegisterPkResponse.result=6`（NOT_SUPPORT）。前后设备 ID 集合一致。隔离版 `src/rendezvous_server.rs` 的 TCP RegisterPk 分支固定返回此值。此结果不推断生产环境行为。
+
+| 交接范围 | 所需动作 |
+| --- | --- |
+| Lux 提供服务 | 在隔离 hbbs 支持 [RendezvousMessage](libs/hbb_common/protos/rendezvous.proto) 的 TCP 改名。请求为 RegisterPk，含 old_id、id 和 uuid。应答为 RegisterPkResponse。必须独立验证设备所有权，不能只凭自报的 UUID 改名。如果现有部署还需签名挑战，请先回传扩展契约。无需新增账号 HTTP 改名接口。 |
+| 回执与一致性 | 支持 OK、UUID_MISMATCH、ID_EXISTS、TOO_FREQUENT、INVALID_ID_FORMAT、NOT_SUPPORT、SERVER_ERROR。服务提交后才能报 OK，保证冲突时不覆盖其他设备。核对新 ID 可寻址、旧 ID 失效、服务重启后保持和旧 ID 不会因心跳重新启用。 |
+| 客户端已预留 | [change_id_shared_ 和 check_id](src/ui_interface.rs) 发起请求、映射错误。NOT_SUPPORT 对应 server_not_support。[Windows 请求状态](src/mumudesk/device_id.rs) 校验格式、区分并发请求并回读服务 ID。仅服务回读一致才返回 id_saved。 |
+| Lux 回传 | 提供隔离服务版本、成功与冲突应答码、重启结果和脱敏日志。不发送真实设备号、生产密钥、登录口令或邀请信息。 |
+
+## 注册、中转与其他缺口
 
 | 组件 | 需 Lux 确认 |
 | --- | --- |
