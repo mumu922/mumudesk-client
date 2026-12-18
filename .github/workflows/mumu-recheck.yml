@@ -109,6 +109,13 @@ jobs:
             }
           } finally { $stream.Dispose() }
           $hash=(Get-FileHash -LiteralPath $src).Hash
+          $second=Join-Path $srcDir 'second.bin'
+          $result=Join-Path $dstDir 'second.bin'
+          Copy-Item -LiteralPath $src -Destination $second
+          $stream=[IO.File]::OpenWrite($second)
+          try { $stream.WriteByte(($data[0] -bxor 255)) } finally { $stream.Dispose() }
+          $secondHash=(Get-FileHash -LiteralPath $second).Hash
+          if ($secondHash -eq $hash) { throw 'Indistinguishable test inputs' }
           function Get-TestFileIdentity([string]$path) {
             $line = fsutil file queryfileid $path | Out-String
             if ($LASTEXITCODE -ne 0 -or $line -notmatch '0x[0-9a-fA-F]+') {throw 'File ID unavailable'}
@@ -185,6 +192,7 @@ jobs:
             $bmp.Dispose()
             Write-Host "Geometry active send rows=$($rows.Count) first=$($rows[0]) last=$($rows[-1])"
             if ($rows.Count -lt 8) { throw 'Missing active transfer button' }
+            $rowsSend=$rows
             Click-FileButton $buttonX ([int](($rows[0]+$rows[-1])/2))
             $until=(Get-Date).AddSeconds(25)
             do {
@@ -224,17 +232,33 @@ jobs:
               return !(Test-Path -LiteralPath $target) -and !(Test-Path -LiteralPath $part) -and !(Test-Path -LiteralPath "$target.digest")
             }
             if (!(Test-TransferCleared)) {throw 'Cancellation did not clear partial transfer'}
+            Click-FileButton $rowX 283
+            Click-FileButton $buttonX ([int](($rowsSend[0]+$rowsSend[-1])/2))
+            $until=(Get-Date).AddSeconds(15)
+            do {
+              Start-Sleep -Milliseconds 20
+              $partial=(Get-Item -LiteralPath "$result.download" -ErrorAction SilentlyContinue).Length
+            } until ($partial -gt 4MB -or (Get-Date) -gt $until)
+            if ($partial -lt 1 -or $partial -ge $size) {throw 'Second transfer inactive'}
             Stop-Service -Name MuMuDesk
             Start-Sleep -Seconds 2
+            $secondOffset=(Get-Item -LiteralPath "$result.download").Length
+            if ($secondOffset -le 0 -or $secondOffset -ge $size) {throw 'Second transfer was not interrupted'}
             Start-Service -Name MuMuDesk
-            Start-Sleep -Seconds 12
+            $until=(Get-Date).AddSeconds(90)
+            while (!(Test-Path -LiteralPath $result) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+            Start-Sleep -Seconds 2
+            (Get-TransferCard 'final').Dispose()
+            $secondOk=(Get-FileHash -LiteralPath $result).Hash -eq $secondHash -and !(Test-Path -LiteralPath "$result.download") -and !(Test-Path -LiteralPath "$result.digest")
+            $logins=@(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -SimpleMatch 'peer info supported_encoding').Count
+            Write-Host "Geometry secondOffset=$secondOffset secondOk=$secondOk logins=$logins"
             $connected=@(Get-NetTCPConnection -LocalPort 21118 -State Established -ErrorAction SilentlyContinue).Count
             $sameWindow = [MainWindow]::Viewer([int[]](Get-Process -Name MuMuDesk).Id) -eq $h
             $restored=@(Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -Pattern 'restore (read|write)_job').Count
             $clean=Test-TransferCleared
             $intact=(Get-FileHash -LiteralPath $src).Hash -eq $hash
             Write-Host "Geometry clean=$clean intact=$intact sameWindow=$sameWindow connections=$connected restored=$restored"
-            if (!$clean -or !$intact -or !$sameWindow -or $restored) {throw 'Cancellation was not preserved'}
+            if (!$clean -or !$intact -or !$sameWindow -or $restored -ne 1 -or !$secondOk -or $logins -lt 2 -or !$connected) {throw 'Cancellation was not preserved'}
             $report.verified=$true
             $report.windowUnchanged = $main -eq [MainWindow]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', '沐木远控')
           } finally {
