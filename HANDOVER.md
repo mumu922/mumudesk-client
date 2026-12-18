@@ -12,7 +12,7 @@
 
 **2026-12-18 文件窗口实测**　[Windows #25 原包双向传输](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302) 的脚本提交为 `afc6be151`。两个 Windows Server 2022 任务各自隔离外联，在本机回环打开真实文件窗口，分别点击上传和下载。源和目标使用不同的临时目录。两个方向各 4 份文件全部落盘，长度与预先计算的 SHA-256 一致，包含空文件、25 字节中文嵌套文件、2,097,189 字节随机数据和 524,301 字节零数据。空目录均已创建，残留 .download 数量均为 0。[上传报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17194504386) 与 [下载报告](https://github.com/mumu922/mumudesk-client/actions/runs/50225773302/artifacts/17195392477) 已校验归档摘要并保存至 #25 下载目录下的 file-upload、file-download。
 
-**接续位置**　继续用 #25 原包验证断线与恢复，不重复编译。真实双机与外设验收、Lux 隔离联调仍缺授权环境和明确接收渠道，遇到阻塞先记下实际证据，继续可独立验证的项目。禁止连接生产，录像跳过，HDR 仅预览。
+**接续位置**　[Windows #26](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529) 已按 `4ddbbcbf9` 手动触发，关闭发布。用此构建的原包复测四组断线，停服后锁住源文件和暂存文件的已传前缀，独立句柄读取必须报 Win32 33。恢复后核对文件 ID、原句柄长度、SHA-256、原窗口和暂存清理。真实双机与外设验收、Lux 隔离联调仍缺授权环境和明确接收渠道。禁止连接生产，录像跳过，HDR 仅预览。
 
 **2026-12-18 画面与服务复测**　[两种显示模式](https://github.com/mumu922/mumudesk-client/actions/runs/50190981244) 使用脚本提交 `50c11ce87` 和 #25 原包，两个 Windows Server 2022 任务分别在本机回环。停止服务后监听关闭，重新启动后服务进程 ID 改变，白名单、验证方式、批准方式和直连配置均回读一致。固定测试密码仍能建立桌面连接。系统重启到登录屏幕和跨机无人值守仍待验。
 

@@ -23,7 +23,7 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: mumudesk-windows-x86_64
-          run-id: 50151286914
+          run-id: 50243989529
           github-token: ${{ github.token }}
           path: release
       - shell: pwsh
@@ -205,6 +205,20 @@ jobs:
               Write-Host "Geometry stopped bytes=$offset metadataSize=$($meta.size)"
               if ($offset -le 0 -or $offset -ge $size -or (Test-Path -LiteralPath $target) -or $meta.size -ne $size -or $meta.modified -ne $mtime) {throw 'Invalid partial transfer'}
               if (Get-NetTCPConnection -LocalPort 21118 -State Established -ErrorAction SilentlyContinue) {throw 'Connection still established'}
+              $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+              $sourceProbe = [IO.File]::Open($src,'Open','Read',$sharing)
+              $sourceProbe.Lock(0,$offset)
+              $probe.Lock(0,$offset)
+              foreach ($path in $src,$part) {
+                $control = [IO.File]::Open($path,'Open','Read',$sharing)
+                try {
+                  [void]$control.ReadByte()
+                  throw 'Prefix was readable'
+                } catch [System.IO.IOException] {
+                  if (($_.Exception.GetBaseException().HResult -band 65535) -ne 33) { throw }
+                } finally { $control.Dispose() }
+              }
+              Write-Host "Geometry locked source and staging prefixes bytes=$offset"
             } finally { Start-Service -Name MuMuDesk }
             $trace=@()
             $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -221,15 +235,17 @@ jobs:
             } until ((Test-Path -LiteralPath $target) -or (Get-Date) -gt $until)
             if (!(Test-Path -LiteralPath $target)) {throw 'No automatic completion after service restart'}
             $sameFile = (Get-TestFileIdentity $target) -eq $identity
+            $probe.Unlock(0,$offset)
             $final=(Get-FileHash -LiteralPath $target).Hash
             $sameWindow = [MainWindow]::Viewer([int[]](Get-Process -Name MuMuDesk).Id) -eq $h
             $clean = !(Test-Path -LiteralPath $part) -and !(Test-Path -LiteralPath "$target.digest")
             Write-Host "Geometry sameFile=$sameFile heldLength=$($probe.Length) hash=$($hash -eq $final) clean=$clean sameWindow=$sameWindow"
-            @{direction=$env:DIRECTION;offset=$offset;finalLength=$probe.Length;sourceHash=$hash;finalHash=$final;sameFile=$sameFile;clean=$clean;sameWindow=$sameWindow} | ConvertTo-Json | Set-Content test-evidence/transfer.json
+            @{direction=$env:DIRECTION;offset=$offset;lockedPrefix=$offset;finalLength=$probe.Length;sourceHash=$hash;finalHash=$final;sameFile=$sameFile;clean=$clean;sameWindow=$sameWindow} | ConvertTo-Json | Set-Content test-evidence/transfer.json
             if (!$sameFile -or !$sameWindow -or $probe.Length -ne $size -or !$clean -or $hash -ne $final) {throw 'Resume evidence incomplete'}
             $report.verified=$true
             $report.windowUnchanged = $main -eq [MainWindow]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', '沐木远控')
           } finally {
+            if ($sourceProbe) { $sourceProbe.Dispose() }
             if ($probe) { $probe.Dispose() }
             $events = foreach ($entry in (Get-ChildItem -LiteralPath $logs -Recurse -File -Filter '*.log' | Select-String -Pattern 'Connection closed|Reset by the peer|restore read_job|restore write_job|peer info supported_encoding|send files, is remote|[Rr]econnect|10061|10054|Broken pipe|Access is denied|[Tt]imeout|[Rr]efused|[Cc]onnection reset')) {
               $msg=$entry.Line
