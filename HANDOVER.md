@@ -1,5 +1,9 @@
 # 沐木远控 Windows 交接
 
+**2026-12-18 画面与服务复测**　[两种显示模式](https://github.com/mumu922/mumudesk-client/actions/runs/50190981244) 使用脚本提交 `50c11ce87` 和 #25 原包，两个 Windows Server 2022 任务分别在本机回环。停止服务后监听关闭，重新启动后服务进程 ID 改变，白名单、验证方式、批准方式和直连配置均回读一致。固定测试密码仍能建立桌面连接。系统重启到登录屏幕和跨机无人值守仍待验。
+
+**实际画面**　源桌面 1024×768，查看器 717×630。核对源窗口可见、与查看器不重叠、采样点归属和已保存的显示模式后，固定同一个 96×96 区域，每 8 像素采样。粉、绿、粉三次均命中 144/144 点，反色 0 点。[原始比例报告](https://github.com/mumu922/mumudesk-client/actions/runs/50190981244/artifacts/17179247201) 和 [自适应报告](https://github.com/mumu922/mumudesk-client/actions/runs/50190981244/artifacts/17179047452) 已核验归档 SHA-256。此前[固定窗口对照](https://github.com/mumu922/mumudesk-client/actions/runs/50184482333) 的原始比例未检出左侧色块。此次左右左移动时全窗粉色点数分别为 2152、2763、2763，未证明视口按原路返回，早期未检出的原因仍需双机验证。自适应三次均为 975。隔离运行时 `src/common.rs:730` 的 NAT 测试访问 21116 被防火墙拒绝，错误码 10013，发生在桌面连接之前。测试工作流已移除，未改 Windows 运行代码。
+
 **当前交付**　[Windows #25](https://github.com/mumu922/mumudesk-client/actions/runs/50151286914) 使用 `ce13dd38c`，构建和独立安装验收成功，发布跳过。运行 47 分 24 秒，恢复 16 个原生依赖包。Windows 2022 上 base 文件测试 22 项通过、3 项忽略、1 项过滤，应用定向 39 项和 Flutter 定向 85 项通过。#24 由 #25 取代。录像跳过，HDR 限于只读预览。
 
 [安装版和便携版 #25](https://github.com/mumu922/mumudesk-client/actions/runs/50151286914/artifacts/17165526516) 为同一未签名启动程序，保留各自文件名。两个 EXE 分别核验 SHA-256 均为 `97519fa83da7c8ef5a28f5a7b1f17748e7495755c7539515defb850b48e0000c`。[离线安装报告](https://github.com/mumu922/mumudesk-client/actions/runs/50151286914/artifacts/17165551615) 12 项通过，在线注册未测试。
