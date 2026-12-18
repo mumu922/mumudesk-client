@@ -25,6 +25,12 @@
 | 密码库 | POST `ab/vault/get`、`ab/vault` | [同步实现](flutter/lib/models/mumudesk_password_sync.dart) 独立解锁。空库 `revision, vault` 均为 null。写入携带原 revision 及密文库 `version=1, salt, check, entries`。回读新版本，旧版本冲突 409。跨账号不可见，移除地址簿设备同时清密文。不得记录解锁口令和明文密码。 |
 | 个人与管理 | POST `account/profile`、`account/password`，GET `account/invite_codes`。管理员 GET/POST `admin/users`、`admin/invite_codes`，GET `admin/devices` | 管理员 POST `admin/users/{id}/{status,password,admin}`、`admin/invite_codes/{code}/disable`，DELETE `admin/invite_codes/{code}`。验普通用户被拒、账号禁用后旧会话失效。 |
 
+### 同账号设备入簿
+
+1. 在两台隔离 Windows 上用同一个普通测试账号登录，保持地址簿为空。对照 Web 和[账号页设备列表](flutter/lib/desktop/mumudesk/mumudesk_account_devices.dart)。Windows 仅列出本机和地址簿以外的设备，按 ID 区分，上次上报时间取 last_seen（Unix 秒）。即便 UUID 相同也要保留不同 ID。
+2. 选择「加入地址簿」，取消后另一会话仍应读到空簿。再次选择并保存，检查 If-Match 和回执 ETag。在另一会话刷新地址簿，确认设备只出现一次，原窗口的候选列表已去重。测试见[账号窗口用例](flutter/test/account_password_login_test.dart)。
+3. 网络故障时手动刷新，检查候选列表显示读取失败，已登录账号和原地址簿保留。切换账号后再返回旧请求的结果，检查旧设备没有出现。远控在线状态和能否建立连接要分别验收。
+
 ## 注册、中转与缺口
 
 | 组件 | 需 Lux 确认 |
