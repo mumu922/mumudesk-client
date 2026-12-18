@@ -1,5 +1,7 @@
 # 沐木远控 Windows 交接
 
+**#27 剪贴板卡点**　[开关同步对照](https://github.com/mumu922/mumudesk-client/actions/runs/50292368037)使用 `7208c6f92`。开启同步后客户端出现 41 次 clipboard updated，主机 0 次，写入失败 1 次，读取失败相关日志 42 条，最后标记仍为 2，图片不可用。关闭同步下两次占用重试保留原图。当前在定位 Windows 同机回环重复写入，尚未通过跨机验收。
+
 **当前交付**　[Windows #27](https://github.com/mumu922/mumudesk-client/actions/runs/50278979618) 对应 `5566891ac`，包含账号设备入簿。四个作业成功，发布跳过，五个作业检查注解均为零。文件测试通过 22 项、忽略 3 项、过滤 1 项，应用定向通过 39 项，Flutter 定向通过 89 项。[独立安装](https://github.com/mumu922/mumudesk-client/actions/runs/50278979618/artifacts/17221558236)在 win22 20261213.394.1 通过 12 项，未测在线注册。
 
 [安装版与便携版 #27](https://github.com/mumu922/mumudesk-client/actions/runs/50278979618/artifacts/17220574182) 已存入下载目录 MuMuDesk-1.0.0-x64-5566891ac，已核验归档及随包清单。两个未签名 EXE 各 26,793,984 字节，SHA-256 均为 `50cba8596c5b4a3bd318f7fe6cfc8e7d34e9c58127a87cbf70fc8f08ae3c3ad1`。
