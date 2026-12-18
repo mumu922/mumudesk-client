@@ -274,6 +274,13 @@ jobs:
               $report.rendered = $transitions -eq 3
               @{appCommit='4ddbbcbf9';view=$env:VIEW_MODE;leftRightLeft=$probeCounts;viewerWidth=$w;viewerHeight=$height;sampleX=$x;sampleY=$y;sampleSize=96;step=8;measurements=$measurements} | ConvertTo-Json -Depth 4 | Set-Content test-evidence/render.json
               $shots=@()
+              function Save-DialogRegion([string]$step) {
+                $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size)
+                $area=[Drawing.Rectangle]::new([int]($w/2)-175,[int]($height/2)-84,350,191)
+                $crop=$bitmap.Clone($area,$bitmap.PixelFormat)
+                try {$crop.Save((Join-Path (Resolve-Path test-evidence) "$step.png"),[Drawing.Imaging.ImageFormat]::Png)} finally {$crop.Dispose()}
+                Write-Host "Geometry step=$step seq=$([MainWindow]::GetClipboardSequenceNumber()) image=$([Windows.Forms.Clipboard]::ContainsImage()) focus=$([MainWindow]::GetForegroundWindow() -eq $h)"
+              }
               foreach ($pink in $true,$false) {
                 $form.BackColor=if($pink){[Drawing.Color]::FromArgb(240,20,211)}else{[Drawing.Color]::FromArgb(12,220,42)}
                 $form.Refresh()
@@ -305,6 +312,8 @@ jobs:
                 if ($groups.Count -lt 2) { throw 'Screenshot choices not found' }
                 $cx=$rect.Left+$groups[0].x
                 $cy=$rect.Top+[int](($groups[0].y+$groups[-1].y)/2)
+                Write-Host "Geometry blocked=$blocked click=$cx,$cy"
+                Save-DialogRegion "before-$blocked"
                 $point=([long]$cy -shl 32) -bor $cx
                 if ([MainWindow]::GetAncestor([MainWindow]::WindowFromPoint($point),2) -ne $h) {throw 'Copy button obscured'}
                 [Windows.Forms.Cursor]::Position=[Drawing.Point]::new($cx,$cy)
@@ -328,6 +337,7 @@ jobs:
                   Write-Host 'Geometry clipboard unchanged and source now blue'
                 }
                 }
+                Save-DialogRegion 'after'
                 $shot=[Windows.Forms.Clipboard]::GetImage()
                 if(!$shot -or [MainWindow]::GetClipboardSequenceNumber() -eq $seq){throw 'No fresh clipboard image'}
                 try {
