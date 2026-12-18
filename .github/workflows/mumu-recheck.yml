@@ -23,7 +23,7 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: mumudesk-windows-x86_64
-          run-id: 50243989529
+          run-id: 50278979618
           github-token: ${{ github.token }}
           path: release
       - shell: pwsh
@@ -66,6 +66,21 @@ jobs:
             public static int Writer() {GetWindowThreadProcessId(GetClipboardOwner(),out int pid); return pid;}
             [DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr h);
             [DllImport("user32.dll")] public static extern bool CloseClipboard();
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
+            [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint fmt);
+            [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr h);
+            [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
+            public static string Marker() {
+              uint fmt=RegisterClipboardFormat("dyn.com.rustdesk.owner");
+              if (!OpenClipboard(IntPtr.Zero)) return "busy";
+              try {
+                var data=GetClipboardData(fmt);
+                if (data==IntPtr.Zero) return "missing";
+                var ptr=GlobalLock(data);
+                if (ptr==IntPtr.Zero) return "unreadable";
+                try {return Marshal.ReadByte(ptr).ToString();} finally { GlobalUnlock(data); }
+              } finally {CloseClipboard();}
+            }
             [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint data,UIntPtr info);
             [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
             [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
@@ -277,7 +292,7 @@ jobs:
                 $transitions++
               }
               $report.rendered = $transitions -eq 3
-              @{appCommit='4ddbbcbf9';view=$env:VIEW_MODE;leftRightLeft=$probeCounts;viewerWidth=$w;viewerHeight=$height;sampleX=$x;sampleY=$y;sampleSize=96;step=8;measurements=$measurements} | ConvertTo-Json -Depth 4 | Set-Content test-evidence/render.json
+              @{appCommit='5566891ac';view=$env:VIEW_MODE;leftRightLeft=$probeCounts;viewerWidth=$w;viewerHeight=$height;sampleX=$x;sampleY=$y;sampleSize=96;step=8;measurements=$measurements} | ConvertTo-Json -Depth 4 | Set-Content test-evidence/render.json
               $shots=@()
               function Save-DialogRegion([string]$step) {
                 Write-Host "Geometry step=$step seq=$([MainWindow]::GetClipboardSequenceNumber()) image=$([Windows.Forms.Clipboard]::ContainsImage()) focus=$([MainWindow]::GetForegroundWindow() -eq $h)"
@@ -319,7 +334,13 @@ jobs:
                 if ([MainWindow]::GetAncestor([MainWindow]::WindowFromPoint($point),2) -ne $h) {throw 'Copy button obscured'}
                 [Windows.Forms.Cursor]::Position=[Drawing.Point]::new($cx,$cy)
                 Start-Sleep -Milliseconds 300
-                if ($blocked -and ![MainWindow]::OpenClipboard($form.Handle)) {throw 'Unable to hold clipboard'}
+                if ($blocked) {
+                  $limit=(Get-Date).AddSeconds(3)
+                  while (![MainWindow]::OpenClipboard($form.Handle)) {
+                    if ((Get-Date) -gt $limit) {throw 'Unable to hold clipboard'}
+                    Start-Sleep -Milliseconds 15
+                  }
+                }
                 $seq=[MainWindow]::GetClipboardSequenceNumber()
                 try {
                 [MainWindow]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
@@ -344,7 +365,7 @@ jobs:
                   Start-Sleep -Milliseconds 150
                   $writer=[MainWindow]::Writer()
                   $owner=if ($writer -gt 0){(Get-Process -Id $writer -ErrorAction SilentlyContinue).ProcessName}else{'none'}
-                  "$([MainWindow]::GetClipboardSequenceNumber())/$owner"
+                  "$([MainWindow]::GetClipboardSequenceNumber())/$owner/$([MainWindow]::Marker())"
                 }
                 Write-Host "Geometry sync=$env:CLIPBOARD_SYNC writers=$($samples -join ',')"
                 $shot=[Windows.Forms.Clipboard]::GetImage()
