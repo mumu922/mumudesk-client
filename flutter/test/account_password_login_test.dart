@@ -29,6 +29,9 @@ class _Binding extends Fake implements RustdeskImpl {
   final registrationRequests = <Map<String, dynamic>>[];
   (int, String)? registrationError;
   Map<String, dynamic>? addressBook;
+  Future<String?>? accountDevices;
+  @override
+  Future<String> mainGetMyId({dynamic hint}) async => '123456';
   int bookReadStatus = 200;
   String? localAccount;
   int session = 0;
@@ -160,6 +163,11 @@ class _Binding extends Fake implements RustdeskImpl {
       required String header,
       dynamic hint}) async {
     final path = Uri.parse(url).path;
+    if (path == '/api/console/devices') {
+      expectSync(method, 'get');
+      expectSync(jsonDecode(header)['Authorization'], 'Bearer active/$localAccount/$session');
+      return;
+    }
     if (path == '/api/ab') {
       addressBook = jsonDecode(jsonDecode(body!)['data']);
       return;
@@ -179,6 +187,7 @@ class _Binding extends Fake implements RustdeskImpl {
   @override
   Future<String?> mainGetHttpStatus({required String url, dynamic hint}) async {
     final path = Uri.parse(url).path;
+    if (path == '/api/console/devices') return await accountDevices;
     if (path == '/api/ab/personal' ||
         (path.endsWith('/get') && bookReadStatus != 200)) {
       return jsonEncode({
@@ -417,6 +426,79 @@ void main() {
     await tester.tap(find.text('开启加密同步'));
     await tester.pumpAndSettle();
     expect(find.text('登录状态已改变，请关闭后重新打开'), findsOneWidget);
+  }, skip: !isWindows);
+
+  testWidgets('Account devices exclude this PC and saved IDs and require confirmation',
+      (tester) async {
+    binding.localAccount = 'tester';
+    final peers = gFFI.abModel.peersModel;
+    final previous = peers.peers;
+    peers.peers = [Peer.fromJson({'id': 'device01', 'alias': '书房电脑'})];
+    gFFI.userModel.userName.value = 'tester';
+    addTearDown(() {
+      peers.peers = previous;
+      binding.localAccount = null;
+      binding.accountDevices = null;
+      gFFI.userModel.userName.value = '';
+    });
+    binding.accountDevices = Future.value(jsonEncode({
+      'status_code': 200,
+      'headers': {'content-type': 'application/json'},
+      'body': jsonEncode({'devices': [
+        {'id': '123456', 'uuid': 'same'},
+        {'id': 'device01'},
+        {'id': 'device02', 'hostname': '客厅', 'uuid': 'same', 'last_seen': 1234567890},
+      ]}),
+    }));
+    await tester.pumpWidget(MaterialApp(theme: mumuThemeData(),
+        home: const Scaffold(body: MuMuDeskAccountPage())));
+    await tester.pumpAndSettle();
+    expect(find.text('客厅 · device02'), findsOneWidget);
+    final add = find.text('加入地址簿');
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(find.text('device02'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(peers.peers.single.id, 'device01');
+    binding.accountDevices = Future.value(null);
+    await tester.tap(find.byTooltip('刷新账号设备'));
+    await tester.pumpAndSettle();
+    expect(find.text('客厅 · device02'), findsNothing);
+    expect(find.text('无法获取账号设备，请刷新重试'), findsOneWidget);
+    expect(gFFI.userModel.isLogin, isTrue);
+  }, skip: !isWindows);
+
+  testWidgets('A late device response stays with the previous account',
+      (tester) async {
+    final delayed = Completer<String?>();
+    binding.localAccount = 'first';
+    binding.accountDevices = delayed.future;
+    gFFI.userModel.userName.value = 'first';
+    addTearDown(() {
+      binding.localAccount = null;
+      binding.accountDevices = null;
+      gFFI.userModel.userName.value = '';
+    });
+    String response(String id) => jsonEncode({
+          'status_code': 200,
+          'headers': {'content-type': 'application/json'},
+          'body': jsonEncode({'devices': [{'id': id}]}),
+        });
+    await tester.pumpWidget(MaterialApp(theme: mumuThemeData(),
+        home: const Scaffold(body: MuMuDeskAccountPage())));
+    await tester.pumpAndSettle();
+    expect(find.text('正在读取设备…'), findsOneWidget);
+    binding.localAccount = 'second';
+    binding.accountDevices = Future.value(response('secondPC'));
+    gFFI.userModel.userName.value = 'second';
+    await tester.pump();
+    delayed.complete(response('firstPC'));
+    await tester.pumpAndSettle();
+    expect(find.text('secondPC'), findsOneWidget);
+    expect(find.text('firstPC'), findsNothing);
+    expect(find.text('上次上报 未知'), findsOneWidget);
   }, skip: !isWindows);
 
   for (final editing in [false, true]) {

@@ -17,6 +17,7 @@ import 'package:flutter_hbb/utils/http_service.dart' as http;
 import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
 import 'package:get/get.dart';
 
+import 'mumudesk_account_devices.dart';
 import 'mumudesk_connect.dart';
 import 'mumudesk_groups.dart';
 import 'mumudesk_nav.dart';
@@ -1485,7 +1486,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                               borderRadius: BorderRadius.circular(99),
                             ),
                             child: Text(
-                              '${gFFI.abModel.peersModel.peers.length} 台',
+                              '地址簿 ${gFFI.abModel.peersModel.peers.length} 台',
                               style: muMuText(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w700,
@@ -1548,6 +1549,8 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   ),
           ),
         const SizedBox(height: 15),
+        if (isWindows && MuMuDeskCredential.currentAccount != null)
+          MuMuAccountDevices(onAdd: (id) => _showDeviceDialog(null, id)),
         AnimatedBuilder(
           animation: gFFI.abModel.peersModel,
           builder: (context, _) {
@@ -2118,7 +2121,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     );
   }
 
-  Future<void> _showDeviceDialog([Peer? peer]) async {
+  Future<void> _showDeviceDialog([Peer? peer, String? suggestedId]) async {
     final editing = peer != null;
     final account = MuMuDeskCredential.currentAccount;
     final token = bind.mainGetLocalOption(key: 'access_token');
@@ -2126,7 +2129,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
         account == MuMuDeskCredential.currentAccount &&
         token == bind.mainGetLocalOption(key: 'access_token');
     final errorKey = GlobalKey();
-    var idText = peer?.id ?? '';
+    var idText = peer?.id ?? suggestedId ?? '';
     var aliasText = peer?.alias ?? '';
     var password = '';
     var clearPassword = false;
