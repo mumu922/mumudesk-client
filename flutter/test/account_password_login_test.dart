@@ -29,6 +29,7 @@ class _Binding extends Fake implements RustdeskImpl {
   final registrationRequests = <Map<String, dynamic>>[];
   (int, String)? registrationError;
   Map<String, dynamic>? addressBook;
+  String? bookTag;
   Future<String?>? accountDevices;
   @override
   Future<String> mainGetMyId({dynamic hint}) async => '123456';
@@ -169,6 +170,10 @@ class _Binding extends Fake implements RustdeskImpl {
       return;
     }
     if (path == '/api/ab') {
+      if (bookTag != null) {
+        expectSync(jsonDecode(header)['If-Match'], bookTag);
+        bookTag = '"updated"';
+      }
       addressBook = jsonDecode(jsonDecode(body!)['data']);
       return;
     }
@@ -194,6 +199,15 @@ class _Binding extends Fake implements RustdeskImpl {
         'body': '{}',
         'headers': {},
         'status_code': path == '/api/ab/personal' ? 404 : bookReadStatus,
+      });
+    }
+    if (bookTag != null && (path == '/api/ab/get' || path == '/api/ab')) {
+      return jsonEncode({
+        'body': jsonEncode(path == '/api/ab'
+            ? {'ok': true}
+            : addressBook == null ? null : {'data': jsonEncode(addressBook)}),
+        'headers': {'content-type': 'application/json', 'etag': bookTag},
+        'status_code': 200,
       });
     }
     if (path.startsWith('/api/ab')) {
@@ -468,6 +482,45 @@ void main() {
     expect(find.text('客厅 · device02'), findsNothing);
     expect(find.text('无法获取账号设备，请刷新重试'), findsOneWidget);
     expect(gFFI.userModel.isLogin, isTrue);
+  }, skip: !isWindows);
+
+  testWidgets('Saving an account device moves it to the address book',
+      (tester) async {
+    final previous = desktopType;
+    desktopType = DesktopType.main;
+    binding.localAccount = 'tester';
+    binding.addressBook = null;
+    binding.bookTag = '"empty"';
+    gFFI.userModel.userName.value = 'tester';
+    addTearDown(() async {
+      binding.localAccount = null;
+      binding.accountDevices = null;
+      binding.bookTag = null;
+      gFFI.userModel.userName.value = '';
+      desktopType = previous;
+      await gFFI.abModel.reset();
+    });
+    binding.accountDevices = Future.value(jsonEncode({
+      'status_code': 200,
+      'headers': {'content-type': 'application/json'},
+      'body': jsonEncode({'devices': [{'id': 'secondPC'}]}),
+    }));
+    expect(await gFFI.abModel.refreshForLogin(), isTrue);
+    await tester.pumpWidget(MaterialApp(theme: mumuThemeData(),
+        home: const Scaffold(body: MuMuDeskAccountPage())));
+    await tester.pumpAndSettle();
+    final add = find.text('加入地址簿');
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(binding.addressBook, isNull);
+    await tester.tap(find.text('保存设备'));
+    await tester.pumpAndSettle();
+    expect(binding.addressBook?['peers'], [{'id': 'secondPC', 'alias': ''}]);
+    expect(add, findsNothing);
+    expect(find.text('地址簿 1 台'), findsOneWidget);
+    expect(await gFFI.abModel.refreshForLogin(), isTrue);
+    expect(gFFI.abModel.currentAbPeers.single.id, 'secondPC');
   }, skip: !isWindows);
 
   testWidgets('A late device response stays with the previous account',
