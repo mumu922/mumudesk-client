@@ -2,7 +2,6 @@ use hbb_common::{
     anyhow::bail,
     config::{Config, RELAY_PORT},
     futures::future::join_all,
-    log,
     socket_client::connect_tcp,
     ResultType,
 };
@@ -45,11 +44,11 @@ fn valid_address(endpoint: &str, local: bool) -> bool {
         && !ip.is_link_local()
         && !ip.is_multicast()
         && !ip.is_broadcast()
-        && (local || !ip.is_private())
+        && ip.is_private() == local
 }
 
 async fn fetch() -> ResultType<Vec<Node>> {
-    let response = crate::hbbs_http::create_mumudesk_account_client()?
+    let mut response = crate::hbbs_http::create_mumudesk_account_client()?
         .get(format!("{API}/api/relay/nodes"))
         .timeout(Duration::from_millis(1600))
         .send()
@@ -58,20 +57,18 @@ async fn fetch() -> ResultType<Vec<Node>> {
     if response.content_length().unwrap_or(0) > 16384 {
         bail!("Relay directory too large");
     }
-    let raw = response.bytes().await?;
-    if raw.len() > 16384 {
-        bail!("Relay directory too large");
+    let mut raw = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if raw.len() + chunk.len() > 16384 {
+            bail!("Relay directory too large");
+        }
+        raw.extend_from_slice(&chunk);
     }
     let entries: Directory = serde_json::from_slice(&raw)?;
     Ok(entries.nodes)
 }
 
 async fn directory() -> Vec<Node> {
-    let shared = Config::get_option("allow-mumudesk-shared-relay") == "Y";
-    let mut nodes = vec![Node {
-        endpoint: primary(),
-        shared: false,
-    }];
     let cached = DIRECTORY
         .lock()
         .unwrap()
@@ -97,17 +94,41 @@ async fn directory() -> Vec<Node> {
             list
         }
     };
-    let local =
-        matches!(nodes[0].endpoint.parse(), Ok(SocketAddr::V4(addr)) if addr.ip().is_private());
-    for node in list {
-        if nodes.len() == 6 {
-            break;
-        }
-        if (!node.shared || shared)
-            && valid_address(&node.endpoint, local)
-            && !nodes.iter().any(|n| n.endpoint == node.endpoint)
-        {
-            nodes.push(node);
+    candidates(
+        primary(),
+        list,
+        option_env!("MUMUDESK_SECONDARY_RELAY"),
+        Config::get_option("allow-mumudesk-shared-relay") == "Y",
+    )
+}
+
+fn candidates(primary: String, list: Vec<Node>, backup: Option<&str>, shared: bool) -> Vec<Node> {
+    let local = matches!(primary.parse(), Ok(SocketAddr::V4(addr)) if addr.ip().is_private());
+    let mut nodes = vec![Node {
+        endpoint: primary,
+        shared: false,
+    }];
+    // Prefer the current official endpoint. The packaged fallback also works
+    // on first launch if the directory is unreachable.
+    if let Some(endpoint) = list
+        .iter()
+        .filter(|n| !n.shared)
+        .map(|n| n.endpoint.as_str())
+        .chain(backup.map(str::trim))
+        .find(|ep| *ep != nodes[0].endpoint && valid_address(ep, local))
+    {
+        nodes.push(Node {
+            endpoint: endpoint.to_owned(),
+            shared: false,
+        });
+    }
+    if shared {
+        for node in list.into_iter().filter(|n| n.shared).take(4) {
+            if valid_address(&node.endpoint, local)
+                && !nodes.iter().any(|n| n.endpoint == node.endpoint)
+            {
+                nodes.push(node);
+            }
         }
     }
     nodes
@@ -123,26 +144,37 @@ pub(crate) async fn ranked() -> Vec<String> {
     if nodes.len() == 1 {
         return vec![primary()];
     }
-    let mut tests = join_all(nodes.into_iter().map(|node| async move {
-        let started = Instant::now();
-        let elapsed = connect_tcp(node.endpoint.as_str(), 1100)
-            .await
-            .ok()
-            .map(|_| started.elapsed());
-        (node, elapsed)
-    }))
+    let mut tests = join_all(
+        nodes
+            .into_iter()
+            .enumerate()
+            .map(|(index, node)| async move {
+                let started = Instant::now();
+                let elapsed = connect_tcp(node.endpoint.as_str(), 1100)
+                    .await
+                    .ok()
+                    .map(|_| started.elapsed());
+                (index, node, elapsed)
+            }),
+    )
     .await;
     // Failed TCP probes go last, but a transient loss cannot disable the only route.
-    tests.sort_by_key(|(node, time)| (time.is_none(), time.unwrap_or(Duration::MAX), node.shared));
-    for (i, (node, time)) in tests.iter().enumerate() {
-        log::trace!(
-            "Relay rank={} shared={} tcp_us={:?}",
-            i,
-            node.shared,
-            time.map(|t| t.as_micros())
-        );
-    }
-    tests.into_iter().map(|(node, _)| node.endpoint).collect()
+    tests.sort_by_key(|(_, node, time)| {
+        (time.is_none(), time.unwrap_or(Duration::MAX), node.shared)
+    });
+    hbb_common::throttled_log!(
+        Duration::from_secs(30),
+        info,
+        "MuMuDesk relay preference (directory index, shared, TCP us): {:?}",
+        tests
+            .iter()
+            .map(|(i, n, t)| (*i, n.shared, t.map(|v| v.as_micros())))
+            .collect::<Vec<_>>()
+    );
+    tests
+        .into_iter()
+        .map(|(_, node, _)| node.endpoint)
+        .collect()
 }
 
 #[cfg(test)]
@@ -150,9 +182,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mumudesk_fallback_keeps_official_and_opt_in_routes_separate() {
+        let first = "192.168.64.1:36117";
+        let backup = "192.168.64.1:36217";
+        let node = |port, shared| Node {
+            endpoint: format!("192.168.64.1:{port}"),
+            shared,
+        };
+        let list = vec![node(36317, true), node(36117, false), node(36417, false)];
+        let routes = |input, opt_in| {
+            candidates(first.into(), input, Some(backup), opt_in)
+                .into_iter()
+                .map(|n| n.endpoint)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(routes(vec![], false), [first, backup]);
+        assert_eq!(routes(list.clone(), false), [first, "192.168.64.1:36417"]);
+        assert_eq!(
+            routes(list, true),
+            [first, "192.168.64.1:36417", "192.168.64.1:36317"]
+        );
+    }
+
+    #[test]
     fn mumudesk_directory_restricts_relay_destinations() {
         assert!(valid_address("1.1.1.1:21117", false));
         assert!(valid_address("192.168.64.1:32117", true));
+        assert!(!valid_address("1.1.1.1:21117", true));
         for address in [
             "127.0.0.1:21117",
             "192.168.1.1:21117",

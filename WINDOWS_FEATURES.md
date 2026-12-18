@@ -45,9 +45,12 @@
 | 账号登录 | 已实现 | `desktop/mumudesk/mumudesk_account.dart`、`models/user_model.dart` | 登录、二次验证、登出和过期 |
 | 注册 | 已实现 | 同一账号页面和仓库内 `web/backend/mumudesk/api.py` | 发码、邀请码、注册和限流，部署及真实邮件待验 |
 | 设备在线状态 | 已实现 | `desktop/mumudesk/mumudesk_account.dart`、`desktop/mumudesk/mumudesk_home_page.dart` | 批量查询、心跳、上线及离线变化 |
-| 修改本机 ID | 已实现 | `mumudesk/device_id.rs`、`common/widgets/dialog.dart` | 服务端拒绝、断网、超时、IPC 回读、重复提交和首页一致性 |
-| 连接记录 | 已实现 | `desktop/mumudesk/mumudesk_history.dart`、`mumudesk/history/store.rs` | 本机成功会话方向、类型、时间、时长、断开、清除 |
+| 修改本机 ID | Windows 有入口，隔离 hbbs 1.1.16 返回不支持 | `mumudesk/device_id.rs`、`common/widgets/dialog.dart` | 需 Lux 提供支持 RegisterPk 改名的版本后复核服务回读与首页一致性 |
+| 连接记录 | 本机历史与可选单次上传 | `desktop/mumudesk/mumudesk_history.dart`、`mumudesk/history/store.rs`、`web/backend/mumudesk/connections.py` | 本机方向、类型、时间、时长。网页只收手动确认的已结束记录，隐藏网络地址，按账号去重，清除与本机互相独立 |
 | 权限管理 | 已实现 | `desktop/mumudesk/mumudesk_settings.dart`、`server/connection.rs` | 模式和单项开关、会话内撤销、只读限制 |
 | 强制中转开关 | 已实现 | `desktop/mumudesk/mumudesk_relay_switch.dart`、`ui_session_interface.rs` | 地址簿与会话同一设备偏好，取消和确认重连 |
+| 双中转与共享 | 目录、自报流量与 TCP 测速已接入 | `mumudesk/relay.rs`、`client/mumudesk_relay.rs`、`web/backend/relay_meter.py` | 共享需双方选择。试验已验证节点停服后新连接换节点，共享入口双向字节数及撤回。持续桌面切换仍待验 |
+| 加密与账号隔离 | 按 ID 连接校验签名和会话加密 | `client.rs`、`server.rs`、`ui_session_interface.rs` | 账号令牌只用于控制台，直接 IP 没有同等的身份保障 |
+| 增量更新 | 签名清单、分块复用、空闲安装入口 | `mumudesk/update.rs`、`desktop/mumudesk/mumudesk_update.dart`、`web/backend/prepare_windows_update.py` | 需发布端配置签名。真实原生桥重组历史包且复查命中缓存，未验证活动会话内直接安装 |
 | 打洞优先 | 已实现 | `mumudesk.rs`、`client.rs` | 全新配置 TCP、UDP、IPv6 优先，直连失败回退，代理和显式中转例外 |
 | 被控鼠标开关 | 已实现 | `models/model.dart`、`common/widgets/toolbar.dart`、`client.rs` | 默认隐藏，检查只看模式、显式显示和多屏跟随 |

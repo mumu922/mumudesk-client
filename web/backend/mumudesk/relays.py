@@ -50,7 +50,7 @@ class RelayRegistry:
         with closing(self.api._db()) as conn:
             rows = conn.execute(
                 "SELECT n.endpoint FROM relay_nodes n JOIN users u ON n.owner_id=u.id"
-                " WHERE u.status=1 AND n.status='approved' AND n.last_report>=?"
+                " WHERE u.status=1 AND n.status='approved' AND n.hbbr_reachable=1 AND n.last_report>=?"
                 " ORDER BY n.last_report DESC, n.id LIMIT 4", (db.now_ts() - 90,)
             )
             for row in rows:
@@ -74,7 +74,7 @@ class RelayRegistry:
         with closing(self.api._db()) as conn:
             user = self.api._require_admin(conn, req) if admin else self.api._auth(conn, req)
             rows = conn.execute(
-                "SELECT id,label,endpoint,status,transferred,last_report,created_at FROM relay_nodes"
+                "SELECT id,label,endpoint,status,transferred,last_report,hbbr_reachable,created_at FROM relay_nodes"
                 + ("" if admin else " WHERE owner_id=?") + " ORDER BY id DESC",
                 () if admin else (user["id"],),
             )
@@ -116,14 +116,18 @@ class RelayRegistry:
             ).fetchone()
             if not row or not token or not hmac.compare_digest(security.token_hash(token), row[0]):
                 raise ApiError(401, "节点凭证无效")
-            total = self.api._json(req).get("transferred")
+            body = self.api._json(req)
+            total = body.get("transferred")
+            reachable = body.get("hbbr_reachable")
+            if reachable is not None and type(reachable) is not bool:
+                raise ApiError(400, "中转端口检测结果必须是布尔值")
             if type(total) is not int or not 0 <= total < 2**63:
                 raise ApiError(400, "流量计数必须是非负整数字节")
             # Reports carry a persistent absolute meter. Retries cannot double count.
             updated = conn.execute(
-                "UPDATE relay_nodes SET transferred=?,last_report=?"
+                "UPDATE relay_nodes SET transferred=?,last_report=?,hbbr_reachable=?"
                 " WHERE id=? AND transferred<=? AND status!='withdrawn'",
-                (total, db.now_ts(), node, total),
+                (total, db.now_ts(), reachable, node, total),
             ).rowcount
             if not updated:
                 raise ApiError(409, "累计流量回退或节点已经撤回")

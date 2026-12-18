@@ -423,6 +423,28 @@ async function main() {
     await page.click('.modal-close');
     await page.waitFor("!document.querySelector('.modal-scrim')", 'modal closed');
 
+    await page.click('a.nav-item[href="/connections"]');
+    await page.waitFor("document.querySelector('.connection-pane .empty-state')", 'empty web history');
+    const imported = await page.evaluate(`(async () => {
+      const records = [true, false, null].map((direct, i) => ({
+        key: String(i + 1).repeat(32), tail: ['7665','3445',''][i], direct,
+        started: Date.now() - (i * 86400000 + 3600000), seconds: 60 * (i + 1),
+        incoming: i === 2, kind: ['desktop','file','terminal'][i],
+      }));
+      const r = await fetch('/api/console/connections', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + localStorage.getItem('mumudesk_console_token') },
+        body: JSON.stringify({ records }) });
+      return r.ok && (await r.json()).records.length === 3;
+    })()`);
+    check(imported, '上传的三条连接记录可由同一账号读取');
+    await page.clickByText('刷新', 'button');
+    await page.waitFor("document.querySelectorAll('.connection-list tbody tr').length === 3", 'three connections');
+    check((await page.textOf('.connection-output')).includes('未知 1 次'), '未报告的线路不计入直连或中转');
+    await page.waitFor("!document.querySelector('#toasts .toast')", 'device refresh notices have expired');
+    await page.screenshot('connections-desktop.png');
+    await page.typeInto('.connection-filters input', '3445');
+    check((await page.textOf('.connection-list')).includes('文件传输') &&
+      !(await page.textOf('.connection-list')).includes('远程桌面'), '按设备尾号过滤记录');
     await page.click('a.nav-item[href="/relays"]');
     await page.waitFor("document.querySelector('.relay-pane .card')", 'relay page');
     await page.clickByText('贡献节点');
@@ -433,6 +455,7 @@ async function main() {
     await page.click('.modal-close');
     await page.waitFor("document.querySelector('.relay-pane').textContent.includes('待审核')", 'pending relay');
     check(!await page.evaluate("document.querySelector('.relay-pane').textContent.includes('已核准')"), '待审核中转不会显示为已核准');
+    check(await page.evaluate("document.querySelector('.relay-pane').textContent.includes('未检测')"), '没有本机端口上报时中转显示未检测');
     await page.waitFor("!document.querySelector('#toasts .toast')", 'previous notices have expired');
     await page.screenshot('relay-pending.png');
     await page.clickByText('撤回', '.relay-pane button');
@@ -659,6 +682,11 @@ async function main() {
     await page.waitFor("document.querySelectorAll('.device-card').length === 2", 'mobile dashboard devices', 15000);
     await page.screenshot('20-mobile-dashboard.png');
     await page.assertNoOverflow('移动端 我的设备');
+
+    await page.navigate(`${BASE}/connections`);
+    await page.waitFor("document.querySelectorAll('.connection-list tbody tr').length === 3", 'mobile history');
+    await page.assertNoOverflow('移动端 连接记录');
+    await page.screenshot('connections-mobile.png');
 
     await page.navigate(`${BASE}/ab`);
     await page.waitFor("document.querySelectorAll('.peer-card').length === 1", 'mobile ab peer');

@@ -6,6 +6,12 @@
 
 ### 本轮新增的联调项
 
+- 客户端包可配置 `MUMUDESK_SECONDARY_RELAY`，值为第二个官方 IPv4 地址和端口。内置主节点始终保留，第二个官方节点优先采用 HTTPS 目录，在目录不可用时采用打包参数。未配置时，目录故障期间只有内置主节点。隔离客户端只接纳私网测试节点，生产包拒绝私网目录项。不要在测试构建中使用生产地址。
+- Windows 会话连接不再将账号 Bearer 附加到打洞、申请中转或保活消息。普通账号登录使用 HTTPS，远控认证独立进行。切换控制权时要求加密信令，旧 hbbs 不满足时须明确拒绝。Lux 须单独核对是否存在依赖旧账号令牌的定制授权逻辑。
+- 新增 `GET /api/console/connections`、同路径 POST 与 DELETE，均需账号授权。POST 提交 `records` 数组，限 1 至 200 条。每条仅允许 32 位十六进制记录编号 key、设备末四位或空串 tail、类型 kind、被控布尔值 incoming、可空布尔值 direct、开始时间 started（毫秒）、已结束时长 seconds。每账号按编号去重保留最近 200 条，响应回读记录。DELETE 仅清空当前账号的网页副本，未在客户端开启自动上报。代理需放行 `/connections` 单页路由，后端启动创建 `connection_history` 表。客户端本机历史按 Windows 用户保留，上传前须核对记录归属。
+
+共享中转升级须同时更新账号后端与计量程序。启动时 init_db 为旧 relay_nodes 表补充可空的 hbbr_reachable。计量程序每 20 秒探测同机 hbbr 数据端口，上报布尔值 hbbr_reachable 与累计 transferred。无探测结果的旧上报仍可记账，节点退出目录。只有已核准、账号启用、最近 90 秒上报且 TCP 可达的共享节点可供选择。控制台区分未检测、上报过期、可连接和连接失败。该值来自节点本机，公网连通和加密配对仍由客户端核实。客户端目录缓存最长 30 秒。
+
 1. 隔离环境通过 MUMUDESK_OFFICIAL_RELAYS 填入最多两个逗号分隔的 IPv4:端口，GET /api/relay/nodes 返回 nodes 数组，每项含 endpoint、shared。客户端保留内置首选地址，目录缓存 30 秒。Lux 需验证两端目录一致、hbbs 允许指定中继、各 hbbr 接受同一测试公钥。分开记录直连、强制中转、首节点停服重连和会话中途断开。生产腾讯与华为节点由 Lux 另行联调。
 2. 贡献者在 /api/console/relays 登记、撤回，管理员在 /api/admin/relays 审批或暂停。只向节点维护者提供一次性显示的上报凭证。用环境变量 MUMUDESK_REPORT_TOKEN 注入 [计量进程](web/backend/relay_meter.py)，配置 --bind、--port、--hbbr-port、--console、--node、--state。仅公开计量入口，限制后端 hbbr 端口，禁止使用回环管理口。上报 POST /api/relay/nodes/{id}/usage 采用累计 transferred 字节，计量文件须持久化。审批通过且 90 秒内上报才进目录，客户端默认关闭共享。自报下行量不能用于结算，仍缺独立审计、滥用限流和每会话流量归属。撤回不强制切断已有 TCP 连接。
 3. 更新需离线 Ed25519 签名。构建配置 MUMUDESK_UPDATE_PUBLIC_KEY 和递增 MUMUDESK_BUILD_NUMBER。用 [制包工具](web/backend/prepare_windows_update.py) 传入新包、--previous 旧包、--key 离线密钥路径、--build 新构建号、--output 发布目录。仅将公开清单和分块部署到 MUMUDESK_UPDATE_DIR。核对 /api/updates/windows/manifest.json 和分块路由。测试夹具用历史 #26 至 #27 包重组，完整 26793984 字节，差量 18394109 字节。活动会话只允许准备更新，实际空闲安装、签名密钥轮换与回退恢复仍需联调。请勿将私钥放入源码、站点或客户端。
@@ -38,6 +44,8 @@
 3. 网络故障时手动刷新，检查候选列表显示读取失败，已登录账号和原地址簿保留。切换账号后再返回旧请求的结果，检查旧设备没有出现。远控在线状态和能否建立连接要分别验收。
 
 ## 注册、中转与缺口
+
+**自定义 ID 阻塞待 Lux**。本机 RustDesk Server OSS 1.1.16 的 `src/rendezvous_server.rs` TCP RegisterPk 分支固定返回 NOT_SUPPORT。用合成新旧 ID 和临时 UUID 向本地测试端口发出改名请求，响应体为 `82 01 02 08 06`，结果 6，设备表 ID 集合不变。Windows 的 check_id 将其映射为 server_not_support。需由 Lux 提供支持改名并校验设备所有权的 hbbs 版本或实现，对重复 ID、错误设备、限频和成功后的旧 ID 失效分别给出回执。不要把登录账号改名或本机备注当作远控 ID 改名。
 
 | 组件 | 需 Lux 确认 |
 | --- | --- |

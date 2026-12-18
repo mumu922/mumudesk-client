@@ -2076,7 +2076,13 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
         handler.input_sender.write().unwrap().take();
         *current = Some(sender.clone());
     }
-    let token = crate::get_local_option("access_token");
+    // MuMuDesk's account bearer is scoped to the HTTPS console. OSS hbbs
+    // forwards RequestRelay to the other peer, including its token field.
+    let token = if crate::mumudesk::is_windows_client() {
+        String::new()
+    } else {
+        crate::get_local_option("access_token")
+    };
     let key = crate::get_key(false).await;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if handler.is_port_forward() {

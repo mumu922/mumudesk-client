@@ -129,6 +129,8 @@ class Api:
         ]
         from .relays import RelayRegistry
         self.routes.extend(RelayRegistry(self).routes())
+        from .connections import ConnectionHistory
+        self.routes.extend(ConnectionHistory(self).routes())
 
     # ------------------------------------------------------------------ plumbing
 

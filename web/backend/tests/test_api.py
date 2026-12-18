@@ -654,12 +654,34 @@ class ApiFlowTest(unittest.TestCase):
         for n, expected in [(22, 200), (22, 200), (21, 409)]:
             self.assertEqual(call("POST", usage, {"transferred": n}, node["report_token"])[0], expected)
         self.assertEqual(call("GET", path, token=owner)[1]["nodes"][0]["transferred"], 22)
-        self.assertEqual(call("GET", "/api/relay/nodes")[1]["nodes"],
-                         [{"endpoint": item["endpoint"], "shared": True}])
+        self.assertEqual(call("GET", "/api/relay/nodes")[1]["nodes"], [])
+        for reachable in (True, False, True):
+            report = {"transferred": 22, "hbbr_reachable": reachable}
+            self.assertEqual(call("POST", usage, report, node["report_token"])[0], 200)
+            self.assertEqual(call("GET", "/api/relay/nodes")[1]["nodes"],
+                             [{"endpoint": item["endpoint"], "shared": True}] if reachable else [])
         self.assertEqual(call("DELETE", f"{path}/{node['id']}", token=admin)[0], 404)
         self.assertEqual(call("DELETE", f"{path}/{node['id']}", token=owner)[0], 200)
         self.assertEqual(call("GET", "/api/relay/nodes")[1]["nodes"], [])
         self.assertEqual(call("POST", usage, {"transferred": 23}, node["report_token"])[0], 401)
+
+    def test_13_connection_history_is_explicit_deduplicated_and_account_scoped(self):
+        call, admin = self.srv.call, self.login_admin()
+        credentials = {"email": "historytester@qq.com", "password": secrets.token_urlsafe(16)}
+        self.assertEqual(call("POST", "/api/admin/users", credentials, admin)[0], 201)
+        login = {"username": credentials["email"], "password": credentials["password"]}
+        owner = call("POST", "/api/login", login)[1]["access_token"]
+        path = "/api/console/connections"
+        entry = {"key": "a" * 32, "tail": "8921", "kind": "desktop", "incoming": True,
+                 "direct": None, "started": db.now_ts() * 1000, "seconds": 23}
+        for _ in range(2):
+            self.assertEqual(call("POST", path, {"records": [entry]}, owner)[0], 200)
+        for extra in ({"peer": "192.168.1.1"}, {"seconds": None}, {"direct": 1}):
+            self.assertEqual(call("POST", path, {"records": [dict(entry, **extra)]}, owner)[0], 400)
+        self.assertEqual(call("GET", path, token=admin)[1]["records"], [])
+        self.assertEqual(call("GET", path, token=owner)[1]["records"], [entry])
+        self.assertEqual(call("DELETE", path, token=owner)[0], 200)
+        self.assertEqual(call("GET", path, token=owner)[1]["records"], [])
 
 
 class PasswordAndTurnstileTest(unittest.TestCase):

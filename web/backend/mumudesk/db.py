@@ -80,6 +80,14 @@ CREATE TABLE IF NOT EXISTS devices (
 CREATE INDEX IF NOT EXISTS idx_devices_id ON devices(id);
 CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen);
 
+CREATE TABLE IF NOT EXISTS connection_history (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  record_id TEXT NOT NULL,
+  started INTEGER NOT NULL,
+  payload TEXT NOT NULL,
+  PRIMARY KEY(user_id, record_id)
+);
+
 CREATE TABLE IF NOT EXISTS relay_nodes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -89,6 +97,7 @@ CREATE TABLE IF NOT EXISTS relay_nodes (
   report_hash TEXT NOT NULL,
   transferred INTEGER NOT NULL DEFAULT 0,
   last_report INTEGER,
+  hbbr_reachable INTEGER,
   created_at INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_relay_endpoint ON relay_nodes(endpoint)
@@ -152,6 +161,8 @@ def init_db(db_path: str, *, wal: bool = True) -> None:
             except sqlite3.Error:
                 pass
         conn.executescript(SCHEMA_SQL)
+        if not any(col["name"] == "hbbr_reachable" for col in conn.execute("PRAGMA table_info(relay_nodes)")):
+            conn.execute("ALTER TABLE relay_nodes ADD COLUMN hbbr_reachable INTEGER")
         row = conn.execute(
             "SELECT value FROM schema_meta WHERE key = 'schema_version'"
         ).fetchone()

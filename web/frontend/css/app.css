@@ -939,6 +939,20 @@ select.input {
 .device-tools[hidden] { display: none; }
 .relay-pane td { overflow-wrap: anywhere; }
 .relay-pane .table-wrap { overflow-x: auto; }
+.connection-filters { display: grid; grid-template-columns: repeat(3, minmax(120px, 1fr)) 2fr; gap: 10px; margin-bottom: 18px; }
+.connection-filters .input { min-width: 0; }
+.connection-bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.connection-day { display: grid; justify-items: center; gap: 7px; color: var(--ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.connection-day strong { color: var(--ink); }
+.connection-track { display: flex; align-items: flex-end; background: #eef3fb; width: min(38px, 76%); height: 86px; border-radius: 6px; }
+.connection-track > div { width: 100%; border-radius: 6px; background: linear-gradient(#40a7e2, #245fd3); }
+.connection-list { margin-top: 18px; overflow: auto; }
+.connection-route { display: inline-block; color: #535d70; background: #f0f2f6; padding: 2px 9px; border-radius: 6px; font-size: 12px; }
+.connection-route.route-true { background: #e1f6ed; color: #096849; }
+.connection-route.route-false { background: #e9f0ff; color: #234fad; }
+@media (max-width: 880px) {
+  .connection-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 .drawer-scrim {
   display: none;

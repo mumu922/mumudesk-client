@@ -1917,7 +1917,7 @@ mod tests {
     #[cfg(all(windows, feature = "flutter"))]
     #[tokio::test]
     async fn mumudesk_rejects_cross_server_targets_and_previously_reported_relays() {
-        use crate::mumudesk::{check_peer_id, relay_server, NAME, SERVER};
+        use crate::mumudesk::{check_peer_id, relay_server, NAME, PRIMARY_RELAY, SERVER};
         use hbb_common::config::APP_NAME;
 
         let host: std::net::SocketAddr = "127.0.0.1:21116".parse().unwrap();
@@ -1942,18 +1942,22 @@ mod tests {
         let rendezvous = crate::get_rendezvous_server(0).await;
         let offer = mediator.get_relay_server(foreign.to_owned());
         let fallback = relay_server(foreign.to_owned());
+        let qualified = |address: &str, port| match address.split_once(':') {
+            Some(_) => address.to_owned(),
+            None => format!("{address}:{port}"),
+        };
         let requests = [
-            allowed(SERVER),
-            allowed(&format!("{SERVER}:21117")),
+            allowed(PRIMARY_RELAY),
+            allowed(&qualified(PRIMARY_RELAY, 21117)),
             allowed(foreign),
-            allowed(&format!("{SERVER}:21118")),
+            allowed(&format!("{}:21118", PRIMARY_RELAY.split(':').next().unwrap())),
         ];
         let ids = ["123/r", "[::1]:21118", "123@public", "123?key=x", "123%40host"]
             .map(|id| check_peer_id(id).is_ok());
         *APP_NAME.write().unwrap() = old;
-        assert_eq!(rendezvous, (format!("{SERVER}:21116"), vec![], true));
-        assert_eq!(offer, SERVER);
-        assert_eq!(fallback, SERVER);
+        assert_eq!(rendezvous, (qualified(SERVER, 21116), vec![], true));
+        assert_eq!(offer, PRIMARY_RELAY);
+        assert_eq!(fallback, PRIMARY_RELAY);
         assert_eq!(requests, [true, true, false, false]);
         assert_eq!(ids, [true, true, false, false, false]);
     }

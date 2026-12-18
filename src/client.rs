@@ -918,7 +918,9 @@ impl Client {
                 }
             }
         }
-        if !exchanged && legacy_secure {
+        if !exchanged && crate::mumudesk::is_windows_client() && !switch_code.is_empty() {
+            secure_tcp_required(&mut socket, &key).await?;
+        } else if !exchanged && legacy_secure {
             secure_tcp(&mut socket, &key)
                 .await
                 .map_err(|e| anyhow!("Failed to secure tcp: {}", e))?;
@@ -1086,12 +1088,7 @@ impl Client {
                             break 'punch_attempts;
                         }
                     }
-                    Some(rendezvous_message::Union::RelayResponse(mut rr)) => {
-                        if crate::mumudesk::is_windows_client()
-                            && !crate::mumudesk::relay::approved(&rr.relay_server).await
-                        {
-                            rr.relay_server = crate::mumudesk::PRIMARY_RELAY.to_owned();
-                        }
+                    Some(rendezvous_message::Union::RelayResponse(rr)) => {
                         log::info!(
                             "relay requested from peer, time used: {:?}, relay_server: {}",
                             start.elapsed(),
@@ -1268,7 +1265,7 @@ impl Client {
                                 ).await?;
                                 return Ok((result, (feedback, rendezvous_server), false));
                             }
-                            Err(e) if typ == "WebRTC" => {
+                            Err(e) if typ == "WebRTC" && !crate::mumudesk::is_windows_client() => {
                                 // WebRTC won the race but identity/DTLS binding failed. Fall back
                                 // to a freshly-coordinated relay (request_relay negotiates a new
                                 // uuid, immune to the raced create_relay having consumed the
@@ -1898,7 +1895,9 @@ impl Client {
                 .await
                 .with_context(|| "Failed to connect to rendezvous server")?;
 
-            if !key.is_empty() && (!token.is_empty() || !switch_code.is_empty()) {
+            if crate::mumudesk::is_windows_client() && !switch_code.is_empty() {
+                secure_tcp_required(&mut socket, key).await?;
+            } else if !key.is_empty() && (!token.is_empty() || !switch_code.is_empty()) {
                 secure_tcp(&mut socket, key).await?;
             }
 
@@ -1952,6 +1951,13 @@ impl Client {
         ipv4: bool,
     ) -> ResultType<Stream> {
         crate::common::check_relay_uuid(&uuid)?;
+        // This UUID pairs only at the offered relay. On differing opt-ins,
+        // let the caller negotiate a fresh pair instead of substituting a host.
+        if crate::mumudesk::is_windows_client()
+            && !crate::mumudesk::relay::approved(&relay_server).await
+        {
+            bail!("Relay not approved for this session");
+        }
         // The proxy's address family does not constrain the relay target.
         let relay_server = check_port(relay_server, RELAY_PORT);
         let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server));

@@ -1,7 +1,10 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common.dart' show showToast;
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_hbb/utils/http_service.dart' as http;
+import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
 
 import 'mumudesk_theme.dart';
 
@@ -21,8 +24,8 @@ class _Entry {
   final String key;
   final String peer;
   final bool incoming;
-  final String kind;
-  final String route;
+  final String kindCode;
+  final bool? direct;
   final DateTime started;
   final int? seconds;
 
@@ -32,20 +35,28 @@ class _Entry {
       : key = data['key'] as String,
         peer = (data['peer'] as String).isEmpty ? '未知设备' : data['peer'],
         incoming = data['incoming'] as bool,
-        kind = _kinds[data['kind']] ?? '其他连接',
-        route = switch (data['direct']) {
-          true => '直连',
-          false => '中转',
-          _ => '',
-        },
+        kindCode = data['kind'] as String,
+        direct = data['direct'] as bool?,
         started = DateTime.fromMillisecondsSinceEpoch(data['started'] as int),
         seconds = data['seconds'] as int?;
 
   String get details => [
         if (incoming) '被控授权' else '主动连接',
-        kind,
-        if (route.isNotEmpty) route,
+        _kinds[kindCode] ?? '其他连接',
+        if (direct != null) direct! ? '直连' : '中转',
       ].join(' · ');
+
+  Map<String, dynamic> get summary => {
+        'key': key.split('-').last,
+        'tail': MuMuDeskCredential.supportsId(peer)
+            ? peer.substring(peer.length - 4)
+            : '',
+        'kind': kindCode,
+        'incoming': incoming,
+        'direct': direct,
+        'started': started.millisecondsSinceEpoch,
+        'seconds': seconds,
+      };
 
   String get duration {
     final value = seconds;
@@ -125,6 +136,77 @@ class _HistoryDialogState extends State<_HistoryDialog> {
     if (confirmed == true) await _refresh(remove: entry?.key ?? 'all');
   }
 
+  Future<void> _upload(List<_Entry> visible) async {
+    final login = MuMuDeskCredential.currentLogin;
+    final account = MuMuDeskCredential.currentAccount;
+    if (login == null || account == null) {
+      showToast('请先登录沐木账号');
+      return;
+    }
+    final records =
+        visible.where((e) => e.seconds != null).map((e) => e.summary).toList();
+    if (records.isEmpty) {
+      showToast('当前筛选中没有已结束的连接');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('上传筛选内的已结束记录？'),
+        content:
+            Text('将 ${records.length} 条记录上传至 ${account.split('/').last} 的网页控制台。'
+                '本机记录可能来自不同账号，请先核对筛选结果。\n\n'
+                '上传记录编号、设备 ID 末四位、时间、时长、方向、类型和线路。'
+                '控制台保留最近 200 条。删除本机记录不会删除网页副本。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('上传一次')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    bool current() =>
+        login == MuMuDeskCredential.currentLogin &&
+        account == MuMuDeskCredential.currentAccount;
+    try {
+      final server = Uri.parse(await bind.mainGetApiServer());
+      if (!mounted || !current() || server.scheme != 'https') {
+        throw const FormatException('登录或服务器已变化，请重新打开连接记录');
+      }
+      final response =
+          await http.post(server.resolve('/api/console/connections'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization':
+                    'Bearer ${bind.mainGetLocalOption(key: 'access_token')}',
+              },
+              body: jsonEncode({'records': records}));
+      if (!mounted || !current()) return;
+      if (response.statusCode != 200) {
+        _error =
+            response.statusCode == 404 ? '服务器尚未提供连接记录接口' : '控制台未确认上传，请刷新后重试';
+        return;
+      }
+      final saved =
+          jsonDecode(utf8.decode(response.bodyBytes))['records'] as List;
+      final keys = saved.map((e) => e['key']).toSet();
+      final count = records.where((e) => keys.contains(e['key'])).length;
+      showToast('控制台已确认保留 $count / ${records.length} 条记录');
+    } catch (_) {
+      _error = '无法确认网页记录，请检查登录状态和网络';
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final visible = _entries
@@ -147,6 +229,12 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                   child: Text('连接记录',
                       style: Theme.of(context).textTheme.titleLarge)),
               IconButton(
+                tooltip: '上传筛选内的已结束记录到网页控制台',
+                onPressed:
+                    _busy || visible.isEmpty ? null : () => _upload(visible),
+                icon: const Icon(Icons.cloud_upload_outlined),
+              ),
+              IconButton(
                 tooltip: '刷新记录',
                 onPressed: _busy ? null : _refresh,
                 icon: const Icon(Icons.refresh),
@@ -162,7 +250,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                 icon: const Icon(Icons.close),
               ),
             ]),
-            const Text('仅保留此 Windows 用户最近 200 次连接与授权。会话进行中或异常中断时可能没有结束时间。',
+            const Text('本机保留最近 200 次连接与授权。只有手动上传的已结束记录会出现在网页控制台。',
                 style: TextStyle(fontSize: 12)),
             const SizedBox(height: 10),
             TextField(

@@ -878,6 +878,7 @@ function buildSidebar(shell) {
   const user = session.user || {};
   const items = [
     { path: '/', label: '我的设备', icon: 'monitor', active: current === '/' || current === '/devices' },
+    { path: '/connections', label: '连接记录', icon: 'clock', active: current === '/connections' },
     { path: '/ab', label: '地址簿', icon: 'book', active: current === '/ab' },
     { path: '/relays', label: '共享中转', icon: 'globe', active: current === '/relays' },
     { path: '/account', label: '账户', icon: 'user', active: current === '/account' },
@@ -2235,6 +2236,98 @@ async function renderAdmin(root) {
   await loadPane();
 }
 
+async function renderConnections(root) {
+  document.title = '连接记录 · 沐木远控控制台';
+  const { content } = buildShell(root);
+  const refresh = h('button', { type: 'button', class: 'btn btn-outline btn-sm', onclick: () => load() },
+    icon('refresh', 15), '刷新');
+  const clear = h('button', { type: 'button', class: 'btn btn-outline btn-sm', disabled: true,
+    onclick: async () => {
+      if (!await confirmDialog({ title: '清空网页记录', message: '将删除这个账号的全部网页记录，包括筛选以外的记录。本机副本保留。',
+        confirmText: '清空', danger: true }) || !content.isConnected) return;
+      await load('DELETE');
+    } }, '清空网页记录');
+  const pane = h('div', { class: 'connection-pane' });
+  content.append(pageHead('连接记录', '仅显示 Windows 客户端手动上传的已结束记录，最多保留最近 200 条。', [refresh, clear]), pane);
+  const kinds = { desktop: '远程桌面', terminal: '远程终端', file: '文件传输', rdp: 'RDP', forward: '端口转发', camera: '远程摄像头' };
+  const select = (name, choices) => h('select', { class: 'input', 'aria-label': name },
+    choices.map(([value, label]) => h('option', { value }, label)));
+  const period = select('时间范围', [['0', '全部时间'], ['1', '近 24 小时'], ['7', '近 7 天'], ['30', '近 30 天']]);
+  const route = select('连接方式', [['', '全部线路'], ['true', '直连'], ['false', '中转'], ['null', '未知线路']]);
+  const kind = select('会话类型', [['', '全部类型'], ...Object.entries(kinds)]);
+  const query = h('input', { type: 'search', class: 'input', 'aria-label': '搜索尾号', placeholder: '搜索设备 ID 末四位', maxlength: 4 });
+  const filters = h('div', { class: 'connection-filters' }, period, route, kind, query);
+  const output = h('div', { class: 'connection-output' });
+  function duration(s) {
+    if (s < 60) return s + ' 秒';
+    if (s < 3600) return Math.floor(s / 60) + ' 分 ' + s % 60 + ' 秒';
+    return Math.floor(s / 3600) + ' 小时 ' + Math.floor(s / 60) % 60 + ' 分';
+  }
+  function draw(records) {
+    const now = new Date();
+    const from = period.value === '0' ? 0 : now.getTime() - Number(period.value) * 86400000;
+    const entries = records.filter((r) => r.started >= from &&
+      (!route.value || String(r.direct) === route.value) && (!kind.value || r.kind === kind.value) &&
+      r.tail.toLowerCase().includes(query.value.trim().toLowerCase()));
+    if (!entries.length) {
+      output.replaceChildren(h('div', { class: 'card empty-state' }, '没有符合筛选条件的记录'));
+      return;
+    }
+    const metric = (label, amount, note) => h('div', { class: 'card dashboard-metric' },
+      h('span', {}, label), h('strong', {}, amount), h('small', {}, note));
+    const direct = entries.filter((e) => e.direct === true).length;
+    const relay = entries.filter((e) => e.direct === false).length;
+    const outgoing = entries.filter((e) => !e.incoming).length;
+    const metrics = h('div', { class: 'device-overview' },
+      metric('连接次数', entries.length + ' 次', '主控 ' + outgoing + ' 次 · 被控 ' + (entries.length - outgoing) + ' 次'),
+      metric('累计连接时长', duration(entries.reduce((n, item) => n + item.seconds, 0)), '按每条记录的时长合计'),
+      metric('连接方式', '直连 ' + direct + ' 次', '中转 ' + relay + ' 次 · 未知 ' + (entries.length - relay - direct) + ' 次'));
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + i);
+      const next = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+      return { label: (day.getMonth() + 1) + '/' + day.getDate(),
+        count: entries.filter((r) => r.started >= day && r.started < next).length };
+    });
+    const peak = Math.max(1, ...days.map((d) => d.count));
+    const chart = sectionCard({ icon: 'clock', title: '近 7 日连接次数', subtitle: '按筛选结果和本地开始日期统计',
+      children: h('div', { class: 'connection-bars' }, days.map(({ label, count }) =>
+        h('div', { class: 'connection-day' }, h('strong', {}, String(count)),
+          h('div', { class: 'connection-track' }, h('div', { style: { height: (100 * count / peak) + '%' } })),
+          h('span', {}, label)))) });
+    const fields = ['开始时间', '设备尾号', '方向', '会话类型', '连接方式', '时长'];
+    const rows = entries.map((r) => {
+      const values = [fullTime(r.started / 1000), r.tail ? '•••• ' + r.tail : '已隐藏',
+        r.incoming ? '被控' : '主控', kinds[r.kind], r.direct == null ? '未知' : r.direct ? '直连' : '中转', duration(r.seconds)];
+      return h('tr', {}, values.map((v, i) => h('td', { 'data-label': fields[i] },
+        i === 4 ? h('span', { class: 'connection-route route-' + r.direct }, v) : v)));
+    });
+    output.replaceChildren(metrics, chart, h('div', { class: 'card connection-list' },
+      h('table', { class: 'data-table' }, h('thead', {}, h('tr', {}, fields.map((v) => h('th', {}, v)))), h('tbody', {}, rows))));
+  }
+  async function load(method = 'GET') {
+    if (refresh.disabled) return;
+    refresh.disabled = clear.disabled = true;
+    pane.replaceChildren(loadingBlock('正在读取连接记录…'));
+    try {
+      const { records } = await api(method, '/api/console/connections');
+      if (!pane.isConnected) return;
+      if (!Array.isArray(records)) throw new Error('无法确认连接记录');
+      if (!records.length) {
+        pane.replaceChildren(h('div', { class: 'card empty-state' },
+          h('h3', { class: 'empty-title' }, '暂无网页记录'),
+          h('p', { class: 'empty-text' }, '在 Windows 客户端打开「连接记录」，筛选后点击上传图标。')));
+        return;
+      }
+      clear.disabled = false;
+      pane.replaceChildren(filters, output);
+      filters.oninput = () => draw(records);
+      draw(records);
+    } catch (err) { pane.replaceChildren(errorBlock(errText(err), () => load())); }
+    finally { refresh.disabled = false; }
+  }
+  await load();
+}
+
 async function renderRelays(root) {
   document.title = '共享中转 · 沐木远控控制台';
   const { content } = buildShell(root);
@@ -2294,21 +2387,24 @@ async function renderRelays(root) {
   }
 
   function table(data, review) {
-    const fields = ['节点名称', '中转地址', '审批状态', '上次上报', '累计转发', '操作'];
+    const fields = ['节点名称', '中转地址', '审批状态', '本机中转端口', '上次上报', '累计转发', '操作'];
     const rows = data.nodes.map((node) => {
       const active = node.status === 'approved';
       const status = review ? (active ? 'paused' : 'approved') : 'withdrawn';
       const button = node.status === 'withdrawn' ? '—' : h('button', {
         class: 'btn btn-outline btn-xs', type: 'button', onclick: () => change(node, status),
       }, review ? (active ? '暂停' : '核准') : '撤回');
-      const values = [node.label, node.endpoint, labels[node.status] || '未知',
+      const health = node.status === 'withdrawn' || node.hbbr_reachable == null ? '未检测'
+        : data.server_time - node.last_report > 90 ? '上报过期'
+        : node.hbbr_reachable === 1 ? '可连接' : '连接失败';
+      const values = [node.label, node.endpoint, labels[node.status] || '未知', health,
         node.last_report ? fullTime(node.last_report) : '暂无上报',
         node.last_report ? Number(node.transferred).toLocaleString() + ' B' : '—', button];
       return h('tr', {}, values.map((v, i) => h('td', { 'data-label': fields[i] }, v)));
     });
     return sectionCard({
       icon: review ? 'shield' : 'globe', title: review ? '节点审核' : '我的贡献',
-      subtitle: '按节点上报的累计转发字节统计。上报时间仅代表最近一次采集。',
+      subtitle: '端口状态为本次刷新时节点自报的本机 TCP 检测结果。公网可用性需由客户端实测。',
       children: rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
         h('thead', {}, h('tr', {}, fields.map((v) => h('th', {}, v)))), h('tbody', {}, rows)))
         : h('p', { class: 'page-sub' }, review ? '暂无节点登记' : '还没有贡献节点'),
@@ -2343,6 +2439,7 @@ const ROUTES = {
   '/register': { render: renderRegister, public: true },
   '/': { render: renderDevices },
   '/devices': { render: renderDevices },
+  '/connections': { render: renderConnections },
   '/relays': { render: renderRelays },
   '/ab': { render: renderAddressBook },
   '/account': { render: renderAccount },

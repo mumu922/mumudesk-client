@@ -39,6 +39,7 @@ class _Binding extends Fake implements RustdeskImpl {
   final peerOptions = <(String, String), String>{};
   final reconnects = <bool>[];
   final history = <Map<String, dynamic>>[];
+  List? uploadedHistory;
 
   @override
   Future<String> mainGetCommon({required String key, dynamic hint}) async =>
@@ -164,6 +165,12 @@ class _Binding extends Fake implements RustdeskImpl {
       required String header,
       dynamic hint}) async {
     final path = Uri.parse(url).path;
+    if (path == '/api/console/connections') {
+      expectSync(method, 'post');
+      expectSync(jsonDecode(header)['Authorization'], 'Bearer active/$localAccount/$session');
+      uploadedHistory = jsonDecode(body!)['records'];
+      return;
+    }
     if (path == '/api/console/devices') {
       expectSync(method, 'get');
       expectSync(jsonDecode(header)['Authorization'], 'Bearer active/$localAccount/$session');
@@ -192,6 +199,13 @@ class _Binding extends Fake implements RustdeskImpl {
   @override
   Future<String?> mainGetHttpStatus({required String url, dynamic hint}) async {
     final path = Uri.parse(url).path;
+    if (path == '/api/console/connections') {
+      return jsonEncode({
+        'body': jsonEncode({'records': uploadedHistory}),
+        'headers': {},
+        'status_code': 200,
+      });
+    }
     if (path == '/api/console/devices') return await accountDevices;
     if (path == '/api/ab/personal' ||
         (path.endsWith('/get') && bookReadStatus != 200)) {
@@ -664,6 +678,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(binding.history, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('history import requires confirmation and excludes live sessions and addresses',
+      (tester) async {
+    if (!isWindows) return;
+    binding.localAccount = 'tester';
+    addTearDown(() {
+      binding.localAccount = null;
+      binding.history.clear();
+      binding.uploadedHistory = null;
+    });
+    for (final id in ['deviceABC', '192.168.1.2', 'livePeer']) {
+      binding.history.add({
+        'key': '0001700000000000-${const Uuid().v4().replaceAll('-', '')}',
+        'peer': id, 'kind': 'desktop', 'incoming': false, 'direct': null,
+        'started': 1700000000000, 'seconds': id == 'livePeer' ? null : 64,
+      });
+    }
+    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    showMuMuHistory(tester.element(find.byType(Scaffold)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.cloud_upload_outlined));
+    await tester.pumpAndSettle();
+    expect(binding.uploadedHistory, isNull);
+    await tester.tap(find.text('上传一次'));
+    await tester.pumpAndSettle();
+    expect(binding.uploadedHistory!.map((e) => e['tail']), ['eABC', '']);
+    expect(jsonEncode(binding.uploadedHistory), isNot(matches(r'deviceABC|192\.168|livePeer')));
   });
 
   testWidgets('MuMuDesk only switches relay and reconnects after confirmation',

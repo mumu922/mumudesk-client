@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import socket
 import ssl
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request
@@ -85,7 +86,12 @@ class RelayMeter:
 
     def report(self, total):
         headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"}
-        payload = json.dumps({"transferred": total}).encode()
+        try:
+            with socket.create_connection((self.host, self.hbbr_port), timeout=3):
+                reachable = True
+        except OSError:
+            reachable = False
+        payload = json.dumps({"transferred": total, "hbbr_reachable": reachable}).encode()
         with self.http.open(Request(self.url, data=payload, headers=headers), timeout=8) as response:
             result = json.load(response)
         if result.get("ok") is not True or result.get("transferred") != total:
