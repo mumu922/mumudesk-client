@@ -1,6 +1,10 @@
 # 沐木远控 Windows 交接
 
-**最新接续**　[Windows #27](https://github.com/mumu922/mumudesk-client/actions/runs/50278979618) 按 `5566891ac` 手动触发，发布关闭。桥接和窗口辅助程序已通过，打包及安装结果待回读。
+**当前交付**　[Windows #27](https://github.com/mumu922/mumudesk-client/actions/runs/50278979618) 对应 `5566891ac`，包含账号设备入簿。四个作业成功，发布跳过，五个作业检查注解均为零。文件测试通过 22 项、忽略 3 项、过滤 1 项，应用定向通过 39 项，Flutter 定向通过 89 项。[独立安装](https://github.com/mumu922/mumudesk-client/actions/runs/50278979618/artifacts/17221558236)在 win22 20261213.394.1 通过 12 项，未测在线注册。
+
+[安装版与便携版 #27](https://github.com/mumu922/mumudesk-client/actions/runs/50278979618/artifacts/17220574182) 已存入下载目录 MuMuDesk-1.0.0-x64-5566891ac，已核验归档及随包清单。两个未签名 EXE 各 26,793,984 字节，SHA-256 均为 `50cba8596c5b4a3bd318f7fe6cfc8e7d34e9c58127a87cbf70fc8f08ae3c3ad1`。
+
+**截图接续**　[#26 隔离回环](https://github.com/mumu922/mumudesk-client/actions/runs/50282993782)中启用 Ctrl+Alt+Shift+P，两次复制 1024×768 截图，粉色和绿色各命中 144/144 点。[占用后重试](https://github.com/mumu922/mumudesk-client/actions/runs/50285254463)关闭同步时，释放剪贴板前后将源图改蓝，重试保留原色，两组均通过。开启同步时剪贴板序列号 1.5 秒内从 302 增至 486，第二次无法取得锁。所有者窗口未返回进程，尚未确认写入来源。待用 #27 核对来源标记，双机防回传未验。
 
 **Lux 最新源码包**　下载目录 MuMuDesk-1.0.0-x64-5566891ac 下的 MuMuDesk-Lux-e065aeab3.zip 对应 `e065aeab3`，SHA-256 为 `75d22ccacb093c80f9315333875696fdb43cd91661f18e1d6b857aa78c340114`。含 Web 控制台、后端、协议和账号设备相关源码与用例，74 个文件，联调单 29 处相对链接有效。解压后后端 15 项及 Chrome 32 项检查两次均通过，每次生成 26 张截图。回环服务记录的两次 WinError 10054 均发生在 Python 读取请求行时，未进入业务处理。Lux 私有接收渠道待确认，未外发、未部署，未访问生产或发送真实邮件。
 
@@ -18,7 +22,7 @@
 
 [脚本 473b98c9b](https://github.com/mumu922/mumudesk-client/actions/runs/50260053603) 单独验证无同名目标的 4,294,967,296 和 4,294,967,297 字节断点。上传和下载四组均显示“续传位置已达到 4 GiB，请从头传输。”每组仅恢复一次，暂存文件 ID 和长度保持不变，摘要保留，无目标文件。临时工作流已移除。以上结果仅覆盖 Windows #26 单机回环，未测试旧端互传。
 
-**当前交付**　[Windows #26](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529) 构建提交 `4ddbbcbf9`，手动触发，发布跳过。逐项回读五个作业的 GitHub 检查注解均为 0。Windows 2022 上 base 文件测试通过 22 项、忽略 3 项、过滤 1 项，应用定向通过 39 项，Flutter 定向通过 86 项。[独立安装检查](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529/artifacts/17206641055) 12 项通过，未接生产，未测试在线注册。
+**上轮交付**　[Windows #26](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529) 构建提交 `4ddbbcbf9`，手动触发，发布跳过。逐项回读五个作业的 GitHub 检查注解均为 0。Windows 2022 上 base 文件测试通过 22 项、忽略 3 项、过滤 1 项，应用定向通过 39 项，Flutter 定向通过 86 项。[独立安装检查](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529/artifacts/17206641055) 12 项通过，未接生产，未测试在线注册。
 
 [安装版和便携版 #26](https://github.com/mumu922/mumudesk-client/actions/runs/50243989529/artifacts/17206072784) 各 26,789,376 字节，未签名。已核验归档摘要和两个 EXE，文件 SHA-256 均为 `cd42a74ffd1dddbf58e7f830d911d303a1e7a63d7c82529983a1423a3e222c5f`。安装包和报告保存在下载目录 MuMuDesk-1.0.0-x64-4ddbbcbf9。
 
