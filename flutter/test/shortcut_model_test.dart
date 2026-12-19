@@ -373,7 +373,7 @@ void main() {
   });
 
   test('fresh Chat shortcut sends through its outgoing session', () async {
-    final binding = _ChatBinding();
+    final binding = _ToolbarBinding();
     platformFFI.setBindingForTesting(binding);
     final chat = session.chatModel;
     addTearDown(() {
@@ -396,6 +396,20 @@ void main() {
     expect(chat.opened, [MessageKey(session.id, ChatModel.clientModeID)]);
     expect(
         chat.messages.keys, [MessageKey(session.id, ChatModel.clientModeID)]);
+    if (isWindows) {
+      session.closed = true;
+      chat.send(ChatMessage(
+          text: 'after close', user: chat.me, createdAt: DateTime.now()));
+      expect(chat.messages.values.single.chatMessages, hasLength(1));
+      session.closed = false;
+      chat.resetClientMode();
+      expect(chat.messages, isEmpty);
+      chat.changeCurrentKey(MessageKey('another-peer', ChatModel.clientModeID));
+      chat.send(ChatMessage(
+          text: 'wrong tab', user: chat.me, createdAt: DateTime.now()));
+      expect(binding.sent, hasLength(1));
+      expect(binding.cmSent, isEmpty);
+    }
   });
 
   test('a removed menu action cannot run its cached callback', () async {

@@ -328,7 +328,10 @@ class _LocalDeviceCard extends StatelessWidget {
         final rawId = model.serverId.text.trim();
         final idText = rawId.isEmpty ? '正在获取…' : rawId;
         final host = model.host;
-        final available = !isWindows || (host.responding && !host.stopped);
+        final installed = isWindows && bind.mainIsInstalled();
+        final available = !isWindows ||
+            (host.responding && !host.stopped &&
+                (!installed || host.service == 'running'));
         final approve = isWindows ? host.options[kOptionApproveMode] : model.approveMode;
         final method = isWindows
             ? host.options[kOptionVerificationMethod] : model.verificationMethod;
@@ -339,7 +342,11 @@ class _LocalDeviceCard extends StatelessWidget {
         final canCopyPassword = showOneTime && passwordValue.isNotEmpty && passwordValue != '-';
         if (!available) {
           passwordLabel = '连接验证';
-          passwordValue = host.stopped ? '已停用远程连接' : '等待本机服务响应';
+          passwordValue = host.stopped
+              ? '已停用远程连接'
+              : installed && host.needsStart
+                  ? '请先启动本机服务'
+                  : '等待本机服务响应';
         } else if (approve == 'click') {
           passwordLabel = '连接确认';
           passwordValue = '由你在弹窗中确认';
@@ -431,7 +438,7 @@ class _LocalDeviceCard extends StatelessWidget {
                               Obx(() {
                                 final optionStopped = svcStopped.value;
                                 final stopped = isWindows
-                                    ? host.stopped || (bind.mainIsInstalled() && host.needsStart)
+                                    ? host.stopped || (installed && host.needsStart)
                                     : optionStopped;
                                 final visual = _serviceVisual(stopped);
                                 return Row(

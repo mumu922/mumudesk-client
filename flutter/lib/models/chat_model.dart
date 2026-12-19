@@ -105,6 +105,19 @@ class ChatModel with ChangeNotifier {
 
   MessageKey get currentKey => _currentKey;
 
+  bool get canSendToCurrentChat {
+    if (!isWindows || appName != 'MuMuDesk') return true;
+    final session = parent.target;
+    if (session == null || _currentKey.peerId.isEmpty) return false;
+    if (_currentKey.isOut) {
+      return !session.closed && session.id == _currentKey.peerId;
+    }
+    return session.serverModel.clients.any((client) =>
+        client.id == _currentKey.connId &&
+        client.peerId == _currentKey.peerId &&
+        !client.disconnected);
+  }
+
   bool get isShowCMSidePage => _isShowCMSidePage;
 
   void setOverlayState(BlockableOverlayState blockableOverlayState) {
@@ -138,6 +151,7 @@ class ChatModel with ChangeNotifier {
         }
 
         if (isEnterPressed && !isShiftPressed) {
+          if (!canSendToCurrentChat) return KeyEventResult.handled;
           final ChatMessage message = ChatMessage(
             text: textController.text,
             user: me,
@@ -493,7 +507,7 @@ class ChatModel with ChangeNotifier {
 
   send(ChatMessage message) {
     String trimmedText = message.text.trim();
-    if (trimmedText.isEmpty) {
+    if (trimmedText.isEmpty || !canSendToCurrentChat) {
       return;
     }
     message.text = trimmedText;
@@ -561,6 +575,15 @@ class ChatModel with ChangeNotifier {
   }
 
   resetClientMode() {
+    if (isWindows && appName == 'MuMuDesk') {
+      _messages.removeWhere((key, _) => key.isOut);
+      if (latestReceivedKey?.isOut == true) latestReceivedKey = null;
+      if (_currentKey.isOut) {
+        _currentKey = MessageKey('', -2);
+        textController.clear();
+      }
+      return;
+    }
     _messages[clientModeID]?.clear();
   }
 

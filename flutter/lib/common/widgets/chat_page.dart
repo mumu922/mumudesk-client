@@ -102,7 +102,7 @@ class ChatPage extends StatelessWidget implements PageShape {
                     messages: chatModel
                             .messages[chatModel.currentKey]?.chatMessages ??
                         [],
-                    readOnly: readOnly,
+                    readOnly: readOnly || !chatModel.canSendToCurrentChat,
                     inputOptions: InputOptions(
                       focusNode: chatModel.inputNode,
                       textController: chatModel.textController,
