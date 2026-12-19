@@ -860,6 +860,8 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         displaySettings:
             bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) != 'Y',
       ));
+      toolbarItems.add(_MumuGameModeButton(id: widget.id, ffi: widget.ffi));
+      toolbarItems.add(_MumuGamepadButton(id: widget.id, ffi: widget.ffi));
     }
     toolbarItems
         .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
@@ -2636,6 +2638,41 @@ class _ResolutionsMenuState extends State<_ResolutionsMenu> {
   }
 }
 
+class _MumuGameModeButton extends StatelessWidget {
+  final String id;
+  final FFI ffi;
+  const _MumuGameModeButton({required this.id, required this.ffi});
+
+  @override
+  Widget build(BuildContext context) => _IconMenuButton(
+        icon: const Icon(Icons.sports_esports_rounded, color: Colors.white),
+        tooltip: '游戏模式',
+        color: const Color(0xff7f4bb4),
+        hoverColor: const Color(0xff9b63cf),
+        onPressed: () => showDialog<void>(
+          context: context,
+          builder: (_) => MuMuGameModePanel(id: id, ffi: ffi),
+        ),
+      );
+}
+
+class _MumuGamepadButton extends StatelessWidget {
+  final String id;
+  final FFI ffi;
+  const _MumuGamepadButton({required this.id, required this.ffi});
+
+  @override
+  Widget build(BuildContext context) => _IconMenuButton(
+        icon: const Icon(Icons.gamepad_rounded, color: Colors.white),
+        tooltip: '手柄设置',
+        color: const Color(0xff2b8a78),
+        hoverColor: const Color(0xff43aa95),
+        onPressed: ffi.ffiModel.viewOnly
+            ? null
+            : () => showGameControls(ffi, onScreen: false),
+      );
+}
+
 class _KeyboardMenu extends StatelessWidget {
   final String id;
   final FFI ffi;
@@ -2677,15 +2714,6 @@ class _KeyboardMenu extends StatelessWidget {
               inputSource(),
               if (isWindows && appName == 'MuMuDesk' &&
                   ffi.connType == ConnType.defaultConn) ...[
-                MenuButton(
-                  ffi: ffi,
-                  child: Text(ffi.inputModel.game.controller == null
-                          ? '手柄设置'
-                          : ffi.inputModel.game.native ? '手柄 · Xbox' : '手柄 · 按键映射')
-                      .paddingOnly(left: 26.0),
-                  onPressed: ffiModel.viewOnly
-                      ? null : () => showGameControls(ffi, onScreen: false),
-                ),
                 MenuButton(
                   ffi: ffi,
                   child: Text(ffi.inputModel.game.visible.value

@@ -7,6 +7,8 @@ import '../../models/game_input.dart';
 import '../../models/model.dart';
 import '../../native/win32.dart' if (dart.library.html) '../../web/win32.dart';
 import '../../utils/game_keys.dart';
+import 'vigem_installer_stub.dart'
+    if (dart.library.io) 'vigem_installer_io.dart';
 
 String _keyName(String key) => gameKeyNames[key] ?? key;
 
@@ -58,6 +60,22 @@ Future<void> showGameControls(FFI ffi, {required bool onScreen}) async {
                           const Text('保留摇杆、扳机模拟量。需要被控端已有可用的 ViGEmBus 驱动。'),
                       value: passthrough,
                       onChanged: (v) => update(() => passthrough = v)),
+                if (!supported)
+                  Card(
+                    margin: const EdgeInsets.only(top: 8, bottom: 8),
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded, size: 20),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                            child: Text('被控端未检测到 ViGEmBus，手柄透传暂不可用')),
+                        TextButton(
+                            onPressed: installBundledViGEmBus,
+                            child: const Text('安装驱动')),
+                      ]),
+                    ),
+                  ),
                 Wrap(
                     spacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,

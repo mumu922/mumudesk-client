@@ -220,6 +220,17 @@ jobs:
           Copy-Item -LiteralPath ./mumudesk-drivers/printer_driver_adapter.dll -Destination ./mumudesk-dist/
           if (!(Test-Path ./mumudesk-dist/drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf -PathType Leaf)) { throw 'Printer driver INF missing' }
 
+      - name: Include verified ViGEmBus gamepad driver
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe'
+          $path = './mumudesk-dist/drivers/ViGEmBus_1.22.0_x64_x86_arm64.exe'
+          New-Item -ItemType Directory -Force (Split-Path -Parent $path) | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile $path
+          $sha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+          if ($sha -ne '89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A') { throw 'ViGEmBus SHA-256 mismatch' }
+          Get-AuthenticodeSignature -FilePath $path | Format-List Status,SignerCertificate
+
       - name: Package portable executable and installer
         run: |
           $resource = Get-ChildItem ./mumudesk-dist, ./flutter/build/windows -Filter Runner.res -Recurse | Select-Object -First 1

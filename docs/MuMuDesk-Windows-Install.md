@@ -1,0 +1,37 @@
+# 沐木远控 Windows 安装说明
+
+## 包内容
+
+正式安装包和便携包都把依赖放在同一包内。`drivers/ViGEmBus_1.22.0_x64_x86_arm64.exe` 是随包提供的官方 ViGEmBus 1.22.0 安装器，构建时校验 SHA-256 为 `89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A`。
+
+## 安装
+
+双击 `MuMuDesk-1.0.0-windows-x86_64-install.exe`，安装页勾选“安装 ViGEmBus 手柄驱动”即可随沐木远控一起安装。该选项会调用 Windows 已提升的安装流程，用户仍会看到 Windows 的授权提示，拒绝授权会保留沐木远控本体并显示真实失败原因。
+
+无人值守安装可以使用：
+
+```text
+MuMuDesk-1.0.0-windows-x86_64-install.exe --silent-install vigembus=1
+```
+
+该参数只选择驱动安装，不绕过 Windows 的系统授权策略。需要完全不安装驱动时省略 `vigembus=1`。
+
+远控会话里的“手柄设置”也提供“安装驱动”按钮。按钮只启动包内安装器，不从网络另下驱动。
+
+## 卸载
+
+卸载沐木远控不会强制删除其他程序可能正在使用的 ViGEmBus。需要移除驱动时，在 Windows“应用和功能”中搜索 `ViGEm` 或 `Nefarius Virtual Gamepad Emulation Bus Driver` 并卸载。命令行卸载可使用官方产品代码：
+
+```text
+msiexec /x {9C581C76-2D68-40F8-AA6F-94D3C5215C05} /qn /norestart
+```
+
+卸载后如果 Windows 要求重启，应按提示重启。驱动来源和卸载步骤以 [Nefarius 官方说明](https://docs.nefarius.at/projects/ViGEm/How-to-Install/) 为准，安装器清单和哈希以 [Microsoft winget 清单](https://github.com/microsoft/winget-pkgs/blob/master/manifests/v/ViGEm/ViGEmBus/1.22.0/ViGEm.ViGEmBus.installer.yaml) 为准。
+
+## 运行时中转
+
+QClaw 是客户端内置首选中转。华为上海不写死在包内，由生产账号服务的 `/api/relay/nodes` 目录在运行时下发。连接信息面板会显示“直连”或“中转”以及当前回报的中转 endpoint。目录不可用时客户端使用内置首选并记录原因。
+
+## 验收边界
+
+包内驱动文件和安装选项属于包体检查范围。手柄透传仍需在两台真实 Windows 电脑上安装驱动后，用 XInput 手柄建立会话验证。未有双机证据的功能不在安装说明中标记为已完成。

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart' show showToast;
 import 'package:flutter_hbb/models/model.dart' show FFI;
+import 'package:flutter_hbb/models/platform_model.dart' show bind;
 
 import 'mumudesk_game_mode.dart';
 import 'mumudesk_theme.dart';
@@ -25,7 +26,14 @@ class MuMuSessionStatus extends StatelessWidget {
     final transport = model.cachedPeerData.streamType;
     final fps = connected ? quality.currentDecodedFps : null;
     final screen = model.pi.tryGetDisplayIfNotAllDisplay();
-    final route = model.direct == true ? '直连' : '中转';
+    final relayEndpoint = model.direct == false
+        ? bind.mainGetCommonSync(key: 'mumudesk-relay-endpoint').trim()
+        : '';
+    final route = model.direct == true
+        ? '直连'
+        : relayEndpoint.isEmpty
+            ? '中转 · 节点待回报'
+            : '中转 · $relayEndpoint';
     return {
       '连接方式': !connected
           ? '连接中'

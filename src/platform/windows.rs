@@ -129,6 +129,7 @@ pub const SET_FOREGROUND_WINDOW: &'static str = "SET_FOREGROUND_WINDOW";
 const REG_NAME_INSTALL_DESKTOPSHORTCUTS: &str = "DESKTOPSHORTCUTS";
 const REG_NAME_INSTALL_STARTMENUSHORTCUTS: &str = "STARTMENUSHORTCUTS";
 pub const REG_NAME_INSTALL_PRINTER: &str = "PRINTER";
+const VIGEMBUS_INSTALLER: &str = "drivers\\ViGEmBus_1.22.0_x64_x86_arm64.exe";
 const REG_NAME_MSI_PRODUCT_CODE: &str = "MsiProductCode";
 const REG_NAME_UNINSTALL_STRING: &str = "UninstallString";
 const REG_NAME_WINDOWS_INSTALLER: &str = "WindowsInstaller";
@@ -1797,6 +1798,15 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
     } else {
         "".to_owned()
     };
+    let install_vigembus = options.contains("vigembus") && is_win_10_or_greater();
+    let install_vigembus_cmd = if install_vigembus {
+        format!(
+            "start \"\" /wait \"{}\\{}\" /exenoui /qn /norestart",
+            path, VIGEMBUS_INSTALLER
+        )
+    } else {
+        String::new()
+    };
 
     let after_install = get_after_install(
         &exe,
@@ -1805,7 +1815,7 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
         Some(reg_value_printer),
     );
     let after_install = native_after_install_commands(
-        format!("{after_install}\r\n{install_remote_printer}"),
+        format!("{after_install}\r\n{install_remote_printer}\r\n{install_vigembus_cmd}"),
         &exe,
         true,
     )?;

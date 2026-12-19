@@ -410,6 +410,9 @@ impl Client {
         (i32, String),
     )> {
         debug_assert!(peer == interface.get_id());
+        if crate::mumudesk::is_windows_client() {
+            crate::mumudesk::relay::clear_last();
+        }
         interface.update_direct(None);
         interface.update_received(false);
         match Self::_start(peer, key, token, conn_type, interface.clone()).await {
@@ -1885,6 +1888,9 @@ impl Client {
         conn_type: ConnType,
         switch_code: &str,
     ) -> ResultType<Stream> {
+        if crate::mumudesk::is_windows_client() {
+            crate::mumudesk::relay::record_last(&relay_server);
+        }
         let mut succeed = false;
         let mut uuid = "".to_owned();
         let mut ipv4 = true;

@@ -28,6 +28,23 @@ struct Directory {
 }
 
 static DIRECTORY: Mutex<Option<(Instant, Vec<Node>)>> = Mutex::new(None);
+static LAST_RELAY: Mutex<String> = Mutex::new(String::new());
+
+pub(crate) fn record_last(endpoint: &str) {
+    if let Ok(mut last) = LAST_RELAY.lock() {
+        *last = endpoint.to_owned();
+    }
+}
+
+pub(crate) fn last_relay() -> String {
+    LAST_RELAY.lock().map(|last| last.clone()).unwrap_or_default()
+}
+
+pub(crate) fn clear_last() {
+    if let Ok(mut last) = LAST_RELAY.lock() {
+        last.clear();
+    }
+}
 
 fn primary() -> String {
     crate::check_port(PRIMARY_RELAY, RELAY_PORT)

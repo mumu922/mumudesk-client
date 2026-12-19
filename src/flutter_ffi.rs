@@ -2812,6 +2812,10 @@ pub fn main_get_common(key: String) -> String {
     if key == "mumudesk-history" {
         return crate::mumudesk::history::list();
     }
+    #[cfg(windows)]
+    if key == "mumudesk-relay-endpoint" && crate::mumudesk::is_windows_client() {
+        return crate::mumudesk::relay::last_relay();
+    }
     #[cfg(target_os = "windows")]
     if key == "mumudesk-account-sysinfo" {
         return crate::get_sysinfo().to_string();
