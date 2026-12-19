@@ -36,11 +36,12 @@ toolbar.append(modeBtn, relativeBtn, ctrlAltDel, disconnect);
 surface.append(canvas, video, empty, keyboard, toolbar);
 
 const idInput = h('input', { id: 'device-id', inputmode: 'numeric', autocomplete: 'off', placeholder: '输入设备 ID' });
+const passwordInput = h('input', { id: 'device-password', type: 'password', autocomplete: 'off', placeholder: '设备密码（仅本次使用）' });
 const connect = h('button', { class: 'primary', type: 'button' }, '连接');
 const status = h('div', { class: 'status', 'data-state': 'idle' }, h('span', { class: 'status-dot' }), h('span', { id: 'status-text' }, '未连接'));
 const notice = h('div', { class: 'notice', id: 'notice' }, '登录后才能使用远程桌面。请由控制台注入一次性票据。');
 const metrics = h('div', { class: 'metric' }, h('div', {}, h('b', { id: 'fps' }, '—'), h('span', {}, 'FPS')), h('div', {}, h('b', { id: 'latency' }, '—'), h('span', {}, '延迟')));
-const connectCard = h('section', { class: 'card' }, h('h2', {}, '连接设备'), h('div', { class: 'field' }, idInput, connect), h('p', {}, '设备密码只用于一次性鉴权，不会写入浏览器存储。'), status, notice, metrics);
+const connectCard = h('section', { class: 'card' }, h('h2', {}, '连接设备'), h('div', { class: 'field' }, idInput), h('div', { class: 'field', style: 'margin-top:8px' }, passwordInput, connect), h('p', {}, '设备密码只在浏览器内存中参与一次性鉴权，连接后立即清除。'), status, notice, metrics);
 const infoCard = h('section', { class: 'card' }, h('h2', {}, '连接信息'), h('p', { id: 'connection-info' }, '路径：—\n中转：—\n目录版本：—'));
 const side = h('aside', { class: 'side' }, connectCard, infoCard);
 shell.append(top, h('div', { class: 'remote-main' }, surface, side));
@@ -78,7 +79,7 @@ async function connectWeb() {
   if (typeof adapter !== 'function') { setStatus('error', '未配置网关'); tell('页面壳已就绪，但尚未注入一次性票据网关。请由控制台提供 MUMUDESK_WEB_CONNECT(id) 适配器后再连接。'); return; }
   clean(); setStatus('connecting', '正在连接…'); tell('正在申请一次性票据，请等待被控端授权。'); connect.disabled = true;
   try {
-    const session = await adapter(id);
+    const session = await adapter(id, { password: passwordInput.value });
     if (!session || typeof session.send !== 'function') throw new Error('网关未返回有效会话');
     transport = session;
     updateRoute(session.route);
@@ -92,7 +93,7 @@ async function connectWeb() {
     });
     disconnect.disabled = false; surface.classList.add('is-video'); empty.hidden = true; setStatus('connected', '已连接'); tell('已建立会话，等待真实首帧。');
   } catch (error) { clean(); setStatus('error', '连接失败'); tell(`连接失败：${error?.message || error}`); }
-  finally { connect.disabled = false; }
+  finally { passwordInput.value = ''; connect.disabled = false; }
 }
 connect.addEventListener('click', connectWeb);
 window.addEventListener('pagehide', clean);
