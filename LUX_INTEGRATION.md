@@ -47,6 +47,8 @@
 
 2026-12-19 05:07:36 北京时间，在 VMnet8 的隔离 TCP 36116 复测 RustDesk Server OSS 1.1.16。用合成新旧 ID 和一次性 UUID 发送 `RegisterPk`。应答体 `82 01 02 08 06` 解码为 `RegisterPkResponse.result=6`（NOT_SUPPORT）。前后设备 ID 集合一致。隔离版 `src/rendezvous_server.rs` 的 TCP RegisterPk 分支固定返回此值。此结果不推断生产环境行为。
 
+2026-12-15 的自建服务历史记录曾出现 OK、ID_EXISTS、INVALID_ID_FORMAT 和 UUID_MISMATCH。当时的服务版本和改动尚未确认。请 Lux 优先核对当时的 hbbs 版本与补丁，在隔离环境重现。交接包根目录的 `hbbs-id-response.json` 仅包含本轮 OSS 回包及前后比对结果。
+
 | 交接范围 | 所需动作 |
 | --- | --- |
 | Lux 提供服务 | 在隔离 hbbs 支持 [RendezvousMessage](libs/hbb_common/protos/rendezvous.proto) 的 TCP 改名。请求为 RegisterPk，含 old_id、id 和 uuid。应答为 RegisterPkResponse。必须独立验证设备所有权，不能只凭自报的 UUID 改名。如果现有部署还需签名挑战，请先回传扩展契约。无需新增账号 HTTP 改名接口。 |

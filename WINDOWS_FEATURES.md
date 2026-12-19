@@ -1,13 +1,13 @@
 # 沐木远控 Windows 功能核对
 
-本表记录 Windows 客户端代码和依赖。**「已实现」表示有可调用的代码路径，所有双机、显示和外设项目仍待真机验收。** 云端结果与版本见 [交接记录](HANDOVER.md)。竞品版本、商业版服务和性能指标未做实机对比。
+本表记录 Windows 客户端代码和依赖。**「已实现」只表示有可调用的代码路径。** 真实会话的验证范围、未验项目和构建状态见 [交接总表](HANDOVER.md#当前验收总表)。竞品版本、商业版服务和性能指标未做实机对比。
 
-下表中 Dart 路径相对 `flutter/lib/`，Rust 路径相对 `src/`。每行最后一列是需要验收的行为。详细步骤和结果记录见 [Windows 真机验收单](WINDOWS_ACCEPTANCE.md)。
+下表中 Dart 路径相对 `flutter/lib/`，Rust 路径相对 `src/`。每行最后一列是需要验收的行为。详细步骤见 [Windows 真机验收单](WINDOWS_ACCEPTANCE.md)。
 
 | Windows 功能 | 代码状态 | 入口或实现依据 | Windows 验收要点 |
 | --- | --- | --- | --- |
 | 远程桌面 | 已实现 | `desktop/mumudesk/mumudesk_connect.dart`、`desktop/pages/remote_page.dart` | 两机授权、画面、键鼠、断线恢复 |
-| 双向文件传输 | 收发检查、终态保护和被控端会话内记录已接入，双机待验 | `client/io_loop.rs`、`server/connection.rs`、`ui_cm_interface.rs`、仓库根目录 `libs/base/src/fs.rs` 及 `fs/download.rs`、`models/file_model.dart`、`models/cm_file_model.dart`、`desktop/pages/file_manager_page.dart` 和 `server_page.dart` | 上传与下载逐文件 SHA-256，空文件、同名冲突、跳过、取消、续传、落盘失败及迟到消息 |
+| 独立文件传输窗口 | 收发检查、终态保护和被控端会话内记录已接入 | `client/io_loop.rs`、`server/connection.rs`、`ui_cm_interface.rs`、仓库根目录 `libs/base/src/fs.rs` 及 `fs/download.rs`、`models/file_model.dart`、`models/cm_file_model.dart`、`desktop/pages/file_manager_page.dart` 和 `server_page.dart` | 上传与下载逐文件 SHA-256，空文件、同名冲突、跳过、取消、续传、落盘失败及迟到消息 |
 | 剪贴板同步 | 已实现 | `common/widgets/toolbar.dart`、`clipboard.rs` | 双向文字、图片和文件，关闭及撤权 |
 | 远程 CMD | 已实现 | `models/terminal_model.dart`、`server/terminal_helper.rs` | 授权后打开 CMD，旧端兼容和退出 |
 | SSH | 已实现 | `desktop/mumudesk/mumudesk_tunnels.dart` | 调用 Windows OpenSSH，需对端服务和登录授权 |
