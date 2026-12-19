@@ -39,6 +39,84 @@
 
 下方旧表记录会话 652、VMware、本地账号页和此前组件测试的范围。它们继续有效，但“已真实通过”只对旧表写明的专项、组件、本机或 VM 范围有效，不能推导本轮真机双端完成。
 
+## 6. 下一阶段交 Lux 的接口清单与 Web 选型（待确认，尚未实现）
+
+2026-12-20 05:48 起按用户新顺序执行。当前只提交契约草案和选型，未把模拟数据写成真实状态，未修改 Windows 核心连接路径。Lux 确认接口、签名格式和错误码后，客户端与页面才开始实现。
+
+### 6.1 服务器目录下发与分组同步
+
+#### 公共中转目录
+
+客户端只访问内置账号 API 的目录地址，不提供自定义 ID 服务器、中转地址或密钥输入框，配置导入导出也不得包含这些字段。目录响应建议固定为以下结构，Lux 需要确认字段名、签名算法和公钥轮换方式。
+
+```json
+{
+  "schema": 1,
+  "revision": 42,
+  "issued_at": 1734650000,
+  "expires_at": 1734650600,
+  "key_id": "relay-directory-2026-01",
+  "nodes": [
+    {
+      "id": "qclaw-cn-east-1",
+      "kind": "official",
+      "endpoint": "relay.example:21117",
+      "region": "cn-east",
+      "carrier": "腾讯 QClaw",
+      "bandwidth_mbps": 3,
+      "weight": 100,
+      "public_key": "base64-ed25519-or-hbbs-key",
+      "enabled": true
+    }
+  ],
+  "signature": "base64-ed25519-signature"
+}
+```
+
+签名输入必须是去掉 `signature` 后的规范 JSON，字段排序、整数格式、UTF-8 和时间单位要写进 Lux 文档。客户端只接受已知 `key_id`、当前时间未超过 `expires_at`、`enabled=true`、合法 endpoint 和有效公钥的节点。启动时拉取一次，成功后每 5 分钟刷新，刷新失败先用最后一份验签缓存，再使用内置 QClaw。缓存也失效时仍能使用内置 QClaw，界面明确显示目录状态和降级原因。
+
+建议接口为 `GET /api/relay/nodes?since=<revision>`。响应 `304` 表示目录没有变化，`200` 返回完整签名目录，`410` 表示缓存版本不能继续使用。公共目录是否需要 Bearer 由 Lux 确认，但签名验证不能省略。管理员端至少需要 `GET /api/admin/relays`、`POST /api/admin/relays`、`PATCH /api/admin/relays/{id}` 和 `POST /api/admin/relays/{id}/disable`，保存后目录 revision 必须递增。
+
+客户端候选测速不新增用户可填地址。对目录中的 endpoint 做受控 TCP/中继握手探测，记录 `latency_ms`、`reachable` 和 `measured_at`，按 `reachable`、策略权重、延迟排序。打洞成功时优先显示“打洞直连”，否则显示“官方中转/贡献节点 + 节点 id + endpoint”。每次连接和设置页都显示实际选择结果，不以候选列表代替实际路径。
+
+#### 分组同步
+
+现有客户端已经预留并在隔离后端使用以下个人分组接口，Lux 需在正式账号服务提供同一契约，不能再返回“服务器暂未提供分组同步”。
+
+| 方法 | 路径 | 请求 | 成功回包 | 失败 |
+| --- | --- | --- | --- | --- |
+| POST | `/api/ab/groups/get` | `{}`，Bearer | `{"revision": 3, "groups": {"家": ["设备ID"]}}` | 401、403 |
+| POST | `/api/ab/groups` | `{"revision": 3, "groups": {"家": ["设备ID"]}}` | 200，完整新内容且 `revision=4` | 409 版本冲突，400 名称/ID 非法 |
+
+`groups` 的键是用户分组名，值是字符串设备 ID 数组。设备只允许出现一次，空组保留，删除设备时清理归属。客户端收到 409 必须重新 GET、提示冲突并让用户确认合并，不能覆盖远端。传输使用账号 Bearer，服务端按用户隔离，不能按 UUID 合并不同 ID。接口、迁移、并发写入和审计由 Lux 负责。分组同步在两台设备和 Web 之间都使用同一 revision 规则。
+
+### 6.2 Web 远控选型与契约草案
+
+调研结论是采用“WebRTC 优先，WSS 仅做信令和兜底网关”的路线。RustDesk 官方 1.5.0 已增加浏览器 WebRTC DataChannel 直连能力，ICE 失败时仍可经 TURN/relay，Web 客户端此前依赖 relay。自托管 Web 客户端需要 WSS 和正确的 CORS。参考 [RustDesk 1.5.0 WebRTC 与 QoS 说明](https://rustdesk.com/blog/rustdesk-1-5-0-webrtc-qos/) 和 [Web Client V2 部署说明](https://rustdesk.com/blog/2024/10/rustdesk-web-client-v2-preview/)。
+
+不选择浏览器直连 TCP。浏览器不能直接打开客户端的 TCP 会话，单独做 WSS 字节转发又会把所有视频和输入固定压在网关，故采用以下路径。
+
+1. 浏览器登录账号后 POST `/api/web/sessions`，服务端校验 Bearer、目标设备 ID 和密码/授权方式，返回短时 `session_id`、一次性 `ticket`、过期时间、ICE/WSS 地址和被控端能力摘要。密码不保存到 localStorage、IndexedDB 或 URL。
+2. 浏览器对 `/api/web/sessions/{session_id}/signal` 建立 WSS，使用一次性 ticket 交换 WebRTC offer、answer、ICE candidate。WSS 只允许当前账号、当前 session 和短时 ticket，不能作为匿名代理。
+3. WebRTC DataChannel 承载 RustDesk 会话数据，优先直连，失败后走受信 TURN/relay。视频优先 H.264，WebCodecs 可用时使用硬件解码，不可用时使用受控 WASM/Canvas 降级。默认自适应窗口，保留原始尺寸和全屏切换。
+4. 浏览器不能建立 WebRTC 时，WSS gateway 作为明确标记的兜底路径。服务端必须返回 `transport=webrtc-direct|webrtc-turn|websocket-relay`，页面不能把三种路径混写成“直连”。
+
+建议 Web 会话接口如下，最终字段和错误码由 Lux 确认后再写客户端。
+
+| 方法 | 路径 | 关键字段 |
+| --- | --- | --- |
+| POST | `/api/web/sessions` | `{peer_id, password, login_method}`，返回 `{session_id, ticket, expires_at, transport_candidates, peer_capabilities}` |
+| GET | `/api/web/sessions/{id}` | 返回 `{state, transport, relay_id, endpoint, secure, expires_at}` |
+| WSS | `/api/web/sessions/{id}/signal` | 一次性 ticket，交换 offer/answer/ICE 和错误码 |
+| POST | `/api/web/sessions/{id}/reconnect` | 仅当前账号会话，返回新 ticket，不复用旧 ticket |
+| DELETE | `/api/web/sessions/{id}` | 关闭会话、释放网关资源 |
+
+连接状态至少包括 `authorizing`、`connecting`、`connected`、`reconnecting`、`closed`、`denied`。状态事件要带 `transport`、`relay_id`、`endpoint`、`secure`，页面显示实际路径。数据通道最少覆盖桌面视频、控制输入、剪贴板文本、文件分片/进度和会话控制。文件分片需要 job id、offset、total、sha256 以及取消/重试事件，不能只显示本地上传进度。
+
+3 Mbps/2 Mbps 中转约束下，默认目标为 720p、30 FPS、H.264 约 1.2 Mbps 上限，稳定后才允许 1080p，单会话设置硬上限并在拥塞时降帧/降码率。60 FPS 和游戏模式不能突破目录或中转带宽策略。实际验收必须记录浏览器、被控电脑、transport、relay_id、FPS、首帧、延迟、码率和连续截图。手机浏览器先验收触控、滚轮、键盘组合键、中文输入和断线重连，再扩大功能范围。
+
+以上是方案和接口草案，不代表服务端已经提供，也不代表 Web 功能已完成。Lux 未确认前不新增 Web 客户端代码，不把本地模拟数据写成在线目录、账号状态或远控成功。
+
 ## 本轮正式 Windows 包结果
 
 GitHub Actions 仅用于正式打包，未用于功能验收。Run `50515642238` 的 `windows` job 成功，`publish=false`，没有创建 Release。Artifact `17321149598` 的 SHA-256 为 `d9b8948a4a0f65dac34d5771dac6b205a7029dd2950b7a418a54e3519e1ae942`。
