@@ -24,7 +24,6 @@ import '../../common/shared_state.dart';
 import '../../utils/image.dart';
 import '../widgets/remote_toolbar.dart';
 import '../widgets/kb_layout_type_chooser.dart';
-import '../mumudesk/mumudesk_theme.dart';
 import '../widgets/tabbar_widget.dart';
 import 'macos_full_screen_focus_recovery.dart';
 
@@ -931,13 +930,6 @@ class _RemotePageState extends State<RemotePage>
           ChangeNotifierProvider.value(value: _ffi.canvasModel),
           ChangeNotifierProvider.value(value: _ffi.recordingModel),
         ], child: buildBody(context)));
-    if (isWindows && appName == 'MuMuDesk') {
-      return MuMuSessionChrome(
-        title: '远程桌面',
-        subtitle: '画面、输入和游戏控制都在同一条加密会话中',
-        child: content,
-      );
-    }
     return content;
   }
 

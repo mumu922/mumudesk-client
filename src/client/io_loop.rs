@@ -230,7 +230,7 @@ impl<T: InvokeUiSession> Remote<T> {
         )
         .await
         {
-            Ok(((mut peer, direct, pk, kcp, stream_type), (feedback, rendezvous_server))) => {
+            Ok(((mut peer, direct, pk, kcp, transport), (feedback, rendezvous_server))) => {
                 self.handler
                     .connection_round_state
                     .lock()
@@ -256,10 +256,14 @@ impl<T: InvokeUiSession> Remote<T> {
                 // Only WebRTC needs refining: its label names the transport that won the race,
                 // not the family ICE ended up nominating, and it is the one path where the two
                 // can disagree with the address the rendezvous observed.
+                #[cfg(all(windows, feature = "flutter"))]
+                if crate::mumudesk::is_windows_client() {
+                    self.handler.device_status("mumudesk_route", &transport.route);
+                }
                 let stream_type = if peer.webrtc_remote_ipv6().await.unwrap_or(false) {
                     "WebRTC/IPv6"
                 } else {
-                    stream_type
+                    transport.protocol
                 };
                 self.handler
                     .set_connection_type(is_secured, direct, stream_type); // flutter -> connection_ready
@@ -3040,6 +3044,11 @@ impl<T: InvokeUiSession> Remote<T> {
             #[cfg(all(windows, feature = "flutter"))]
             Some(back_notification::Union::InkPresented(revision)) => {
                 self.handler.device_status("mumudesk_ink", &revision.to_string());
+            }
+            #[cfg(all(windows, feature = "flutter"))]
+            Some(back_notification::Union::GamepadRumble(motors)) if motors <= u16::MAX.into() => {
+                self.handler.device_status("mumudesk_rumble",
+                    &format!("{}:{motors}", notification.device_activation));
             }
             #[cfg(all(windows, feature = "flutter"))]
             Some(back_notification::Union::GamepadReady(ready)) => {

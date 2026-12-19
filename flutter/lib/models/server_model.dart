@@ -158,6 +158,9 @@ class ServerModel with ChangeNotifier {
 
   TextEditingController get serverId => _serverId;
 
+  String get deviceId =>
+      _serverId.text == _emptyIdShow ? '' : _serverId.text.trim();
+
   TextEditingController get serverPasswd => _serverPasswd;
 
   List<Client> get clients => _clients;

@@ -28,22 +28,20 @@ struct Directory {
 }
 
 static DIRECTORY: Mutex<Option<(Instant, Vec<Node>)>> = Mutex::new(None);
-static LAST_RELAY: Mutex<String> = Mutex::new(String::new());
 
-pub(crate) fn record_last(endpoint: &str) {
-    if let Ok(mut last) = LAST_RELAY.lock() {
-        *last = endpoint.to_owned();
-    }
-}
-
-pub(crate) fn last_relay() -> String {
-    LAST_RELAY.lock().map(|last| last.clone()).unwrap_or_default()
-}
-
-pub(crate) fn clear_last() {
-    if let Ok(mut last) = LAST_RELAY.lock() {
-        last.clear();
-    }
+pub(crate) fn description(relay: &str) -> String {
+    let endpoint = crate::check_port(relay, RELAY_PORT);
+    let provider = if endpoint == primary() {
+        "qclaw"
+    } else {
+        let directory = DIRECTORY.lock().unwrap();
+        match directory.as_ref().and_then(|(_, list)| list.iter().find(|n| n.endpoint == endpoint)) {
+            Some(n) if n.shared => "shared",
+            Some(_) => "shanghai",
+            None => "relay",
+        }
+    };
+    format!("{provider}|{endpoint}")
 }
 
 fn primary() -> String {

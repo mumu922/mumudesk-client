@@ -77,6 +77,7 @@ class ChatPage extends StatelessWidget implements PageShape {
 
   @override
   Widget build(BuildContext context) {
+    final branded = isWindows && appName == 'MuMuDesk';
     final content = ChangeNotifierProvider.value(
       value: chatModel,
       child: Container(
@@ -112,9 +113,9 @@ class ChatPage extends StatelessWidget implements PageShape {
                           color: Theme.of(context).textTheme.titleLarge?.color),
                       inputDecoration: InputDecoration(
                         isDense: true,
-                        hintText: translate('Write a message'),
+                        hintText: branded ? '写一条消息…' : translate('Write a message'),
                         filled: true,
-                        fillColor: Theme.of(context).colorScheme.background,
+                        fillColor: branded ? MuMuPalette.surface : Theme.of(context).colorScheme.background,
                         contentPadding: EdgeInsets.all(10),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10.0),
@@ -127,7 +128,7 @@ class ChatPage extends StatelessWidget implements PageShape {
                       sendButtonBuilder: (send) => defaultSendButton(
                         padding:
                             EdgeInsets.symmetric(horizontal: 6, vertical: 0),
-                        color: MyTheme.accent,
+                        color: branded ? MuMuPalette.teal : MyTheme.accent,
                         icon: Icons.send_rounded,
                       )(chatModel.isConnManager
                           ? () => chatModel.checkSend(send)
@@ -146,12 +147,13 @@ class ChatPage extends StatelessWidget implements PageShape {
                               : CrossAxisAlignment.start,
                           children: <Widget>[
                             Text(message.text,
-                                style: TextStyle(color: Colors.white)),
+                                style: branded ? muMuText(fontSize:14, color:isOwnMessage ? Colors.white : MuMuPalette.ink, height:1.45)
+                              : TextStyle(color: Colors.white)),
                             Text(
                               "${message.createdAt.hour}:${message.createdAt.minute.toString().padLeft(2, '0')}",
                               style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 8,
+                                color: branded && !isOwnMessage ? MuMuPalette.inkMuted : Colors.white,
+                            fontSize: branded ? 10 : 8,
                               ),
                             ).marginOnly(top: 3),
                           ],
@@ -162,11 +164,12 @@ class ChatPage extends StatelessWidget implements PageShape {
                         final isOwnMessage = message.user.id.isBlank!;
                         return defaultMessageDecoration(
                           color:
-                              isOwnMessage ? MyTheme.accent : Colors.blueGrey,
-                          borderTopLeft: 8,
-                          borderTopRight: 8,
-                          borderBottomRight: isOwnMessage ? 2 : 8,
-                          borderBottomLeft: isOwnMessage ? 8 : 2,
+                              branded ? (isOwnMessage ? MuMuPalette.teal : MuMuPalette.surface)
+                              : isOwnMessage ? MyTheme.accent : Colors.blueGrey,
+                          borderTopLeft: branded ? 17 : 8,
+                          borderTopRight: branded ? 17 : 8,
+                          borderBottomRight: isOwnMessage ? 2 : branded ? 17 : 8,
+                          borderBottomLeft: isOwnMessage ? (branded ? 17 : 8) : 2,
                         );
                       },
                     ),

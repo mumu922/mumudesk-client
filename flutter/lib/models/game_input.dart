@@ -14,6 +14,9 @@ class GameInput {
   final void Function(String) notice;
   final PadSample? Function(int) readController;
   Timer? _deadline;
+  Timer? _stopMotors;
+  bool vibration = true;
+  bool _rumbleFailed = false;
   final Stopwatch _lastWrite = Stopwatch();
   int _generation = 0;
   bool _ready = false;
@@ -77,7 +80,33 @@ class GameInput {
     });
   }
 
+  void _stopVibration() {
+    if (_stopMotors == null) return;
+    _stopMotors?.cancel();
+    _stopMotors = null;
+    if (controller != null) rumbleGamepad(controller!, 0);
+  }
+
+  void rumble(int activation, int motors) {
+    final index = controller;
+    if (!native || !_ready || !vibration || index == null ||
+        activation != _generation || motors < 0 || motors > 65535 ||
+        !allowed() || desktopFocused?.call() != true || canTouch?.call() != true) return;
+    if (motors == 0) {
+      _stopVibration();
+      return;
+    }
+    if (!rumbleGamepad(index, motors)) {
+      if (!_rumbleFailed) notice('本机手柄未接受震动指令，按键和摇杆仍可用');
+      _rumbleFailed = true;
+      return;
+    }
+    _stopMotors?.cancel();
+    _stopMotors = Timer(const Duration(milliseconds: 1100), _stopVibration);
+  }
+
   void _releasePad() {
+    _stopVibration();
     _deadline?.cancel();
     _deadline = null;
     _ready = false;
@@ -124,6 +153,8 @@ class GameInput {
     _announced = false;
     _poll?.cancel();
     _poll = null;
+    if (controller != null && controller != index) closeGamepad(controller!);
+    _rumbleFailed = false;
     controller = index;
     native = index != null && passthrough;
     _retry = 0;
@@ -172,7 +203,7 @@ class GameInput {
         }
       } else {
         if (!_announced) {
-          notice('已检测到本机 XInput 手柄，按键映射已启用');
+          notice('已检测到本机手柄，按键映射已启用');
           _announced = true;
         }
         _keys.update(layout, _pad, active);

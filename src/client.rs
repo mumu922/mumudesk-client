@@ -156,6 +156,33 @@ pub(crate) struct ClientClipboardContext {
 /// Client of the remote desktop.
 pub struct Client;
 
+// Carry the winning route through the transport race, never a process-wide last attempt.
+pub struct ConnectionTransport {
+    protocol: &'static str,
+    route: String,
+}
+
+impl ConnectionTransport {
+    fn direct(protocol: &'static str, kind: &str) -> Self {
+        Self { protocol, route: kind.into() }
+    }
+
+    fn selected(protocol: &'static str, direct: bool, local: bool, relay: &str) -> Self {
+        if direct {
+            Self::direct(protocol, if local { "lan" } else { "punch" })
+        } else if protocol == "WebRTC" {
+            Self::direct(protocol, "turn")
+        } else {
+            let route = if crate::mumudesk::is_windows_client() {
+                crate::mumudesk::relay::description(relay)
+            } else {
+                String::new()
+            };
+            Self { protocol, route }
+        }
+    }
+}
+
 #[cfg(not(target_os = "ios"))]
 struct ClipboardState {
     #[cfg(feature = "flutter")]
@@ -405,14 +432,11 @@ impl Client {
             bool,
             Option<Vec<u8>>,
             Option<KcpStream>,
-            &'static str,
+            ConnectionTransport,
         ),
         (i32, String),
     )> {
         debug_assert!(peer == interface.get_id());
-        if crate::mumudesk::is_windows_client() {
-            crate::mumudesk::relay::clear_last();
-        }
         interface.update_direct(None);
         interface.update_received(false);
         match Self::_start(peer, key, token, conn_type, interface.clone()).await {
@@ -428,7 +452,7 @@ impl Client {
                 if crate::mumudesk::is_windows_client() && !crate::common::is_direct_ip_access(peer) {
                     log::info!(
                         "MuMuDesk route nat={} forced={} direct={} transport={} secured={}",
-                        Config::get_nat_type(), interface.is_policy_relay(), x.0.1, x.0.4,
+                        Config::get_nat_type(), interface.is_policy_relay(), x.0.1, x.0.4.protocol,
                         x.0.0.is_secured()
                     );
                 }
@@ -460,7 +484,7 @@ impl Client {
             bool,
             Option<Vec<u8>>,
             Option<KcpStream>,
-            &'static str,
+            ConnectionTransport,
         ),
         (i32, String),
         bool,
@@ -478,7 +502,7 @@ impl Client {
                     true,
                     None,
                     None,
-                    "TCP",
+                    ConnectionTransport::direct("TCP", "ip"),
                 ),
                 (0, "".to_owned()),
                 false,
@@ -492,7 +516,7 @@ impl Client {
                     true,
                     None,
                     None,
-                    "TCP",
+                    ConnectionTransport::direct("TCP", "ip"),
                 ),
                 (0, "".to_owned()),
                 false,
@@ -848,7 +872,7 @@ impl Client {
             bool,
             Option<Vec<u8>>,
             Option<KcpStream>,
-            &'static str,
+            ConnectionTransport,
         ),
         (i32, String),
         bool,
@@ -1281,7 +1305,7 @@ impl Client {
                                 drop(webrtc_guard.take());
                                 let mut relay_conn = Self::request_relay(
                                     &peer,
-                                    relay_server_rr,
+                                    relay_server_rr.clone(),
                                     &rendezvous_server,
                                     !signed_id_pk.is_empty(),
                                     &key,
@@ -1323,7 +1347,8 @@ impl Client {
                             }
                         }
                         return Ok((
-                            (conn, direct, pk, kcp, typ),
+                            (conn, direct, pk, kcp,
+                                ConnectionTransport::selected(typ, direct, is_local, &relay_server_rr)),
                             (feedback, rendezvous_server),
                             false,
                         ));
@@ -1484,7 +1509,7 @@ impl Client {
         bool,
         Option<Vec<u8>>,
         Option<KcpStream>,
-        &'static str,
+        ConnectionTransport,
     )> {
         // Guard the offerer for the whole of connect(): any early return — cancellation during the
         // awaits below, the relay override, or a secure_connection failure — closes its pc via the
@@ -1733,7 +1758,8 @@ impl Client {
             }
         }
         log::debug!("{} punch secure_connection ok", punch_type);
-        Ok((conn, direct, pk, kcp, typ))
+        Ok((conn, direct, pk, kcp,
+            ConnectionTransport::selected(typ, direct, is_local, relay_server)))
     }
 
     /// Establish secure connection with the server.
@@ -1888,9 +1914,6 @@ impl Client {
         conn_type: ConnType,
         switch_code: &str,
     ) -> ResultType<Stream> {
-        if crate::mumudesk::is_windows_client() {
-            crate::mumudesk::relay::record_last(&relay_server);
-        }
         let mut succeed = false;
         let mut uuid = "".to_owned();
         let mut ipv4 = true;

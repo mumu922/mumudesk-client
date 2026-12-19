@@ -8,6 +8,8 @@ import 'package:flutter_hbb/native/win32.dart'
     if (dart.library.html) 'package:flutter_hbb/web/win32.dart';
 import 'package:flutter_hbb/utils/mumudesk_services.dart';
 
+import '../../common/widgets/vigem_installer_stub.dart'
+    if (dart.library.io) '../../common/widgets/vigem_installer_io.dart';
 import 'mumudesk_theme.dart';
 
 class MuMuUsbHost extends StatefulWidget {
@@ -111,6 +113,11 @@ class _MuMuUsbHostState extends State<MuMuUsbHost> {
             '由已安装的 usbipd-win 管理。共享后，请在另一台电脑通过“USB/IP 外设”接入。关闭程序不会停止系统共享。',
         icon: Icons.usb_rounded,
         children: [
+          const Text('共享端安装程序会添加系统服务和局域网防火墙规则。请仅在可信网络使用。'),
+          OutlinedButton.icon(
+              onPressed: _busy ? null : installUsbServer,
+              icon: const Icon(Icons.extension_rounded, size: 17),
+              label: const Text('安装本机共享端 usbipd-win')),
           if (!widget.canShare) const Text('当前未允许 TCP 隧道，仍可在这里停止已有共享。'),
           if (_devices.any((device) => !device.canIdentify))
             const Text('部分设备缺少实例标识，请更新 usbipd-win 后重试。'),

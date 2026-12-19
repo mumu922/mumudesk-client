@@ -1,6 +1,9 @@
 import '../utils/game_keys.dart';
 
 PadSample? readGamepad(int index) => null;
+String? gamepadName(int index) => null;
+void closeGamepad(int index) {}
+bool rumbleGamepad(int index, int motors) => false;
 
 /// No use, for compilation only.
 int getWindowsTargetBuildNumber_() {

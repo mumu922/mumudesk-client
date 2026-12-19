@@ -112,7 +112,7 @@ qrcode-generator = "4.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 clipboard-win = "5.4"
-vigem-client = "0.1.4"
+vigem-client = { version = "0.1.4", features = ["unstable_xtarget_notification"] }
 winapi = { version = "0.3", features = [
     "winuser",
     "wincrypt",

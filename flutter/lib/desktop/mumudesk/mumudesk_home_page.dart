@@ -12,11 +12,11 @@ import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 
 import 'mumudesk_connect.dart';
 import 'mumudesk_device_panel.dart';
+import 'mumudesk_history.dart';
 import 'mumudesk_nav.dart';
 import 'mumudesk_service.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -139,9 +139,9 @@ class _MumuDeskHomePageState extends State<MumuDeskHomePage> {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Color(0xFFF8F4EC),
+            Color(0xFFFAF8FF),
             MuMuPalette.cream,
-            Color(0xFFF2EADF),
+            Color(0xFFF2F0FD),
           ],
         ),
       ),
@@ -162,7 +162,7 @@ class _MumuDeskHomePageState extends State<MumuDeskHomePage> {
               return SingleChildScrollView(
                 padding: EdgeInsets.fromLTRB(
                   horizontal,
-                  14,
+                  22,
                   horizontal,
                   16,
                 ),
@@ -181,7 +181,7 @@ class _MumuDeskHomePageState extends State<MumuDeskHomePage> {
                           onClearInput: () => _connectController.clear(),
                           onConnect: _connect,
                           onCopyId: () => _copyText(
-                            gFFI.serverModel.serverId.text,
+                            gFFI.serverModel.deviceId,
                             '已复制本机 ID',
                           ),
                           onCopyPassword: () => _copyText(
@@ -196,7 +196,12 @@ class _MumuDeskHomePageState extends State<MumuDeskHomePage> {
                           ),
                           onStartService: _startService,
                         ),
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 18),
+                        if (isMuMuDeskWindows)
+                          MuMuRecents(onSelect: (id) {
+                            _connectController.text = id;
+                            _connectFocusNode.requestFocus();
+                          }),
                         _AddressBookSection(
                           onLogin: () async {
                             mumuSection.value = MuMuSection.account;
@@ -254,7 +259,7 @@ class _HeroSection extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 860 &&
+        final wide = constraints.maxWidth >= 824 &&
             MediaQuery.textScalerOf(context).scale(1) <= 1.1;
         final localCard = _LocalDeviceCard(
           svcStopped: svcStopped,
@@ -284,13 +289,13 @@ class _HeroSection extends StatelessWidget {
           );
         }
         return SizedBox(
-          height: 214,
+          height: 222,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(flex: 6, child: localCard),
+              Expanded(flex: 5, child: localCard),
               const SizedBox(width: 14),
-              Expanded(flex: 5, child: connectCard),
+              Expanded(flex: 6, child: connectCard),
             ],
           ),
         );
@@ -325,7 +330,7 @@ class _LocalDeviceCard extends StatelessWidget {
       animation: gFFI.serverModel,
       builder: (context, _) {
         final model = gFFI.serverModel;
-        final rawId = model.serverId.text.trim();
+        final rawId = model.deviceId;
         final idText = rawId.isEmpty ? '正在获取…' : rawId;
         final host = model.host;
         final installed = isWindows && bind.mainIsInstalled();
@@ -368,7 +373,7 @@ class _LocalDeviceCard extends StatelessWidget {
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                Color(0xFF1B4B42),
+                Color(0xFF8272DA),
                 MuMuPalette.forest,
                 MuMuPalette.forestDeep,
               ],
@@ -377,7 +382,7 @@ class _LocalDeviceCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(20),
             boxShadow: const [
               BoxShadow(
-                color: Color(0x30132F2A),
+                color: Color(0x2155468C),
                 blurRadius: 22,
                 offset: Offset(0, 10),
               ),
@@ -427,7 +432,7 @@ class _LocalDeviceCard extends StatelessWidget {
                           child: Row(
                             children: [
                               Text(
-                                '本机设备',
+                                '我的电脑',
                                 style: muMuText(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w700,
@@ -501,82 +506,36 @@ class _LocalDeviceCard extends StatelessWidget {
                       const Spacer()
                     else
                       const SizedBox(height: 8),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          flex: 11,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('设备 ID', style: labelStyle),
-                              const SizedBox(height: 3),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      alignment: Alignment.centerLeft,
-                                      child: SelectableText(
-                                        idText,
-                                        maxLines: 1,
-                                        style: muMuText(
-                                          fontSize: 30,
-                                          fontWeight: FontWeight.w700,
-                                          color: Colors.white,
-                                          letterSpacing: 1.2,
-                                          mono: rawId.isNotEmpty,
-                                          height: 1.15,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _GlassTextButton(
-                                    icon: Icons.content_copy_rounded,
-                                    label: '复制 ID',
-                                    emphasized: true,
-                                    onTap: onCopyId,
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          width: 1,
-                          height: 44,
-                          margin: const EdgeInsets.fromLTRB(12, 2, 12, 0),
-                          color: Colors.white.withOpacity(0.12),
-                        ),
-                        Expanded(
-                          flex: 8,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(passwordLabel, style: labelStyle),
-                              const SizedBox(height: 3),
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(
-                                        passwordValue,
-                                        maxLines: 1,
-                                        style: muMuText(
-                                          fontSize: canCopyPassword ? 20 : 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.white,
-                                          mono: canCopyPassword,
-                                          letterSpacing:
-                                              canCopyPassword ? 1 : 0,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  if (canCopyPassword)
+                    Row(children: [
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,children: [
+                      Text('本机 ID', style: labelStyle),
+                      const SizedBox(height: 3),
+                      Row(children: [
+                        Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+                          child: SelectableText(idText, maxLines: 1,
+                            style: muMuText(fontSize: 32,fontWeight: FontWeight.w700,
+                              color: Colors.white,letterSpacing: 1.2,mono:rawId.isNotEmpty,height:1.15)))),
+                        const SizedBox(width: 12),
+                        if (rawId.isNotEmpty) _GlassTextButton(icon:Icons.copy_rounded,label:'复制 ID',
+                          emphasized:true,onTap:onCopyId),
+                      ]),
+                    ])),
+                    const SizedBox(width: 10),
+                    const MuMuCat(size: 64, paws:true),
+                  ]),
+                  const SizedBox(height: 10),
+                  Container(
+                    decoration: BoxDecoration(color: Colors.white.withOpacity(.12),
+                      borderRadius:BorderRadius.circular(13)),
+                    padding:const EdgeInsets.fromLTRB(12, 4, 6, 4),
+                    child:Row(children:[
+                      Text(passwordLabel,style:labelStyle),
+                      const SizedBox(width:12),
+                      Expanded(child: FittedBox(fit: BoxFit.scaleDown,alignment:Alignment.centerLeft,
+                        child:Text(passwordValue,maxLines:1,
+                          style:muMuText(fontSize:canCopyPassword ? 20:14, fontWeight: FontWeight.w600,
+                            color:Colors.white,mono:canCopyPassword,letterSpacing:canCopyPassword?1:0)))),
+                      if (canCopyPassword)
                                     _GlassIconButton(
                                       icon: Icons.content_copy_rounded,
                                       tooltip: '复制密码',
@@ -594,14 +553,9 @@ class _LocalDeviceCard extends StatelessWidget {
                                       tooltip: '管理密码',
                                       onTap: onOpenSafetySettings,
                                     ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (fillHeight)
+                                ]),
+                  ),
+                  if (fillHeight)
                       const Spacer()
                     else
                       const SizedBox(height: 10),
@@ -684,7 +638,7 @@ class _ConnectCard extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                '远程控制',
+                '连接另一台设备',
                 style: muMuText(
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
@@ -701,7 +655,7 @@ class _ConnectCard extends StatelessWidget {
                 height: 46,
                 decoration: BoxDecoration(
                   color: focused
-                      ? const Color(0xFFF4FAF7)
+                      ? const Color(0xFFF4F1FF)
                       : MuMuPalette.surfaceMuted,
                   borderRadius: BorderRadius.circular(13),
                   border: Border.all(
@@ -1137,7 +1091,7 @@ class _AddressBookSection extends StatelessWidget {
               return Row(
                 children: [
                   Text(
-                    '设备地址簿',
+                    '我的地址簿',
                     style: muMuText(
                       fontSize: 16.5,
                       fontWeight: FontWeight.w800,
@@ -1561,7 +1515,7 @@ class _AddressBookPreview extends StatelessWidget {
                   ),
                 ],
               ),
-              child: SvgPicture.asset('assets/icon.svg'),
+              child: const MuMuCat(size: 42, paws: true),
             ),
           ),
         ),

@@ -10,6 +10,7 @@ import 'package:flutter_hbb/models/model.dart' show FFI;
 import 'package:flutter_hbb/models/platform_model.dart' show bind;
 
 import 'mumudesk_game_feedback.dart';
+import 'mumudesk_theme.dart';
 import 'mumudesk_relay_switch.dart';
 
 class MuMuGameModePanel extends StatefulWidget {
@@ -338,21 +339,78 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
   }
 
   Widget _section(String title, List<Widget> children) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-              child: Text(title,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      )),
+    padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+    child: Material(
+      color: MuMuPalette.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: MuMuPalette.border)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            child: Text(title, style: muMuText(fontWeight: FontWeight.w700))),
+        ...children,
+        const SizedBox(height: 8),
+      ]),
+    ),
+  );
+
+  Widget _profiles(int limit) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 400 ? 2 : 1;
+        return Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final (value, icon, label, description) in [
+            (1, Icons.air_rounded, '流畅', '低画质 · 30 FPS'),
+            (2, Icons.balance_rounded, '均衡', '均衡画质 · 30 FPS'),
+            (3, Icons.landscape_rounded, '画质', '高画质 · 30 FPS'),
+            (4, Icons.bolt_rounded, '高性能', limit < 144 ? '远端上限 $limit FPS' : '低画质 · 144 FPS 上限'),
+            for (final fps in [60, 90, 120])
+              (fps, Icons.sports_esports_rounded, '临时 $fps FPS',
+                limit < fps ? '远端上限 $limit FPS' : '自定义画质 50%'),
+            (0, Icons.restore_rounded, '退出预设', '恢复画质与帧率偏好'),
+          ])
+            SizedBox(
+              width: (constraints.maxWidth - (columns - 1) * 8) / columns,
+              child: _profileTile(value, icon, label, description,
+                  enabled: value == 4 ? limit >= 144 : value < 60 || value <= limit),
             ),
-            ...children,
-          ],
+        ]);
+      }),
+    );
+  }
+
+  Widget _profileTile(int value, IconData icon, String title, String detail,
+      {required bool enabled}) {
+    final selected = value == _profile;
+    final color = !enabled ? MuMuPalette.inkFaint
+        : selected ? MuMuPalette.tealDark : MuMuPalette.ink;
+    return Semantics(
+      selected: selected,
+      button: true,
+      enabled: enabled,
+      child: Material(
+        borderRadius: BorderRadius.circular(14),
+        color: selected ? MuMuPalette.mint : MuMuPalette.surfaceMuted,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: enabled ? () => _setProfile(value) : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(children: [
+              Icon(icon, size: 22, color: enabled ? MuMuPalette.teal : MuMuPalette.inkFaint),
+              const SizedBox(width: 10),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: muMuText(fontSize: 14, fontWeight: FontWeight.w700, color: color)),
+                Text(detail, style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
+              ])),
+              if (selected) const Icon(Icons.check_circle, size: 18, color: MuMuPalette.teal)
+              else if (!enabled) const Icon(Icons.lock_outline, size: 16, color: MuMuPalette.inkMuted),
+            ]),
+          ),
         ),
-      );
+      ),
+    );
+  }
 
   Widget _unavailable(String title, String reason) => ListTile(
         dense: true,
@@ -418,7 +476,6 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
         : !hardwareCodecEnabled && !useTextureRender
             ? 'software'
             : 'smart';
-    final canRequest144 = pi.features.maxFps >= 144;
     final hasFeedback = pi.features.gameFeedback;
     final canControl = ffi.ffiModel.keyboard && !ffi.ffiModel.viewOnly;
     final canLock = hasFeedback && pi.features.lockFps;
@@ -454,12 +511,17 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
     }).toList();
 
     return Dialog(
+      backgroundColor: MuMuPalette.cream,
+      clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 620, maxHeight: 760),
         child: Column(
           children: [
             ListTile(
-              title: const Text('游戏模式'),
+              contentPadding:const EdgeInsets.fromLTRB(18,8,12,4),
+              leading:const MuMuCat(size:48,paws:true),
+              tileColor:MuMuPalette.surfaceMuted,
+              title: Text('游戏模式',style:muMuText(fontSize:19,fontWeight:FontWeight.w700)),
               subtitle: const Text('性能预设只在本次会话生效，实际表现取决于两端设备和网络。'),
               trailing: IconButton(
                 tooltip: '关闭',
@@ -491,31 +553,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   children: [
                     _section('性能模式（仅影响本次会话）', [
-                      for (final (value, title, summary) in const [
-                        (1, '流畅', '低画质 · 30 FPS'),
-                        (2, '均衡', '均衡画质 · 30 FPS'),
-                        (3, '画质', '高画质 · 30 FPS'),
-                        (4, '高性能', '低画质 · 144 FPS 上限'),
-                        (60, '临时 60 FPS', '自定义画质 50%'),
-                        (90, '临时 90 FPS', '自定义画质 50%'),
-                        (120, '临时 120 FPS', '自定义画质 50%'),
-                        (0, '退出预设', '恢复已保存的画质与帧率，并尝试还原本次调整的分辨率'),
-                      ])
-                        RadioListTile<int>(
-                          dense: true,
-                          value: value,
-                          groupValue: _profile,
-                          title: Text(title),
-                          subtitle: Text(value == 4 && !canRequest144
-                              ? '高性能需要支持 144 FPS 的远端；当前上限 ${pi.features.maxFps} FPS'
-                              : summary),
-                          onChanged: value == 4 && !canRequest144 ||
-                                  value > pi.features.maxFps
-                              ? null
-                              : (next) {
-                                  if (next != null) _setProfile(next);
-                                },
-                        ),
+                      _profiles(pi.features.maxFps),
                       const Padding(
                         padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
                         child: Text(

@@ -396,7 +396,7 @@ class _FileManagerPageState extends State<FileManagerPage>
     return PreferredSize(
       preferredSize: const Size(200, double.infinity),
       child: Container(
-          margin: const EdgeInsets.only(top: 16.0, bottom: 16.0, right: 16.0),
+          margin: isMuMuDeskWindows ? EdgeInsets.zero : const EdgeInsets.only(top: 16.0, bottom: 16.0, right: 16.0),
           padding: const EdgeInsets.all(8.0),
           child: Obx(
             () => jobController.jobTable.isEmpty
@@ -405,7 +405,12 @@ class _FileManagerPageState extends State<FileManagerPage>
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          SvgPicture.asset(
+                          if (isMuMuDeskWindows) ...[
+                            const MuMuCat(size:72, paws:true, sleepy:true),
+                            const SizedBox(height:10),
+                            Text('传输队列',style:muMuText(fontWeight:FontWeight.w700)),
+                            const SizedBox(height:6),
+                          ] else SvgPicture.asset(
                             "assets/transfer.svg",
                             colorFilter: svgColor(
                                 Theme.of(context).tabBarTheme.labelColor),
@@ -414,10 +419,10 @@ class _FileManagerPageState extends State<FileManagerPage>
                           Text(
                             translate("No transfers in progress"),
                             textAlign: TextAlign.center,
-                            textScaler: TextScaler.linear(1.20),
-                            style: TextStyle(
-                                color:
-                                    Theme.of(context).tabBarTheme.labelColor),
+                            textScaler: TextScaler.linear(isMuMuDeskWindows ? 1 : 1.20),
+                            style: isMuMuDeskWindows
+                                ? muMuText(fontSize:12,color:MuMuPalette.inkMuted)
+                                : TextStyle(color:Theme.of(context).tabBarTheme.labelColor),
                           ),
                         ],
                       ),
@@ -506,7 +511,10 @@ class _FileManagerViewState extends State<FileManagerView> {
   Widget build(BuildContext context) {
     _handleColumnPorportions();
     return Container(
-      margin: const EdgeInsets.all(16.0),
+      margin: isMuMuDeskWindows ? const EdgeInsets.only(right:10) : const EdgeInsets.all(16.0),
+      decoration: !isMuMuDeskWindows ? null : BoxDecoration(
+          color:Colors.white,borderRadius:BorderRadius.circular(18),
+          border:Border.all(color:MuMuPalette.border)),
       padding: const EdgeInsets.all(8.0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -581,8 +589,25 @@ class _FileManagerViewState extends State<FileManagerView> {
     return Container(
       child: Column(
         children: [
-          // symbols
-          PreferredSize(
+          if(isMuMuDeskWindows)
+            Container(
+              padding:const EdgeInsets.fromLTRB(12,10,12,10),
+              margin:const EdgeInsets.only(bottom:10),
+              decoration:BoxDecoration(
+                color:isLocal? MuMuPalette.cream : const Color(0xffe4f8f2),
+                borderRadius:BorderRadius.circular(14)),
+              child:Row(children:[
+                Icon(isLocal ? Icons.laptop_rounded : Icons.desktop_windows_rounded,
+                  color:isLocal ? MuMuPalette.tealDark : const Color(0xff247661)),
+                const SizedBox(width:10),
+                Expanded(child:Text(isLocal?'本机文件':'远端文件',
+                  style:muMuText(fontWeight:FontWeight.w700,fontSize:15))),
+                if (!isLocal) Flexible(child:Text(_ffi.id,
+                   overflow: TextOverflow.ellipsis,maxLines:1,
+                   style:muMuText(fontSize:12,color:MuMuPalette.inkMuted,mono:true))),
+              ]),
+            )
+          else PreferredSize(
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [

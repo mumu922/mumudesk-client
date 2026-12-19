@@ -58,6 +58,16 @@ fn make_tray() -> hbb_common::ResultType<()> {
         let rgba = image.into_raw();
         (rgba, width, height)
     };
+    let mumu = crate::mumudesk::is_windows_client();
+    let menu_icon = if mumu {
+        let pixels = image::RgbaImage::from_raw(icon_width, icon_height, icon_rgba.clone())
+            .context("Invalid tray image")?;
+        let small = image::imageops::resize(&pixels, 20, 20, image::imageops::FilterType::Lanczos3);
+        Some(tray_icon::menu::Icon::from_rgba(small.into_raw(), 20, 20)
+            .context("Invalid menu icon")?)
+    } else {
+        None
+    };
     let icon = tray_icon::Icon::from_rgba(icon_rgba, icon_width, icon_height)
         .context("Failed to open icon")?;
 
@@ -68,11 +78,10 @@ fn make_tray() -> hbb_common::ResultType<()> {
         crate::ui_interface::get_builtin_option(keys::OPTION_HIDE_STOP_SERVICE) == "Y";
     // The tray icon is only shown when the service is running, so we don't need to check
     // the `stop-service` option here.
-    let mumu = crate::mumudesk::is_windows_client();
     let quit_i = if !hide_stop_service {
         Some(MenuItem::new(
             if mumu {
-                "暂停沐木服务".to_owned()
+                "停用被控服务…".to_owned()
             } else {
                 translate("Stop service".to_owned())
             },
@@ -91,12 +100,33 @@ fn make_tray() -> hbb_common::ResultType<()> {
         true,
         None,
     );
-    if let Some(quit_i) = &quit_i {
+    if mumu {
+        use tray_icon::menu::{IconMenuItem, PredefinedMenuItem};
+
+        let title = format!(
+            "沐木远控   v{}",
+            option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.0")
+        );
+        let heading = MenuItem::new(title, false, None);
+        let open = IconMenuItem::with_id(
+            open_i.id().clone(), "打开主窗口", true, menu_icon, None,
+        );
+        tray_menu.append_items(&[&heading, &open])?;
+        if let Some(stop) = &quit_i {
+            tray_menu.append_items(&[&PredefinedMenuItem::separator(), stop])?;
+        }
+    } else if let Some(quit_i) = &quit_i {
         tray_menu.append_items(&[&open_i, quit_i]).ok();
     } else {
         tray_menu.append_items(&[&open_i]).ok();
     }
-    let tooltip = |count: usize| {
+    let tooltip = move |count: usize| {
+        if mumu {
+            if count == 0 {
+                return "沐木远控 · 打开主窗口查看服务状态".to_owned();
+            }
+            return format!("沐木远控 · {count} 个被控会话");
+        }
         if count == 0 {
             format!(
                 "{} {}",

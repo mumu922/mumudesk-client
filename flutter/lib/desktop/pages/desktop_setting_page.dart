@@ -2540,7 +2540,9 @@ class _DesktopPrinterSettingsState extends State<DesktopPrinterSettings> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(primary: false, children: [
+    return ListView(primary: false,
+      padding: isMuMuDeskWindows ? const EdgeInsets.symmetric(horizontal: 20, vertical: 16) : null,
+      children: [
       if (appName == 'MuMuDesk')
         Align(
           alignment: Alignment.centerRight,
@@ -2629,6 +2631,10 @@ class _DesktopPrinterSettingsState extends State<DesktopPrinterSettings> {
           const Text('无法读取 Windows 打印机状态，请检查打印后台处理服务。'),
       ]);
     }
+    if (isMuMuDeskWindows) {
+      return MuMuSettingsCard(title: '从本机发送', icon: Icons.print_rounded,
+          subtitle: '把本机的文档交给连接中的电脑打印', children: children);
+    }
     return _Card(title: 'Outgoing Print Jobs', children: children);
   }
 
@@ -2644,7 +2650,7 @@ class _DesktopPrinterSettingsState extends State<DesktopPrinterSettings> {
 
     final printerOptions = PrinterOptions.load();
     final missing = !printerOptions.printerNames.contains(printerOptions.printerName);
-    return _Card(title: 'Incoming Print Jobs', children: [
+    final children = <Widget>[
       _Radio(context,
           value: kValuePrinterIncomingJobDismiss,
           groupValue: printerOptions.action,
@@ -2683,7 +2689,12 @@ class _DesktopPrinterSettingsState extends State<DesktopPrinterSettings> {
         isServer: false,
         enabled: printerOptions.action != kValuePrinterIncomingJobDismiss,
       )
-    ]);
+    ];
+    if (isMuMuDeskWindows) {
+      return MuMuSettingsCard(title: '接收打印任务', icon: Icons.inbox_rounded,
+          subtitle: '选择收到远程文档时如何处理', children: children);
+    }
+    return _Card(title: 'Incoming Print Jobs', children: children);
   }
 }
 

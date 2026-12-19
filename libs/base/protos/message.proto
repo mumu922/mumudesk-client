@@ -918,6 +918,8 @@ message BackNotification {
     uint64 ink_presented = 6;
     VirtualDisplayResult virtual_display = 7;
     bool pen_ready = 8;
+    // High byte is the low-frequency motor. Both are ViGEm's 8-bit speeds.
+    uint32 gamepad_rumble = 10;
   }
   // Supplementary message, for "PrvOnFailed" and "PrvOffFailed"
   string details = 3;

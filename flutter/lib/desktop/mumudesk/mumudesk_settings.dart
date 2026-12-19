@@ -25,6 +25,8 @@ import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
+import '../../common/widgets/vigem_installer_stub.dart'
+    if (dart.library.io) '../../common/widgets/vigem_installer_io.dart';
 import 'mumudesk_theme.dart';
 import 'mumudesk_service.dart';
 import 'mumudesk_update.dart';
@@ -124,9 +126,9 @@ class MuMuDeskSettingsPage extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Color(0xFFF8F4EC),
+            Color(0xFFFAF8FF),
             MuMuPalette.cream,
-            Color(0xFFF2EADF),
+            Color(0xFFF2F0FD),
           ],
         ),
       ),
@@ -135,14 +137,7 @@ class MuMuDeskSettingsPage extends StatelessWidget {
         final current = _available(requested)
             ? requested
             : MuMuSettingsTab.values.firstWhere(_available);
-        return Column(
-          children: [
-            _SettingsHeader(
-              current: current,
-              onSelect: (tab) => selectedTab.value = _keyFromTab(tab),
-            ),
-            Expanded(
-              child: IndexedStack(
+        final pages = IndexedStack(
                 index: current.index,
                 sizing: StackFit.expand,
                 children: [
@@ -165,10 +160,20 @@ class MuMuDeskSettingsPage extends StatelessWidget {
                     const SizedBox.shrink(),
                   const _AboutTab(),
                 ],
-              ),
-            ),
-          ],
-        );
+              );
+        return LayoutBuilder(builder: (context, bounds) {
+          final compact = bounds.maxWidth < 870;
+          final nav = _SettingsHeader(
+            current: current,
+            compact: compact,
+            onSelect: (tab) => selectedTab.value = _keyFromTab(tab),
+          );
+          return Flex(
+            direction: compact ? Axis.vertical : Axis.horizontal,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [nav, Expanded(child: pages)],
+          );
+        });
       }),
     );
   }
@@ -178,141 +183,51 @@ class _SettingsHeader extends StatelessWidget {
   final MuMuSettingsTab current;
   final ValueChanged<MuMuSettingsTab> onSelect;
 
-  const _SettingsHeader(
-      {Key? key, required this.current, required this.onSelect})
-      : super(key: key);
+  final bool compact;
+
+  const _SettingsHeader({
+    required this.current,
+    required this.onSelect,
+    required this.compact,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final versionLabel = kMuMuAppVersion;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 12, 22, 6),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 860),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: MuMuPalette.amberSoft.withOpacity(0.8),
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.settings_suggest_outlined,
-                                    size: 12,
-                                    color: MuMuPalette.amber,
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    '$kMuMuAppDisplayName设置',
-                                    style: muMuText(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: MuMuPalette.forestSoft,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: MuMuPalette.surface,
-                                borderRadius: BorderRadius.circular(99),
-                                border: Border.all(color: MuMuPalette.border),
-                              ),
-                              child: Text(
-                                'v${versionLabel.replaceFirst(RegExp(r'^v'), '')}',
-                                style: muMuText(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: MuMuPalette.inkMuted,
-                                  mono: true,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          '设置中心',
-                          style: muMuText(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                            color: MuMuPalette.ink,
-                            letterSpacing: -0.4,
-                            height: 1.15,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          current == MuMuSettingsTab.network
-                              ? '管理本机的直连方式、代理与传输设置。'
-                              : '管理本机服务、安全策略、显示效果与版本信息。',
-                          style: muMuText(
-                            fontSize: 11.5,
-                            color: MuMuPalette.inkMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: MuMuPalette.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: MuMuPalette.border),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x101F322C),
-                      blurRadius: 14,
-                      offset: Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  children: MuMuSettingsTab.values
-                      .where(_available)
-                      .map((tab) {
-                    return Expanded(
-                      child: _SettingsTabButton(
-                        tab: tab,
-                        selected: tab == current,
-                        onTap: () => onSelect(tab),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
-            ],
-          ),
+    final items = [
+      for (final tab in MuMuSettingsTab.values.where(_available))
+        _SettingsTabButton(
+          tab: tab,
+          selected: tab == current,
+          onTap: () => onSelect(tab),
         ),
+    ];
+    return Container(
+      width: compact ? null : 160,
+      margin: compact
+          ? const EdgeInsets.fromLTRB(20, 12, 20, 0)
+          : const EdgeInsets.fromLTRB(22, 16, 0, 24),
+      padding: EdgeInsets.all(compact ? 5 : 12),
+      decoration: BoxDecoration(
+        color: MuMuPalette.surface,
+        borderRadius: BorderRadius.circular(compact ? 17 : 23),
+        border: Border.all(color: MuMuPalette.border),
       ),
+      child: compact
+          ? Row(children: [for (final button in items) Expanded(child: button)])
+          : ListView(
+              children: [
+                const SizedBox(height: 6),
+                const Center(child: MuMuCat(size: 64, paws: true)),
+                Text('设置中心', textAlign: TextAlign.center,
+                    style: muMuText(fontWeight: FontWeight.w800, fontSize: 17)),
+                const SizedBox(height: 18),
+                for (final button in items)
+                  Padding(padding: const EdgeInsets.only(bottom: 6), child: button),
+                const Divider(height: 30, color: MuMuPalette.border),
+                Text('v$kMuMuAppVersion', textAlign: TextAlign.center,
+                    style: muMuText(fontSize: 12, mono: true, color: MuMuPalette.inkMuted)),
+              ],
+            ),
     );
   }
 }
@@ -348,7 +263,7 @@ class _SettingsTabButtonState extends State<_SettingsTabButton> {
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          height: 36,
+          height: 40,
           decoration: BoxDecoration(
             color: selected
                 ? MuMuPalette.forest
@@ -384,7 +299,7 @@ class _SettingsTabButtonState extends State<_SettingsTabButton> {
 
 Widget _tabBody(BuildContext context, List<Widget> children) {
   return SingleChildScrollView(
-    padding: const EdgeInsets.fromLTRB(22, 10, 22, 24),
+    padding: const EdgeInsets.fromLTRB(20, 16, 22, 24),
     child: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 860),
@@ -781,7 +696,7 @@ class _SafetyTabState extends State<_SafetyTab> {
               AnimatedBuilder(
                 animation: gFFI.serverModel,
                 builder: (context, _) {
-                  final rawId = gFFI.serverModel.serverId.text.trim();
+                  final rawId = gFFI.serverModel.deviceId;
                   final online = gFFI.serverModel.connectStatus == 1;
                   return Padding(
                     padding: const EdgeInsets.symmetric(vertical: 4),
@@ -1098,7 +1013,7 @@ class _GeneralTabState extends State<_GeneralTab> {
           description = '请检查网络连接和服务状态。';
           color = MuMuPalette.coral;
         }
-        final rawId = gFFI.serverModel.serverId.text.trim();
+        final rawId = gFFI.serverModel.deviceId;
         return MuMuSettingsCard(
           title: '本机服务',
           subtitle: '$kMuMuAppDisplayName服务负责接受其他设备的远程控制。',
@@ -1761,6 +1676,40 @@ class _DisplayTabState extends State<_DisplayTab> {
 
     return _tabBody(context, [
       const _TextScaleCard(),
+      if (isMuMuDeskWindows)
+        MuMuSettingsCard(
+          title: '手柄透传',
+          icon: Icons.sports_esports_rounded,
+          subtitle: '在玩游戏的这台被控电脑上安装。主控电脑只需连接手柄，在远程工具栏选择「手柄」。',
+          children: [
+            AnimatedBuilder(
+              animation: gFFI.serverModel,
+              builder: (_, __) {
+                final status = switch (gFFI.serverModel.host.gamepadDriver) {
+                  'running' => '本机驱动已运行，手柄是否接入请看会话回执。',
+                  'stopped' => '本机已安装驱动但未运行，请按安装提示重启或修复驱动。',
+                  'missing' => '本机未安装 ViGEmBus。',
+                  'pending' => '驱动状态正在变化，请稍后刷新。',
+                  _ => '未能读取本机驱动状态。',
+                };
+                return Text(status, style: muMuText(fontSize: 13));
+              },
+            ),
+            const SizedBox(height: 12),
+            Wrap(spacing: 10, runSpacing: 6, children: [
+              TextButton.icon(
+                onPressed: () => gFFI.serverModel.readHostStatus(),
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+                label: const Text('刷新驱动状态'),
+              ),
+              OutlinedButton.icon(
+                icon: Icon(Icons.extension_outlined, size: 17),
+                onPressed: installBundledViGEmBus,
+                label: Text('安装或维护 ViGEmBus 1.22.0'),
+              ),
+            ]),
+          ],
+        ),
       MuMuSettingsCard(
         title: '远程画面',
         subtitle: '新设备连接时使用这些默认值。已有设备可以在会话工具栏单独调整。',
@@ -2221,7 +2170,7 @@ class _AboutTabState extends State<_AboutTab> {
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  Color(0xFF1B4B42),
+                  Color(0xFF8272DA),
                   MuMuPalette.forest,
                   MuMuPalette.forestDeep,
                 ],
@@ -2229,7 +2178,7 @@ class _AboutTabState extends State<_AboutTab> {
               borderRadius: BorderRadius.circular(24),
               boxShadow: const [
                 BoxShadow(
-                  color: Color(0x30132F2A),
+                  color: Color(0x2155468C),
                   blurRadius: 26,
                   offset: Offset(0, 12),
                 ),

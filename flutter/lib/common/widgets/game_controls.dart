@@ -4,11 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../../common.dart' hide Dialog;
 import '../../models/game_input.dart';
+import '../../desktop/mumudesk/mumudesk_theme.dart';
 import '../../models/model.dart';
 import '../../native/win32.dart' if (dart.library.html) '../../web/win32.dart';
 import '../../utils/game_keys.dart';
-import 'vigem_installer_stub.dart'
-    if (dart.library.io) 'vigem_installer_io.dart';
+
 
 String _keyName(String key) => gameKeyNames[key] ?? key;
 
@@ -22,8 +22,10 @@ Future<void> showGameControls(FFI ffi, {required bool onScreen}) async {
   var controller = game.controller ?? 0;
   final supported = ffi.ffiModel.isPeerWindows &&
       ffi.ffiModel.pi.platformAdditions['mumudesk_gamepad'] == true;
-  var passthrough = !onScreen && supported && game.native;
-  var connected = !onScreen && readGamepad(controller) != null;
+  var passthrough = !onScreen && supported && (game.controller == null || game.native);
+  var vibration = game.vibration;
+  var device = onScreen ? null : gamepadName(controller);
+  final initial = game.controller;
   final result = await ffi.dialogManager.show<bool>((update, close, context) {
     Widget slider(String label, double value, double min, double max,
         ValueChanged<double> change) {
@@ -42,7 +44,10 @@ Future<void> showGameControls(FFI ffi, {required bool onScreen}) async {
 
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      title: Text(onScreen ? '触屏游戏键盘' : '手柄设置'),
+      title: isMuMuDeskWindows
+          ? MuMuHeading(onScreen ? '触屏游戏键盘' : '手柄设置',
+              caption: onScreen ? '自定义屏幕按键' : '游戏输入只在远程画面获得焦点时生效')
+          : Text(onScreen ? '触屏游戏键盘' : '手柄设置'),
       scrollable: true,
       content: SizedBox(
         width: 430,
@@ -51,54 +56,56 @@ Future<void> showGameControls(FFI ffi, {required bool onScreen}) async {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (!onScreen) ...[
-                const Text('支持 XInput 手柄。仅在当前远控画面获得焦点时生效。'),
-                if (supported)
-                  SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('作为 Xbox 手柄接入'),
-                      subtitle:
-                          const Text('保留摇杆、扳机模拟量。需要被控端已有可用的 ViGEmBus 驱动。'),
-                      value: passthrough,
-                      onChanged: (v) => update(() => passthrough = v)),
-                if (!supported)
-                  Card(
-                    margin: const EdgeInsets.only(top: 8, bottom: 8),
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Row(children: [
-                        const Icon(Icons.warning_amber_rounded, size: 20),
-                        const SizedBox(width: 8),
-                        const Expanded(
-                            child: Text('被控端未检测到 ViGEmBus，手柄透传暂不可用')),
-                        TextButton(
-                            onPressed: installBundledViGEmBus,
-                            child: const Text('安装驱动')),
-                      ]),
-                    ),
-                  ),
-                Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      DropdownButton<int>(
-                        value: controller,
-                        items: [
-                          for (var i = 0; i < 4; i++)
-                            DropdownMenuItem(
-                                value: i, child: Text('手柄 ${i + 1}'))
-                        ],
-                        onChanged: (v) => update(() {
-                          controller = v ?? 0;
-                          connected = readGamepad(controller) != null;
+                Container(
+                  decoration: BoxDecoration(color: MuMuPalette.surfaceMuted, borderRadius: BorderRadius.circular(18)),
+                  padding: const EdgeInsets.all(12),
+                  child: Row(children: [
+                    const MuMuBadge(Icons.sports_esports_rounded,size:46),
+                    const SizedBox(width:12),
+                    Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start, children:[
+                      Text(device ?? '等待连接手柄',maxLines:1,overflow:TextOverflow.ellipsis,
+                          style:muMuText(fontWeight:FontWeight.w700)),
+                      DropdownButtonHideUnderline(child:DropdownButton<int>(
+                        isDense:true,value:controller,
+                        items:[for(var i=0;i<4;i++) DropdownMenuItem(value:i,child:Text('手柄 ${i+1}'))],
+                        onChanged:(v)=>update((){
+                          if(controller!=initial) closeGamepad(controller);
+                          controller=v??0;
+                          device=gamepadName(controller);
                         }),
-                      ),
-                      Text(connected ? '已连接' : '未检测到手柄'),
-                      IconButton(
-                          icon: const Icon(Icons.refresh),
-                          tooltip: '重新检测',
-                          onPressed: () => update(() =>
-                              connected = readGamepad(controller) != null)),
-                    ]),
+                      )),
+                    ])),
+                    IconButton(icon:const Icon(Icons.refresh_rounded),tooltip:'重新检测',
+                      onPressed:()=>update(()=>device=gamepadName(controller))),
+                  ]),
+                ),
+                const SizedBox(height:14),
+                Text('支持 SDL 或 XInput 识别的 Xbox、PlayStation、Switch Pro 及兼容手柄。',
+                    style:muMuText(fontSize:12,color:MuMuPalette.inkMuted)),
+                const SizedBox(height:14),
+                Row(children:[
+                  Expanded(child:ChoiceChip(
+                    label:const Text('原生手柄透传'),selected:passthrough,
+                    onSelected:!supported?null:(_)=>update(()=>passthrough=true))),
+                  const SizedBox(width:8),
+                  Expanded(child:ChoiceChip(
+                    label:const Text('按键映射'),selected:!passthrough,
+                    onSelected:(_)=>update(()=>passthrough=false))),
+                ]),
+                if (!supported)
+                  const Text('此被控端未声明手柄透传能力。请确认两端版本和 Windows 系统。'),
+                if (passthrough) ...[
+                  SwitchListTile.adaptive(
+                    contentPadding:EdgeInsets.zero,
+                    title:const Text('接收游戏震动'),
+                    subtitle:const Text('需两端支持，手柄需配备震动马达'),
+                    value:vibration,onChanged:(value)=>update(()=>vibration=value)),
+                  Container(
+                    padding:const EdgeInsets.all(14),
+                    decoration:BoxDecoration(color:MuMuPalette.amberSoft,borderRadius:BorderRadius.circular(14)),
+                    child:Text('被控电脑将识别为 Xbox 360 手柄，保留双摇杆和扳机。请在被控电脑「设置 → 显示 → 手柄透传」安装随包驱动。',
+                      style:muMuText(fontSize:12,height:1.55))),
+                ],
                 if (!passthrough)
                   slider('摇杆死区', draft.deadZone, .1, .5,
                       (v) => draft.deadZone = v),
@@ -152,6 +159,10 @@ Future<void> showGameControls(FFI ffi, {required bool onScreen}) async {
       ],
     );
   }, backDismiss: true);
+  if (!onScreen && (result != true || ffi.closed || ffi.sessionId != session || ffi.id != peer) &&
+      controller != initial) {
+    closeGamepad(controller);
+  }
   if (result == null ||
       ffi.closed ||
       ffi.sessionId != session ||
@@ -178,8 +189,9 @@ Future<void> showGameControls(FFI ffi, {required bool onScreen}) async {
   if (onScreen) {
     game.setOverlay(true);
   } else {
+    game.vibration = vibration;
     game.setController(controller, passthrough: passthrough);
-    showToast(connected ? '请点选远控画面并松开手柄按键与摇杆' : '尚未检测到本机手柄，正在等待连接');
+    showToast(device != null ? '请点选远控画面并松开手柄按键与摇杆' : '尚未检测到本机手柄，正在等待连接');
   }
 }
 

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Process;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +18,7 @@ class MuMuUpdateCard extends StatefulWidget {
 
 class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
   bool _busy = false;
+  int _downloaded = 0;
   Map<String, dynamic> _result = {};
   String? _message;
 
@@ -25,13 +28,25 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
     if (_busy) return;
     setState(() {
       _busy = true;
+      _downloaded = 0;
       _message = action == 'stage'
-          ? '正在校验并下载需要的文件块，当前会话继续运行…'
+          ? '正在下载 Windows 更新包，完成后将核对 SHA-256…'
           : action == 'apply'
-              ? '正在核对连接状态…'
+              ? '正在确认会话已结束，安装后将重新打开沐木…'
               : '正在检查更新…';
     });
     final key = action == 'check' ? action : '$action/${_result['hash']}';
+    Timer? progress;
+    if (action == 'stage') {
+      progress = Timer.periodic(const Duration(milliseconds: 350), (timer) {
+        if (!mounted || !_busy) { timer.cancel(); return; }
+        final bytes = int.tryParse(bind.mainGetCommonSync(
+            key: 'mumudesk-update-progress'));
+        if (bytes != null && bytes > _downloaded) {
+          setState(() => _downloaded = bytes);
+        }
+      });
+    }
     try {
       final reply =
           jsonDecode(await bind.mainGetCommon(key: 'mumudesk-update/$key'));
@@ -43,12 +58,12 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
       } else {
         _result = Map<String, dynamic>.from(reply);
         _message = switch (status) {
-          'current' => '当前已是最新构建',
+          'current' => '本机 v$kMuMuAppVersion 已是最新正式版',
           'available' =>
-            '可更新至构建 #${reply['build']}，需下载 ${_size(reply['transfer'])}，完整包 ${_size(reply['size'])}。',
-          'ready' => '构建 #${reply['build']} 已完成签名与文件校验。' +
-              (reply['installed'] == true ? '仅在会话结束后安装。' : '便携版请在退出后打开已校验的文件。'),
-          'launched' => '已提交安装，请在重启后核对版本。',
+            '发现 ${reply['version']}，下载大小 ${_size(reply['size'])}。',
+          'ready' => '${reply['version']} 的 SHA-256 已核对。' +
+              (reply['installed'] == true ? '安装前请结束所有连接。' : '请退出旧版，再打开新版便携文件。'),
+          'launched' => '已交给 Windows 安装。请确认系统提示，重启后核对版本。',
           _ => '未收到有效的更新信息',
         };
       }
@@ -56,6 +71,7 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
       _result = {};
       _message = '检查或下载失败，请重新检查更新';
     } finally {
+      progress?.cancel();
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -63,11 +79,22 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
   @override
   Widget build(BuildContext context) {
     final ready = _result['state'] == 'ready';
+    final total = _result['size'] is int ? _result['size'] as int : 0;
+    final showBytes = _busy && _downloaded > 0 && total > 0;
     return MuMuSettingsCard(
         title: '客户端更新',
         icon: Icons.system_update_alt_rounded,
-        subtitle: _message ?? '更新源：GitHub Release。下载完成后会校验 SHA-256。',
+        subtitle: _message ?? '当前 v$kMuMuAppVersion  ·  GitHub Release 正式版',
         children: [
+          if (_busy) ...[
+            LinearProgressIndicator(
+                value: showBytes ? (_downloaded / total).clamp(0.0, 1.0) : null,
+                minHeight: 4),
+            if (showBytes)
+              Text(_size(_downloaded) + ' / ' + _size(total),
+                  style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
+            const SizedBox(height: 12),
+          ],
           if ((_result['version'] ?? '').toString().isNotEmpty)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -127,7 +154,17 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
             if (ready && _result['installed'] == true)
               FilledButton(
                   onPressed: _busy ? null : () => _run('apply'),
-                  child: const Text('空闲时安装')),
+                  child: const Text('安装并重启')),
+            if (ready && _result['installed'] != true)
+              FilledButton(
+                  onPressed: _busy ? null : () async {
+                    try {
+                      await Process.start('explorer.exe', ['/select,', _result['path'] as String]);
+                    } catch (_) {
+                      showToast('无法打开目录，请复制文件路径');
+                    }
+                  },
+                  child: const Text('定位新版便携文件')),
             if (ready)
               TextButton(
                   onPressed: () async {

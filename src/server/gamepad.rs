@@ -3,7 +3,7 @@ use base::message_proto::{BackNotification, GamepadEvent, Message, Misc};
 use hbb_common::{log, tokio::time::Instant};
 use std::{
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU16, AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError},
         Arc,
     },
@@ -56,6 +56,10 @@ fn attach() -> Result<XTarget, vigem_client::Error> {
 fn notify(tx: &Sender, activation: u64, ready: bool) {
     let mut ack = BackNotification::new();
     ack.set_gamepad_ready(ready);
+    feedback(tx, activation, ack);
+}
+
+fn feedback(tx: &Sender, activation: u64, mut ack: BackNotification) {
     ack.device_activation = activation;
     let mut misc = Misc::new();
     misc.set_back_notification(ack);
@@ -66,20 +70,65 @@ fn notify(tx: &Sender, activation: u64, ready: bool) {
     }
 }
 
+// The driver cancels pending notifications on unplug. A new device always gets
+// its own mailbox, so late output cannot reach a later activation.
+struct Rumble {
+    motors: Arc<AtomicU16>,
+    sent: u16,
+    last: Instant,
+}
+
+impl Rumble {
+    fn listen(target: &mut XTarget) -> Option<Self> {
+        let request = match target.request_notification() {
+            Ok(request) => request,
+            Err(err) => {
+                log::trace!("Virtual gamepad feedback unavailable: {err}");
+                return None;
+            }
+        };
+        let motors = Arc::new(AtomicU16::new(0));
+        let output = motors.clone();
+        request.spawn_thread(move |_, data| {
+            output.store(u16::from_be_bytes([data.large_motor, data.small_motor]), Ordering::Relaxed);
+        });
+        Some(Self { motors, sent: 0, last: Instant::now() })
+    }
+
+    fn flush(&mut self, tx: &Sender, activation: u64) {
+        let motors = self.motors.load(Ordering::Relaxed);
+        if self.last.elapsed() < Duration::from_millis(8)
+            || (motors == self.sent && (motors == 0 || self.last.elapsed() < Duration::from_millis(500))) {
+            return;
+        }
+        self.sent = motors;
+        self.last = Instant::now();
+        let mut ack = BackNotification::new();
+        ack.set_gamepad_rumble(motors.into());
+        feedback(tx, activation, ack);
+    }
+}
+
 fn run(rx: mpsc::Receiver<Report>, generation: Arc<AtomicU64>, tx: Sender) {
     let mut target: Option<XTarget> = None;
+    let mut rumble: Option<Rumble> = None;
     let mut current = 0;
     let mut activation = 0;
     let mut failed = false;
     let mut last = Instant::now();
     loop {
-        let next = rx.recv_timeout(Duration::from_millis(200));
+        let wait = if rumble.is_some() { 8 } else { 200 };
+        let next = rx.recv_timeout(Duration::from_millis(wait));
         let active = generation.load(Ordering::SeqCst);
         if active != current {
             target = None;
+            rumble = None;
             current = active;
             failed = false;
             activation = 0;
+        }
+        if let Some(output) = &mut rumble {
+            output.flush(&tx, activation);
         }
         let (epoch, sent, report) = match next {
             Ok(packet) => packet,
@@ -89,6 +138,7 @@ fn run(rx: mpsc::Receiver<Report>, generation: Arc<AtomicU64>, tx: Sender) {
                 // reports, so a stalled session cannot keep a button pressed.
                 if activation != 0 && target.is_some() && last.elapsed() > RELEASE_TIMEOUT {
                     target = None;
+                    rumble = None;
                     failed = true;
                     notify(&tx, activation, false);
                 }
@@ -100,6 +150,7 @@ fn run(rx: mpsc::Receiver<Report>, generation: Arc<AtomicU64>, tx: Sender) {
         }
         if activation != report.activation {
             target = None;
+            rumble = None;
             activation = report.activation;
         }
         let starting = target.is_none();
@@ -113,12 +164,16 @@ fn run(rx: mpsc::Receiver<Report>, generation: Arc<AtomicU64>, tx: Sender) {
         let expired = activation != 0 && sent.elapsed() > RELEASE_TIMEOUT;
         if expired || !target.as_mut().is_some_and(|pad| pad.update(&controller_state(&report)).is_ok()) {
             target = None;
+            rumble = None;
             failed = true;
             notify(&tx, activation, false);
         } else {
             last = Instant::now();
             if starting {
                 notify(&tx, activation, true);
+                if activation != 0 && crate::mumudesk::is_windows_client() {
+                    rumble = target.as_mut().and_then(Rumble::listen);
+                }
             }
         }
     }

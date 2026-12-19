@@ -10,6 +10,8 @@ import 'package:flutter_hbb/native/win32.dart'
 import 'package:flutter_hbb/utils/mumudesk_services.dart';
 import 'package:get/get.dart';
 
+import '../../common/widgets/vigem_installer_stub.dart'
+    if (dart.library.io) '../../common/widgets/vigem_installer_io.dart';
 import 'mumudesk_theme.dart';
 
 class MuMuTunnels extends StatelessWidget {
@@ -136,7 +138,7 @@ class _SshPanelState extends State<_SshPanel> {
         _listener = port;
         _message = '已打开系统 SSH 客户端，请按提示完成远控验证和 SSH 登录。';
       } else {
-        _message = '未能打开 Windows OpenSSH，请检查系统可选功能中的 OpenSSH 客户端。';
+        _message = '系统及随包 OpenSSH 均未能打开，请检查安装目录。';
       }
     } on FormatException catch (e) {
       _message = e.message;
@@ -379,13 +381,17 @@ class _UsbPanelState extends State<_UsbPanel> {
         title: '接入远端 USB 设备',
         icon: Icons.usb_rounded,
         subtitle:
-            '远端先在“安全设置”共享设备。本机需要兼容的 usbip-win2 驱动。此窗口通过临时隧道访问远端 USB/IP 服务（3240）。',
+            '请先在远端的安全设置中共享设备。本机使用 USB/IP 驱动，通过临时隧道接入。',
         children: [
           Wrap(spacing: 10, runSpacing: 8, children: [
             FilledButton.icon(
                 onPressed: _busy ? null : _refresh,
                 icon: const Icon(Icons.refresh),
                 label: const Text('读取共享设备')),
+            OutlinedButton.icon(
+                onPressed: _busy ? null : installUsbClient,
+                icon: const Icon(Icons.extension_rounded, size: 17),
+                label: const Text('安装本机接入驱动')),
             if (_listener != null)
               OutlinedButton(
                   onPressed: _busy || _attached.isNotEmpty ? null : _stop,

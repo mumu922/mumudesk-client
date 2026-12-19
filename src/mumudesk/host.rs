@@ -53,10 +53,24 @@ pub(crate) fn server_status() -> String {
     }).to_string()
 }
 
-fn windows_service() -> (&'static str, &'static str) {
+fn gamepad_driver(manager: &ServiceManager) -> &'static str {
+    match manager.open_service("ViGEmBus", ServiceAccess::QUERY_STATUS) {
+        Ok(driver) => match driver.query_status().map(|s| s.current_state) {
+            Ok(ServiceState::Running) => "running",
+            Ok(ServiceState::Stopped) => "stopped",
+            Ok(ServiceState::StartPending | ServiceState::StopPending) => "pending",
+            _ => "unknown",
+        },
+        Err(windows_service::Error::Winapi(err)) if err.raw_os_error() == Some(1060) => "missing",
+        Err(_) => "unknown",
+    }
+}
+
+fn windows_service() -> (&'static str, &'static str, &'static str) {
     let Ok(manager) = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT) else {
-        return ("unknown", "unknown");
+        return ("unknown", "unknown", "unknown");
     };
+    let gamepad = gamepad_driver(&manager);
     let name = crate::get_app_name();
     let state = match manager.open_service(&name, ServiceAccess::QUERY_STATUS) {
         Ok(service) => match service.query_status().map(|status| status.current_state) {
@@ -68,7 +82,7 @@ fn windows_service() -> (&'static str, &'static str) {
             _ => "unknown",
         },
         Err(windows_service::Error::Winapi(err)) if err.raw_os_error() == Some(1060) => {
-            return ("missing", "missing");
+            return ("missing", "missing", gamepad);
         }
         Err(_) => "unknown",
     };
@@ -82,11 +96,11 @@ fn windows_service() -> (&'static str, &'static str) {
         },
         Err(_) => "unknown",
     };
-    (state, startup)
+    (state, startup, gamepad)
 }
 
 pub(crate) fn read() -> String {
-    let (service, startup) = windows_service();
+    let (service, startup, gamepad) = windows_service();
     let server = crate::ipc::get_config(STATUS)
         .ok()
         .flatten()
@@ -94,6 +108,7 @@ pub(crate) fn read() -> String {
     json!({
         "service": service,
         "startup": startup,
+        "gamepadDriver": gamepad,
         "server": server,
     }).to_string()
 }

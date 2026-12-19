@@ -1371,18 +1371,6 @@ pub fn set_user_default_option(key: String, value: String) {
 #[cfg(feature = "flutter")]
 pub fn get_user_default_option(key: String) -> String {
     use hbb_common::config::UserDefaultConfig;
-    #[cfg(windows)]
-    if crate::mumudesk::is_windows_client() && key == keys::OPTION_VIEW_STYLE {
-        let name = format!("{}_default.toml", config::APP_NAME.read().unwrap());
-        let path = Config::path(name);
-        if !path.is_file()
-            || !std::fs::read_to_string(path)
-                .map(|content| content.contains("view_style"))
-                .unwrap_or(false)
-        {
-            return "adaptive".to_owned();
-        }
-    }
     UserDefaultConfig::load().get(&key)
 }
 

@@ -1,4 +1,4 @@
-use super::{retry_direct_handshake, Client, Interface, KcpStream};
+use super::{retry_direct_handshake, Client, ConnectionTransport, Interface, KcpStream};
 use hbb_common::{
     anyhow::{anyhow, Error},
     bail,
@@ -42,7 +42,7 @@ impl Client {
         bool,
         Option<Vec<u8>>,
         Option<KcpStream>,
-        &'static str,
+        ConnectionTransport,
     )> {
         interface.update_direct(Some(false));
         if signed_id.is_empty() {
@@ -59,7 +59,7 @@ impl Client {
             }
             let attempt = Self::request_relay(
                 peer,
-                endpoint,
+                endpoint.clone(),
                 rendezvous,
                 true,
                 key,
@@ -74,7 +74,8 @@ impl Client {
                     {
                         Ok(identity) => {
                             let transport = if use_ws() { "WebSocket" } else { "Relay" };
-                            return Ok((stream, false, identity, None, transport));
+                            let selected = ConnectionTransport::selected(transport, false, false, &endpoint);
+                            return Ok((stream, false, identity, None, selected));
                         }
                         Err(error) if retry_direct_handshake(&error) => last = error,
                         Err(error) => return Err(error),

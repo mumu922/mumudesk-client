@@ -45,7 +45,7 @@ class MuMuDeskShell extends StatelessWidget {
       color: MuMuPalette.cream,
       child: Row(
         children: [
-          SizedBox(
+          if (!isMuMuDeskWindows) SizedBox(
             width: 200,
             child: _MuMuSidebar(controller: controller),
           ),
@@ -515,8 +515,75 @@ class _MuMuWindowBar extends StatelessWidget {
     required this.onClose,
   }) : super(key: key);
 
+  Widget _brandNavigation(BuildContext context) {
+    final nav = _MuMuSidebar(controller: controller);
+    return Material(color: MuMuPalette.surface, child: Container(
+      height: 66,
+      padding: const EdgeInsets.only(left: 22, right: 8),
+      decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: MuMuPalette.border))),
+      child: Row(children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanStart: (_) => startDragging(true),
+          onDoubleTap: nav._toggleMaximize,
+          child: Row(children: [
+            const MuMuCat(size: 46, paws: true),
+            const SizedBox(width: 8),
+            Text(kMuMuAppDisplayName, style: muMuText(fontWeight: FontWeight.w800,fontSize: 18)),
+          ]),
+        ),
+        const SizedBox(width: 22),
+        Obx(() {
+          final value = controller.state.value;
+          final key = value.selected >= 0 && value.selected < value.tabs.length
+              ? value.tabs[value.selected].key : '';
+          final account = mumuSection.value == MuMuSection.account;
+          final compact = MediaQuery.sizeOf(context).width < 815 ||
+              MediaQuery.textScalerOf(context).scale(1) > 1.15;
+          Widget item(String title, IconData icon, bool active, VoidCallback go) {
+            final ink = active ? MuMuPalette.tealDark : MuMuPalette.inkMuted;
+            return Padding(padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Tooltip(message: title, child: Material(
+                borderRadius: BorderRadius.circular(14),
+                color: active ? MuMuPalette.creamDeep : Colors.transparent,
+                child: InkWell(borderRadius: BorderRadius.circular(14), onTap: go,
+                  child: Padding(padding: const EdgeInsets.symmetric(horizontal: 13,vertical: 10),
+                    child: Row(children: [
+                      Icon(icon, size: 19, color: ink),
+                      if (!compact || active) ...[
+                        const SizedBox(width: 7),
+                        Text(title,style: muMuText(color: ink, fontSize: 13,
+                          fontWeight: active ? FontWeight.w700 : FontWeight.w500)),
+                      ],
+                    ])),
+                ))));
+          }
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            item('首页', Icons.cottage_rounded, !account && key == kTabLabelHomePage, nav._showHome),
+            item('连接记录', Icons.history_rounded, false, () => showMuMuHistory(context)),
+            item('账号', Icons.face_rounded, account, nav._showAccount),
+            item('设置', Icons.tune_rounded, !account && key == kTabLabelSettingPage, nav._showSettings),
+          ]);
+        }),
+        Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque,
+          onPanStart: (_) => startDragging(true), onDoubleTap: nav._toggleMaximize,
+          child: const SizedBox.expand())),
+        if (showMinimize) _WindowActionButton(icon: Icons.remove_rounded,
+            tooltip: '最小化', onTap: windowManager.minimize),
+        if (showMaximize) Obx(() => _WindowActionButton(
+            icon: stateGlobal.isMaximized.isTrue ? Icons.filter_none_rounded : Icons.crop_square_rounded,
+            tooltip: stateGlobal.isMaximized.isTrue ? '还原' : '最大化',
+            onTap: nav._toggleMaximize)),
+        if (showClose) _WindowActionButton(icon: Icons.close_rounded,
+            tooltip: '关闭', isClose: true, onTap: onClose),
+      ]),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (isMuMuDeskWindows) return _brandNavigation(context);
     return Container(
       height: 42,
       decoration: const BoxDecoration(

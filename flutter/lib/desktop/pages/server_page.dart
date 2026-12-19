@@ -21,6 +21,7 @@ import '../../common/widgets/chat_page.dart';
 import '../../models/file_model.dart';
 import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
+import '../mumudesk/mumudesk_theme.dart';
 
 /// Set only by this window's own close control, and only once the user has confirmed. Any other
 /// way the window can go - a session logout closing every window, the window manager, a native
@@ -455,6 +456,50 @@ class _CmHeaderState extends State<_CmHeader>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (isMuMuDeskWindows) {
+      final kind = client.type_() == ClientType.terminal ? '终端'
+          : client.type_() == ClientType.file ? '文件传输'
+          : client.type_() == ClientType.camera ? '摄像头'
+          : client.portForward.isNotEmpty ? '端口转发' : '远程桌面';
+      return Container(
+        margin:const EdgeInsets.fromLTRB(4,6,4,6),
+        padding:const EdgeInsets.fromLTRB(12,10,8,10),
+        decoration:BoxDecoration(borderRadius:BorderRadius.circular(19),
+          gradient:const LinearGradient(colors:[Color(0xff6552b7),Color(0xff8875d5)])),
+        child:Row(children:[
+          const MuMuCat(size:46,paws:true),
+          const SizedBox(width:10),
+          Expanded(child:Column(mainAxisSize:MainAxisSize.min,
+            crossAxisAlignment:CrossAxisAlignment.start, children:[
+              FittedBox(fit:BoxFit.scaleDown,child:Text(
+                client.disconnected ? '连接已结束' : client.authorized ? '$kind · 已连接' : '$kind · 请求访问',
+                style:muMuText(fontSize:12,color:Colors.white))),
+              const SizedBox(height:3),
+              Text(client.name,maxLines:1,overflow:TextOverflow.ellipsis,
+                style:muMuText(fontSize:17,color:Colors.white,fontWeight:FontWeight.w700)),
+              FittedBox(fit:BoxFit.scaleDown,child:Text(client.peerId,
+                style:muMuText(mono:true,fontSize:14,color:Colors.white))),
+              if (client.portForward.isNotEmpty)
+                FittedBox(child: Text(client.portForward,style:muMuText(fontSize:11,color:Colors.white))),
+              if (client.authorized && !client.disconnected)
+                Obx(()=>Text(formatDurationToTime(Duration(seconds:_time.value)),
+                  style:muMuText(fontSize:11,color:MuMuPalette.mint))),
+            ])),
+          if (client.authorized && !client.disconnected &&
+              [ClientType.remote,ClientType.file,ClientType.camera].contains(client.type_()))
+            IconButton(
+              onPressed:()=>checkClickTime(client.id,(){
+                if(client.type_()==ClientType.file){
+                  gFFI.chatModel.toggleCMFilePage();
+                }else{
+                  gFFI.chatModel.toggleCMChatPage(MessageKey(client.peerId,client.id));
+                }
+              }),
+              tooltip:client.type_()==ClientType.file?'传输记录':'聊天',
+              icon:Icon(client.type_()==ClientType.file?Icons.folder_open_rounded:Icons.chat_bubble_rounded,color:Colors.white)),
+        ]),
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10.0),
@@ -632,12 +677,14 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
       waitDuration: Duration.zero,
       child: Container(
         decoration: BoxDecoration(
-          color: enabled
+          color: isMuMuDeskWindows
+              ? (enabled ? MuMuPalette.creamDeep : MuMuPalette.surfaceMuted)
+              : enabled
               ? (canModify ? MyTheme.accent : MyTheme.accent.withOpacity(0.6))
               : Colors.grey[700],
           borderRadius: BorderRadius.circular(10.0),
         ),
-        padding: EdgeInsets.all(8.0),
+        padding: EdgeInsets.all(isMuMuDeskWindows ? 4 : 8),
         child: InkWell(
           onTap: canModify
               ? () =>
@@ -649,9 +696,27 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
               Expanded(
                 child: Icon(
                   iconData,
-                  color: Colors.white,
+                  size: isMuMuDeskWindows ? 20 : null,
+                  color: isMuMuDeskWindows ? (enabled ? MuMuPalette.tealDark : MuMuPalette.inkMuted) : Colors.white,
                 ),
               ),
+              if (isMuMuDeskWindows) FittedBox(fit: BoxFit.scaleDown, child: Row(children: [
+                Icon(enabled ? Icons.check_circle : Icons.remove_circle_outline,
+                    size: 11, color: enabled ? MuMuPalette.teal : MuMuPalette.inkMuted),
+                const SizedBox(width: 2),
+                Text({
+                    Icons.keyboard: '键鼠',
+                    Icons.assignment_rounded: '剪贴板',
+                    Icons.volume_up_rounded: '声音',
+                    Icons.upload_file_rounded: '文件',
+                    Icons.restart_alt_rounded: '重启',
+                    Icons.videocam_rounded: '录像',
+                    Icons.block: '屏蔽输入',
+                    Icons.visibility_off: '隐私屏',
+                  }[iconData] ?? tooltipText,
+                maxLines:1,style:muMuText(fontSize:9,
+                  color:enabled ? MuMuPalette.tealDark : MuMuPalette.inkMuted)),
+              ])),
             ],
           ),
         ),
@@ -662,19 +727,19 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
   @override
   Widget build(BuildContext context) {
     final crossAxisCount = 4;
-    final spacing = 10.0;
+    final spacing = isMuMuDeskWindows ? 6.0 : 10.0;
     final canModifyPermission =
         bind.mainGetBuildinOption(key: kOptionEnablePermChangeInAcceptWindow) !=
             'N';
     return Container(
       width: double.infinity,
-      height: 160.0,
+      height: isMuMuDeskWindows ? 158 : 160.0,
       margin: EdgeInsets.all(5.0),
       padding: EdgeInsets.all(5.0),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10.0),
-        color: Theme.of(context).colorScheme.background,
-        boxShadow: [
+        color: isMuMuDeskWindows ? MuMuPalette.surface : Theme.of(context).colorScheme.background,
+        boxShadow: isMuMuDeskWindows ? [] : [
           BoxShadow(
             color: Colors.black.withOpacity(0.2),
             spreadRadius: 1,
@@ -687,16 +752,19 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Text(
-            translate("Permissions"),
+            isMuMuDeskWindows ? '本次访问权限' : translate("Permissions"),
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             textAlign: TextAlign.center,
           ).marginOnly(left: 4.0, bottom: 8.0),
           Expanded(
-            child: GridView.count(
-              crossAxisCount: crossAxisCount,
+            child: GridView(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: crossAxisCount,
+                mainAxisExtent: isMuMuDeskWindows ? 52 : null,
+                mainAxisSpacing: spacing,
+                crossAxisSpacing: spacing,
+              ),
               padding: EdgeInsets.symmetric(horizontal: spacing),
-              mainAxisSpacing: spacing,
-              crossAxisSpacing: spacing,
               children: client.type_() == ClientType.camera
                   ? [
                       buildPermissionIcon(
@@ -1159,9 +1227,13 @@ class _CmControlPanel extends StatelessWidget {
         ),
       );
     }
-    final borderRadius = BorderRadius.circular(10.0);
+    if (isMuMuDeskWindows) {
+      if (text == 'Accept') color = MuMuPalette.teal;
+      if (text == 'Accept and Elevate') color = MuMuPalette.inkMuted;
+    }
+    final borderRadius = BorderRadius.circular(isMuMuDeskWindows ? 13 : 10);
     final btn = Container(
-      height: 28,
+      height: isMuMuDeskWindows ? 32 : 28,
       decoration: BoxDecoration(
           color: color, borderRadius: borderRadius, border: border),
       child: InkWell(

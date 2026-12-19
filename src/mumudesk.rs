@@ -75,6 +75,10 @@ pub fn init() {
         "N".to_owned(),
     );
     if is_windows_client() {
+        // PeerConfig and the settings UI must resolve the same default. Explicit
+        // per-device and user choices still take precedence.
+        config::DEFAULT_DISPLAY_SETTINGS.write().unwrap()
+            .entry(keys::OPTION_VIEW_STYLE.to_owned()).or_insert_with(|| "adaptive".into());
         // The console serves personal address books, not the upstream enterprise directory.
         config::OVERWRITE_LOCAL_SETTINGS.write().unwrap().insert(
             keys::OPTION_DISABLE_GROUP_PANEL.to_owned(),

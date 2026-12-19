@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:window_manager/window_manager.dart';
 
-const Size kMuMuMainWindowSize = Size(820, 580);
+import 'mumudesk_cat.dart';
+export 'mumudesk_cat.dart';
+
+const Size kMuMuMainWindowSize = Size(1040, 716);
 const Size kMuMuMainWindowMinSize = Size(720, 500);
-const double _kMuMuMainWindowMaxWidth = 900;
-const double _kMuMuMainWindowMaxHeight = 660;
+const double _kMuMuMainWindowMaxWidth = 1220;
+const double _kMuMuMainWindowMaxHeight = 860;
 
 Future<void> ensureMuMuMainWindowSize() async {
   if (await windowManager.isMaximized() || await windowManager.isFullScreen()) {
@@ -25,32 +27,32 @@ Future<void> ensureMuMuMainWindowSize() async {
 class MuMuPalette {
   MuMuPalette._();
 
-  static const Color forest = Color(0xFF153E36);
-  static const Color forestDeep = Color(0xFF0C2824);
-  static const Color forestSoft = Color(0xFF24584E);
-  static const Color teal = Color(0xFF267D6C);
-  static const Color tealDark = Color(0xFF1B6558);
-  static const Color mint = Color(0xFFA8D9C9);
-  static const Color cream = Color(0xFFF5F0E6);
-  static const Color creamDeep = Color(0xFFECE3D3);
-  static const Color surface = Color(0xFFFFFDF8);
-  static const Color surfaceMuted = Color(0xFFFBF7EF);
-  static const Color border = Color(0xFFE3D8C6);
-  static const Color borderStrong = Color(0xFFD2C5AE);
-  static const Color ink = Color(0xFF1D2D29);
-  static const Color inkMuted = Color(0xFF60706B);
-  static const Color inkFaint = Color(0xFF66746F);
-  static const Color amber = Color(0xFFB8792C);
-  static const Color amberSoft = Color(0xFFF7E8D2);
-  static const Color coral = Color(0xFFE27B61);
-  static const Color coralSoft = Color(0xFFFBE5DE);
-  static const Color online = Color(0xFF35A97E);
-  static const Color offline = Color(0xFFA8A39A);
-  static const Color shadow = Color(0x1F24352F);
+  static const Color forest = Color(0xFF6153B5);
+  static const Color forestDeep = Color(0xFF443B85);
+  static const Color forestSoft = Color(0xFF7767CB);
+  static const Color teal = Color(0xFF6A56CE);
+  static const Color tealDark = Color(0xFF5440AF);
+  static const Color mint = Color(0xFFE9E2FF);
+  static const Color cream = Color(0xFFF6F5FE);
+  static const Color creamDeep = Color(0xFFEAE6FA);
+  static const Color surface = Color(0xFFFFFFFF);
+  static const Color surfaceMuted = Color(0xFFF9F8FF);
+  static const Color border = Color(0xFFE7E3F4);
+  static const Color borderStrong = Color(0xFFCBC2EC);
+  static const Color ink = Color(0xFF342E50);
+  static const Color inkMuted = Color(0xFF6D6788);
+  static const Color inkFaint = Color(0xFF736D8D);
+  static const Color amber = Color(0xFFAF5B24);
+  static const Color amberSoft = Color(0xFFFFE9D4);
+  static const Color coral = Color(0xFFD65C73);
+  static const Color coralSoft = Color(0xFFFFE6ED);
+  static const Color online = Color(0xFF16966E);
+  static const Color offline = Color(0xFF9D98B1);
+  static const Color shadow = Color(0x14534583);
 }
 
 const String kMuMuMonoFontFamily = 'Cascadia Mono';
-const String kMuMuAppVersion = '1.0.0';
+const String kMuMuAppVersion = '1.1.0';
 const String kMuMuAppDisplayName = '沐木远控';
 const String kMuMuTextScaleKey = 'mumudesk-text-scale';
 const double kMuMuMinTextScale = 0.85;
@@ -79,7 +81,7 @@ TextStyle muMuText({
       : (mono ? letterSpacing : letterSpacing.roundToDouble());
   return TextStyle(
     fontFamily: mono ? kMuMuMonoFontFamily : 'Microsoft YaHei',
-    fontFamilyFallback: mono ? const ['Consolas', 'monospace'] : null,
+    fontFamilyFallback: mono ? const ['Consolas', 'Microsoft YaHei', 'monospace'] : null,
     fontSize: normalizedSize,
     fontWeight: normalizedWeight,
     color: color,
@@ -237,7 +239,7 @@ ThemeData mumuThemeData() {
       activeTrackColor: MuMuPalette.teal,
       inactiveTrackColor: MuMuPalette.creamDeep,
       thumbColor: MuMuPalette.teal,
-      overlayColor: Color(0x1F267D6C),
+      overlayColor: Color(0x1F6A56CE),
       trackHeight: 4,
     ),
     progressIndicatorTheme: const ProgressIndicatorThemeData(
@@ -316,7 +318,7 @@ class MuMuBrandMark extends StatelessWidget {
         color: background,
         borderRadius: BorderRadius.circular(radius),
       ),
-      child: SvgPicture.asset('assets/icon.svg'),
+      child: MuMuCat(size: size - padding * 2, paws: true),
     );
   }
 }
@@ -563,13 +565,13 @@ class _MuMuConnectingViewState extends State<MuMuConnectingView>
                   borderRadius: BorderRadius.circular(22),
                   boxShadow: const [
                     BoxShadow(
-                      color: Color(0x33267D6C),
+                      color: Color(0x336A56CE),
                       blurRadius: 20,
                       offset: Offset(0, 8),
                     ),
                   ],
                 ),
-                child: SvgPicture.asset('assets/icon.svg'),
+                child: const MuMuCat(size: 52, paws: true),
               ),
             ),
           ),
@@ -789,7 +791,7 @@ class MuMuPageSurface extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [MuMuPalette.cream, Color(0xFFFFF8F0), Color(0xFFF0E8DC)],
+          colors: [MuMuPalette.cream, Color(0xFFF6F3FF), Color(0xFFFFEFF4)],
         ),
       ),
       child: Stack(
@@ -801,7 +803,7 @@ class MuMuPageSurface extends StatelessWidget {
           Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(24, 18, 24, 14),
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
                 child: Row(
                   children: [
                     Container(
@@ -812,7 +814,7 @@ class MuMuPageSurface extends StatelessWidget {
                         borderRadius: BorderRadius.circular(15),
                       ),
                       padding: const EdgeInsets.all(7),
-                      child: SvgPicture.asset('assets/icon.svg'),
+                      child: Icon(icon, color: Colors.white, size: 22),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -962,7 +964,7 @@ class MuMuAuthorizationDialog extends StatelessWidget {
                 color: MuMuPalette.amberSoft,
                 borderRadius: BorderRadius.circular(22),
               ),
-              child: SvgPicture.asset('assets/icon.svg'),
+              child: const MuMuCat(paws: true),
             ),
             const SizedBox(height: 14),
             Text(title,

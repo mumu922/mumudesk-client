@@ -21,6 +21,7 @@ import 'package:visibility_detector/visibility_detector.dart';
 
 import '../../utils/multi_window_manager.dart';
 import '../mumudesk/mumudesk_shell.dart';
+import '../mumudesk/mumudesk_theme.dart';
 import '../mumudesk/mumudesk_nav.dart';
 
 const double _kTabBarHeight = kDesktopRemoteTabBarHeight;
@@ -682,12 +683,11 @@ class _DesktopTabState extends State<DesktopTab>
                       child: Row(children: [
                         Offstage(
                           offstage: !showLogo,
-                          child: loadIcon(16),
+                          child: isMuMuDeskWindows ? const MuMuCat(size: 24) : loadIcon(16),
                         ),
                         Offstage(
                             offstage: !showTitle,
-                            child: const Text(
-                              "RustDesk",
+                            child: Text(isMuMuDeskWindows ? kMuMuAppDisplayName : "RustDesk",
                               style: TextStyle(fontSize: 13),
                             ).marginOnly(left: 2))
                       ]).marginOnly(
@@ -1200,7 +1200,7 @@ class _TabState extends State<_Tab> with RestorationMixin {
         },
         onTap: () => widget.onTap(),
         child: Container(
-            decoration: isSelected && widget.selectedBorderColor != null
+            decoration: !isMuMuDeskWindows && isSelected && widget.selectedBorderColor != null
                 ? BoxDecoration(
                     border: Border(
                       bottom: BorderSide(
@@ -1211,7 +1211,13 @@ class _TabState extends State<_Tab> with RestorationMixin {
                   )
                 : null,
             child: Container(
-              color: isSelected
+              margin: isMuMuDeskWindows ? const EdgeInsets.symmetric(vertical: 3) : null,
+              decoration: isMuMuDeskWindows
+                  ? BoxDecoration(
+                      color: isSelected ? MuMuPalette.mint : Colors.transparent,
+                      borderRadius: BorderRadius.circular(11))
+                  : null,
+              color: isMuMuDeskWindows ? null : isSelected
                   ? widget.selectedTabBackgroundColor
                   : widget.unSelectedTabBackgroundColor,
               child: Row(

@@ -2,10 +2,32 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart' show showToast;
 import 'package:flutter_hbb/models/model.dart' show FFI;
-import 'package:flutter_hbb/models/platform_model.dart' show bind;
 
 import 'mumudesk_game_mode.dart';
 import 'mumudesk_theme.dart';
+
+String muMuRouteText(bool? direct, String detail, {bool compact = false}) {
+  if (direct == null) return '连接中';
+  if (direct) {
+    return switch (detail) {
+      'lan' => '局域网直连',
+      'ip' => '指定地址直连',
+      'punch' => '打洞直连',
+      _ => '直连',
+    };
+  }
+  if (detail == 'turn') return 'WebRTC 中转 · TURN';
+  final fields = detail.split('|');
+  if (fields.length != 2 || fields.last.isEmpty) return '中转 · 节点未回报';
+  final label = switch (fields.first) {
+    'qclaw' => '腾讯 QClaw',
+    'shanghai' => '华为上海',
+    'shared' => '共享节点',
+    _ => '',
+  };
+  if (label.isEmpty) return '中转 · ${fields.last}';
+  return compact ? '中转 · $label' : '中转 · $label  ${fields.last}';
+}
 
 class MuMuSessionStatus extends StatelessWidget {
   final FFI ffi;
@@ -26,14 +48,7 @@ class MuMuSessionStatus extends StatelessWidget {
     final transport = model.cachedPeerData.streamType;
     final fps = connected ? quality.currentDecodedFps : null;
     final screen = model.pi.tryGetDisplayIfNotAllDisplay();
-    final relayEndpoint = model.direct == false
-        ? bind.mainGetCommonSync(key: 'mumudesk-relay-endpoint').trim()
-        : '';
-    final route = model.direct == true
-        ? '直连'
-        : relayEndpoint.isEmpty
-            ? '中转 · 节点待回报'
-            : '中转 · $relayEndpoint';
+    final route = muMuRouteText(model.direct, model.cachedPeerData.muMuRoute);
     return {
       '连接方式': !connected
           ? '连接中'
@@ -76,7 +91,7 @@ class MuMuSessionStatus extends StatelessWidget {
               alignment: Alignment.topRight,
               insetPadding: const EdgeInsets.fromLTRB(12, 48, 12, 12),
               child: SizedBox(
-                  width: 340,
+                  width: 378,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(20, 12, 14, 18),
                     child: AnimatedBuilder(
@@ -88,32 +103,45 @@ class MuMuSessionStatus extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 Row(children: [
-                                  Expanded(
-                                      child: Text('连接信息',
-                                          style: muMuText(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w700))),
-                                  IconButton(
-                                      tooltip: '关闭',
-                                      icon: const Icon(Icons.close_rounded),
-                                      onPressed: () => Navigator.pop(dialog)),
-                                ]),
-                                for (final row in info.entries)
-                                  Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          vertical: 6),
-                                      child: Row(children: [
-                                        Text(row.key),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                            child: Text(row.value,
-                                                textAlign: TextAlign.end,
-                                                style: const TextStyle(
-                                                    fontWeight:
-                                                        FontWeight.w600))),
-                                      ])),
-                                const SizedBox(height: 12),
-                                OutlinedButton.icon(
+                          const MuMuCat(size: 44, paws: true),
+                          const SizedBox(width: 10),
+                          Expanded(child: Text('连接信息',
+                            style: muMuText(fontSize: 18, fontWeight: FontWeight.w800))),
+                          IconButton(
+                            tooltip: '关闭', icon: const Icon(Icons.close_rounded),
+                            onPressed: () => Navigator.pop(dialog)),
+                        ]),
+                        const SizedBox(height: 12),
+                        Container(
+                          decoration: BoxDecoration(color: MuMuPalette.cream,
+                              borderRadius: BorderRadius.circular(16)),
+                          padding: const EdgeInsets.all(14),
+                          child: Row(children: [
+                            const Icon(Icons.route_rounded, color: MuMuPalette.teal),
+                            const SizedBox(width: 12),
+                            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(info['连接方式']!,style: muMuText(fontSize: 14,
+                                fontWeight: FontWeight.w700, color: MuMuPalette.forestDeep)),
+                              const SizedBox(height: 4),
+                              Text(info['传输保护']!,style: muMuText(fontSize: 12,
+                                  color: ffi.ffiModel.secure == true
+                                      ? MuMuPalette.inkMuted : MuMuPalette.amber)),
+                            ])),
+                          ]),
+                        ),
+                        const SizedBox(height: 10),
+                        for (final row in info.entries)
+                          if (row.key != '传输保护' && row.key != '连接方式')
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8,horizontal: 4),
+                              child: Row(children: [
+                                Text(row.key,style: muMuText(fontSize: 13, color: MuMuPalette.inkMuted)),
+                                const SizedBox(width: 12),
+                                Expanded(child: Text(row.value,textAlign: TextAlign.end,
+                                    style: muMuText(fontWeight: FontWeight.w700))),
+                              ])),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
                                     icon: const Icon(Icons.copy_rounded,
                                         size: 16),
                                     label: const Text('复制连接信息'),
@@ -159,7 +187,9 @@ class MuMuSessionStatus extends StatelessWidget {
                 if (!compact) ...[
                   const SizedBox(width: 5),
                   Text(
-                      [fields['连接方式']!, fields['解码帧率']!, fields['网络延迟']!]
+                      [muMuRouteText(ffi.closed ? null : ffi.ffiModel.direct,
+                            ffi.ffiModel.cachedPeerData.muMuRoute, compact: true),
+                          fields['解码帧率']!, fields['网络延迟']!]
                           .where((item) => item != '—')
                           .join('  '),
                       style:

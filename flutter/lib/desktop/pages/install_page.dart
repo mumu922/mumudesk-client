@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/desktop/mumudesk/mumudesk_theme.dart';
 import 'package:flutter_hbb/desktop/widgets/install_directory_confirmation.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -20,7 +21,7 @@ class InstallPage extends StatefulWidget {
 }
 
 class _InstallPageState extends State<InstallPage> {
-  final tabController = DesktopTabController(tabType: DesktopTabType.main);
+  final tabController = DesktopTabController(tabType: isMuMuDeskWindows ? DesktopTabType.install : DesktopTabType.main);
 
   _InstallPageState() {
     Get.put<DesktopTabController>(tabController);
@@ -161,6 +162,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
     final privacyUrl = isCustomClient
         ? 'https://github.com/mumu922/mumudesk-client/blob/main/README.md'
         : 'https://rustdesk.com/privacy.html';
+    if (isMuMuDeskWindows) return _windowsSetup(privacyUrl);
     return Scaffold(
         backgroundColor: null,
         body: SingleChildScrollView(
@@ -216,9 +218,6 @@ class _InstallPageBodyState extends State<_InstallPageBody>
               Option(desktopicon, label: 'Create desktop icon')
                   .marginOnly(bottom: 7),
               Option(printer, label: 'Install {$appName} Printer'),
-              if (isWindows && appName == 'MuMuDesk')
-                Option(vigemBus, label: '安装 ViGEmBus 手柄驱动')
-                    .marginOnly(bottom: 7),
               Container(
                   padding: EdgeInsets.all(12),
                   decoration: BoxDecoration(
@@ -301,6 +300,98 @@ class _InstallPageBodyState extends State<_InstallPageBody>
             ],
           ).paddingSymmetric(horizontal: 4 * em, vertical: 3 * em),
         ));
+  }
+
+  Widget _windowsSetup(String privacyUrl) {
+    Widget choice(RxBool value, String title, String subtitle, IconData icon) {
+      return Expanded(child: Obx(() => Material(
+        color: value.value ? MuMuPalette.mint : MuMuPalette.surfaceMuted,
+        borderRadius: BorderRadius.circular(15),
+        child: CheckboxListTile(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          secondary: Icon(icon, size: 21, color: MuMuPalette.tealDark),
+          title: Text(title, style: muMuText(fontSize: 13, fontWeight: FontWeight.w700)),
+          subtitle: Text(subtitle,
+              style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
+          value: value.value,
+          onChanged: btnEnabled.value ? (checked) => value.value = checked == true : null,
+        ),
+      )));
+    }
+
+    return Scaffold(
+      backgroundColor: MuMuPalette.cream,
+      body: Column(children: [
+        Expanded(child: ListView(
+          padding: const EdgeInsets.fromLTRB(32, 15, 32, 8),
+          children: [
+            Row(children: [
+              const MuMuCat(size: 65, paws: true),
+              const SizedBox(width: 14),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('安装沐木远控', style: muMuText(fontSize: 23, fontWeight: FontWeight.w800)),
+                Text('v$kMuMuAppVersion   ·   Windows x64', style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
+              ])),
+              if (!bind.installShowRunWithoutInstall()) Obx(() => TextButton.icon(
+                onPressed: btnEnabled.value ? () => bind.installRunWithoutInstall() : null,
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: const Text('仅运行一次'))),
+            ]),
+            const SizedBox(height: 12),
+            MuMuSettingsCard(title: '安装位置', icon: Icons.folder_rounded,
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
+              children: [
+                Row(children: [
+                  Expanded(child: TextField(controller: controller, readOnly: true,
+                    style: muMuText(fontSize: 13),
+                    decoration: const InputDecoration(isDense: true))),
+                  const SizedBox(width: 12),
+                  Obx(() => OutlinedButton(
+                    onPressed: btnEnabled.value ? selectInstallPath : null,
+                    child: const Text('更改目录'))),
+                ]),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: controller, builder: (_, value, __) =>
+                      InstallDirectoryWarning(directoryPath: value.text)),
+              ]),
+            Row(children: [
+              choice(startmenu, '开始菜单', '创建快捷方式', Icons.apps_rounded),
+              const SizedBox(width: 10),
+              choice(desktopicon, '桌面图标', '从桌面打开沐木', Icons.desktop_windows_rounded),
+            ]),
+            const SizedBox(height: 9),
+            Row(children: [
+              choice(printer, '远程打印机', '在连接的电脑上打印', Icons.print_rounded),
+              const SizedBox(width: 10),
+              choice(vigemBus, 'ViGEmBus 手柄驱动', '被控端接收手柄输入时需要', Icons.sports_esports_rounded),
+            ]),
+            const SizedBox(height: 10),
+            Text('驱动随包提供。安装时可能需要管理员确认，若系统提示重启，请先保存工作。',
+                style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
+          ],
+        )),
+        Obx(() => showProgress.value ? const LinearProgressIndicator(minHeight: 3) : const SizedBox(height: 3)),
+        Material(color: MuMuPalette.surface, child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          child: Row(children: [
+            Expanded(child: Wrap(children: [
+              TextButton(onPressed: () => launchUrlString(privacyUrl),
+                  child: const Text('使用说明与隐私政策')),
+              TextButton(onPressed: () => launchUrlString('https://github.com/mumu922/mumudesk-client/blob/main/LICENCE'),
+                  child: const Text('开源许可')),
+            ])),
+            Obx(() => OutlinedButton(onPressed: cancelEnabled.value ? () => windowManager.close() : null,
+                child: const Text('取消'))),
+            const SizedBox(width: 12),
+            Obx(() => FilledButton.icon(
+                onPressed: btnEnabled.value ? install : null,
+                icon: const Icon(Icons.check_circle_outline, size: 18),
+                label: const Text('同意并安装'))),
+          ]),
+        )),
+      ]),
+    );
   }
 
   Future<void> install() async {

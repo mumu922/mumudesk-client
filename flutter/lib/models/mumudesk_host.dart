@@ -8,6 +8,7 @@ typedef LocalServiceIssue = ({String label, String hint});
 class MuMuHostStatus {
   final String service;
   final String startup;
+  final String gamepadDriver;
   final String password;
   final Map<String, String> options;
   final bool? twoFactor;
@@ -17,6 +18,7 @@ class MuMuHostStatus {
   const MuMuHostStatus({
     this.service = 'unknown',
     this.startup = 'unknown',
+    this.gamepadDriver = 'unknown',
     this.password = 'unknown',
     this.options = const {},
     this.twoFactor,
@@ -31,6 +33,7 @@ class MuMuHostStatus {
       return MuMuHostStatus(
         service: data['service'] as String,
         startup: data['startup'] as String,
+        gamepadDriver: data['gamepadDriver'] as String? ?? 'unknown',
         password: server?['password'] as String? ?? 'unknown',
         options: Map<String, String>.from(server?['options'] ?? const {}),
         twoFactor: server?['twoFactor'] as bool?,

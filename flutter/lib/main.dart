@@ -368,7 +368,18 @@ bool get _fixedBrandTheme =>
 ThemeData muMuClientTheme() => mumuThemeData().copyWith(
       extensions: <ThemeExtension<dynamic>>[
         ColorThemeExtension.light,
-        TabbarTheme.light,
+        isMuMuDeskWindows ? const TabbarTheme(
+          selectedTabIconColor: MuMuPalette.tealDark,
+          unSelectedTabIconColor: MuMuPalette.inkMuted,
+          selectedTextColor: MuMuPalette.forestDeep,
+          unSelectedTextColor: MuMuPalette.inkMuted,
+          selectedIconColor: MuMuPalette.tealDark,
+          unSelectedIconColor: MuMuPalette.inkMuted,
+          dividerColor: MuMuPalette.border,
+          hoverColor: MuMuPalette.surfaceMuted,
+          closeHoverColor: MuMuPalette.coralSoft,
+          selectedTabBackgroundColor: MuMuPalette.mint,
+        ) : TabbarTheme.light,
       ],
     );
 

@@ -68,6 +68,7 @@ class CachedPeerData {
   bool secure = false;
   bool direct = false;
   String streamType = '';
+  String muMuRoute = '';
 
   CachedPeerData();
 
@@ -81,6 +82,7 @@ class CachedPeerData {
       'secure': secure,
       'direct': direct,
       'streamType': streamType,
+      'muMuRoute': muMuRoute,
     });
   }
 
@@ -97,6 +99,7 @@ class CachedPeerData {
       data.secure = map['secure'];
       data.direct = map['direct'];
       data.streamType = map['streamType'];
+      data.muMuRoute = map['muMuRoute'] ?? '';
       return data;
     } catch (e) {
       debugPrint('Failed to parse CachedPeerData: $e');
@@ -371,6 +374,7 @@ class FfiModel with ChangeNotifier {
       'link': '',
     }, sessionId, peerId);
     updatePrivacyMode(data.updatePrivacyMode, sessionId, peerId);
+    cachedPeerData.muMuRoute = data.muMuRoute;
     setConnectionType(peerId, data.secure, data.direct, data.streamType);
     await handlePeerInfo(data.peerInfo, peerId, true);
     if (data.lastCursorId.isNotEmpty) {
@@ -389,11 +393,22 @@ class FfiModel with ChangeNotifier {
         closeConnection(id: peerId);
       } else if (name == 'toast') {
         handleToast(evt, sessionId, peerId);
+      } else if (name == 'mumudesk_route') {
+        cachedPeerData.muMuRoute = evt['state'] ?? '';
       } else if (name == 'mumudesk_display') {
         _onDisplayResult(evt['state'] ?? '');
       } else if (name == 'mumudesk_ink') {
         final revision = int.tryParse(evt['state'] ?? '');
         if (revision != null && revision > 0) inkPresented.value = revision;
+      } else if (name == 'mumudesk_rumble') {
+        final fields = (evt['state'] as String? ?? '').split(':');
+        if (fields.length == 2) {
+          final activation = int.tryParse(fields[0]);
+          final motors = int.tryParse(fields[1]);
+          if (activation != null && motors != null) {
+            parent.target?.inputModel.game.rumble(activation, motors);
+          }
+        }
       } else if (name == 'mumudesk_gamepad' || name == 'mumudesk_pen') {
         final fields = (evt['state'] as String? ?? '').split(':');
         final activation = fields.length == 2 ? int.tryParse(fields.first) : null;

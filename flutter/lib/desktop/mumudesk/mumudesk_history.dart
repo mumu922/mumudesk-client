@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:window_manager/window_manager.dart';
 import 'package:flutter_hbb/common.dart' show showToast;
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/utils/http_service.dart' as http;
@@ -8,8 +9,19 @@ import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
 
 import 'mumudesk_theme.dart';
 
-Future<void> showMuMuHistory(BuildContext context) =>
-    showDialog<void>(context: context, builder: (_) => const _HistoryDialog());
+final _historyChanged = ValueNotifier(0);
+
+Future<void> showMuMuHistory(BuildContext context) async {
+  await showDialog<void>(context: context, builder: (_) => const _HistoryDialog());
+  _historyChanged.value++;
+}
+
+Future<List<_Entry>> _readHistory() async {
+  final raw = await bind.mainGetCommon(key: 'mumudesk-history');
+  return (jsonDecode(raw) as List)
+      .map((e) => _Entry(e as Map<String, dynamic>))
+      .toList();
+}
 
 class _Entry {
   static const _kinds = {
@@ -96,10 +108,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
       if (remove != null) {
         await bind.mainSetCommon(key: 'mumudesk-history-clear', value: remove);
       }
-      final raw = await bind.mainGetCommon(key: 'mumudesk-history');
-      final entries = (jsonDecode(raw) as List)
-          .map((e) => _Entry(e as Map<String, dynamic>))
-          .toList();
+      final entries = await _readHistory();
       if (!mounted) return;
       if (remove != null &&
           entries.any((e) => remove == 'all'
@@ -304,4 +313,96 @@ class _HistoryDialogState extends State<_HistoryDialog> {
       ),
     );
   }
+}
+
+class MuMuRecents extends StatefulWidget {
+  final ValueChanged<String> onSelect;
+  const MuMuRecents({super.key, required this.onSelect});
+
+  @override
+  State<MuMuRecents> createState() => _MuMuRecentsState();
+}
+
+class _MuMuRecentsState extends State<MuMuRecents> with WindowListener {
+  late Future<List<_Entry>> _recent = _readHistory();
+
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+    _historyChanged.addListener(onWindowFocus);
+  }
+
+  @override
+  void onWindowFocus() {
+    if (mounted) setState(() => _recent = _readHistory());
+  }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    _historyChanged.removeListener(onWindowFocus);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 20),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        const MuMuBadge(Icons.history_rounded, size: 30),
+        const SizedBox(width: 9),
+        Text('最近连接', style: muMuText(fontSize: 16, fontWeight: FontWeight.w700)),
+        const Spacer(),
+        TextButton(onPressed: () => showMuMuHistory(context), child: const Text('查看全部  ›')),
+      ]),
+      const SizedBox(height: 8),
+      FutureBuilder<List<_Entry>>(future: _recent, builder: (context, state) {
+        final ids = <String>{};
+        final recent = (state.data ?? const <_Entry>[])
+            .where((e) => !e.incoming && e.peer != '未知设备' && ids.add(e.peer))
+            .take(3).toList();
+        if (recent.isEmpty) {
+          return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              decoration: BoxDecoration(color: MuMuPalette.surface,
+                borderRadius: BorderRadius.circular(18), border: Border.all(color: MuMuPalette.border)),
+              child: Row(children: [
+                const MuMuCat(size: 39, sleepy: true),
+                const SizedBox(width: 12),
+                Expanded(child: Text(state.hasError ? '暂时读不到连接记录' :
+                  state.hasData ? '还没有主动连接记录。连接过的电脑会出现在这里。' : '正在读取本机记录…',
+                  style: muMuText(fontSize: 13, color: MuMuPalette.inkMuted))),
+                if (state.hasError) TextButton(onPressed:onWindowFocus, child: const Text('重试')),
+              ]));
+        }
+        return LayoutBuilder(builder: (_, box) {
+          final count = box.maxWidth >= 825 ? 3 : box.maxWidth >= 556 ? 2 : 1;
+          return Wrap(spacing: 12,runSpacing: 10,children: [
+            for (final entry in recent)
+              SizedBox(width:(box.maxWidth-12*(count-1))/count, child: Material(
+                color: Colors.white, shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18), side: const BorderSide(color: MuMuPalette.border)),
+                child: InkWell(borderRadius: BorderRadius.circular(18),
+                  onTap: () => widget.onSelect(entry.peer),
+                  child: Padding(padding: const EdgeInsets.all(14),child: Row(children: [
+                    const MuMuBadge(Icons.desktop_windows_outlined, size: 38,
+                      color: Color(0xff31856e),tint: Color(0xffdef7ee)),
+                    const SizedBox(width: 12),
+                    Expanded(child:Column(crossAxisAlignment: CrossAxisAlignment.start,children: [
+                      Text(entry.peer, maxLines: 1,overflow:TextOverflow.ellipsis,
+                        style:muMuText(fontWeight:FontWeight.w700,mono:true,fontSize:16)),
+                      const SizedBox(height:4),
+                      Text(entry.localTime, style:muMuText(fontSize:11,color:MuMuPalette.inkMuted)),
+                    ])),
+                    const Tooltip(message: '填入设备 ID', child:Icon(Icons.north_east_rounded,
+                      size:18,color:MuMuPalette.teal)),
+                  ])),
+                ),
+              )),
+          ]);
+        });
+      }),
+    ]),
+  );
 }

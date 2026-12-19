@@ -434,9 +434,9 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Color(0xFFF8F4EC),
+            Color(0xFFFAF8FF),
             MuMuPalette.cream,
-            Color(0xFFF1E9DC),
+            Color(0xFFFFF0EA),
           ],
         ),
       ),
@@ -479,94 +479,38 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
 
   Widget _buildBrandPanel() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(30, 32, 30, 30),
+      padding: const EdgeInsets.fromLTRB(30, 26, 30, 32),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF1C5146),
-            MuMuPalette.forest,
-            MuMuPalette.forestDeep
-          ],
+          colors: [MuMuPalette.forestSoft, MuMuPalette.forestDeep],
         ),
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(30),
         boxShadow: const [
-          BoxShadow(
-            color: Color(0x33132F2A),
-            blurRadius: 30,
-            offset: Offset(0, 14),
-          ),
+          BoxShadow(color: MuMuPalette.shadow, blurRadius: 26, offset: Offset(0, 10)),
         ],
       ),
-      child: Stack(
-        clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Positioned(
-            right: -58,
-            top: -48,
-            child: IgnorePointer(
-              child: Container(
-                width: 210,
-                height: 210,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: MuMuPalette.mint.withOpacity(0.12),
-                    width: 18,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const MuMuBrandMark(
-                size: 58,
-                padding: 6,
-                radius: 18,
-              ),
-              const SizedBox(height: 24),
-              Text(
-                kMuMuAppDisplayName,
-                style: muMuText(
-                  fontSize: 30,
-                  fontWeight: FontWeight.w800,
-                  color: Colors.white,
-                  letterSpacing: -0.6,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '登录账号，让常用设备跟着你走',
-                style: muMuText(
-                  fontSize: 14,
-                  color: MuMuPalette.mint.withOpacity(0.86),
-                  height: 1.5,
-                ),
-              ),
-              const SizedBox(height: 30),
-              _brandFeature(
-                Icons.devices_rounded,
-                '多设备地址簿',
-                '家和公司电脑一处管理，登录后自动同步。',
-              ),
-              const SizedBox(height: 18),
-              _brandFeature(
-                Icons.fiber_manual_record_rounded,
-                '在线状态一目了然',
-                '在线设备实时标记，双击即可发起远控。',
-              ),
-              const SizedBox(height: 18),
-              _brandFeature(
-                Icons.lock_outline_rounded,
-                '加密远控',
-                '远程会话使用端到端加密。',
-              ),
-            ],
-          ),
+          Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(kMuMuAppDisplayName, style: muMuText(
+                fontSize: 25, fontWeight: FontWeight.w800, color: Colors.white)),
+              const SizedBox(height: 7),
+              Text('你的设备，随时相见', style: muMuText(
+                fontSize: 14, color: MuMuPalette.mint)),
+            ])),
+            const MuMuCat(size: 100, paws: true),
+          ]),
+          const Divider(color: Colors.white24, height: 42),
+          _brandFeature(Icons.devices_rounded, '常用设备', '把家里和办公室的电脑放进同一个地址簿。'),
+          const SizedBox(height: 20),
+          _brandFeature(Icons.folder_copy_rounded, '分组与备注', '在不同电脑上找到熟悉的设备名称。'),
+          const SizedBox(height: 20),
+          _brandFeature(Icons.lock_outline_rounded, '连接前确认', '只向信任的人授权，连接时可以调整权限。'),
         ],
       ),
     );
@@ -678,7 +622,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                 width: 42,
                 height: 42,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE6F4EE),
+                  color: registering ? MuMuPalette.amberSoft : MuMuPalette.mint,
                   borderRadius: BorderRadius.circular(13),
                 ),
                 child: Icon(
@@ -1095,7 +1039,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
       builder: (context, constraints) {
         final horizontal = constraints.maxWidth >= 1100 ? 42.0 : 26.0;
         return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(horizontal, 28, horizontal, 40),
+          padding: EdgeInsets.fromLTRB(horizontal, 18, horizontal, 36),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1160),
@@ -1118,62 +1062,18 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
 
   Widget _buildDashboardHeader() {
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: MuMuPalette.amberSoft.withOpacity(0.8),
-                  borderRadius: BorderRadius.circular(99),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.verified_user_rounded,
-                      size: 14,
-                      color: MuMuPalette.amber,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '$kMuMuAppDisplayName账号',
-                      style: muMuText(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: MuMuPalette.forestSoft,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '我的账号',
-                style: muMuText(
-                  fontSize: 30,
-                  fontWeight: FontWeight.w800,
-                  color: MuMuPalette.ink,
-                  height: 1.15,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 7),
-              Text(
-                '管理登录信息，并查看已同步到地址簿的常用设备。',
-                style: muMuText(
-                  fontSize: 13,
-                  color: MuMuPalette.inkMuted,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 16),
+        const MuMuCat(size: 56, paws: true),
+        const SizedBox(width: 14),
+        Expanded(child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('我的账号', style: muMuText(fontSize: 22, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Text('个人资料和地址簿', style: muMuText(fontSize: 13, color: MuMuPalette.inkMuted)),
+          ],
+        )),
+        const SizedBox(width: 12),
         Wrap(
           spacing: 8,
           children: [
@@ -1233,7 +1133,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              Color(0xFF1D5147),
+              Color(0xFF7868CE),
               MuMuPalette.forest,
               MuMuPalette.forestDeep,
             ],
@@ -1658,7 +1558,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     return AnimatedBuilder(
       animation: gFFI.serverModel,
       builder: (context, _) {
-        final rawId = gFFI.serverModel.serverId.text.trim();
+        final rawId = gFFI.serverModel.deviceId;
         final status = gFFI.serverModel.connectStatus;
         final issue = gFFI.serverModel.localServiceIssue;
         final online = status == 1;
@@ -1675,7 +1575,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                Color(0xFF1B4B42),
+                Color(0xFF8272DA),
                 MuMuPalette.forest,
                 MuMuPalette.forestDeep
               ],

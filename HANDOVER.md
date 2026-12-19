@@ -1,6 +1,41 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 北京时间 01:33。Windows x64，产品 1.0.0，核心 1.5.5。当前源码基线 `0b548b9f7960bbfc714f7d64cb4c0efb761bdc29`。游戏档与白板见 6f3a88361，软编线程及屏蔽撤权见 96313ab1b，注册、语音和更新保护见 f3aa88a81，聊天收件目标及停服提示见 021587269。
+更新于 2026-12-20 北京时间 04:26。当前工作树正在准备产品 1.1.0，基线 203131085be21a163c4686f4c1945d30cd90d6f4，正式发布尚未执行。以下是本轮唯一有效状态。文末旧表保留为历史证据，不能覆盖本节判断。
+
+## 1. 本轮产品状态
+
+| 类别 | 当前判定 | 证据与范围 |
+| --- | --- | --- |
+| UI 重做 | 已真实通过（Win11 Flutter 组件渲染，非双机验收） | 22 张本地截图覆盖首页、登录、注册、账号、六个设置页、安装页、授权卡、游戏模式、手柄、连接信息、聊天、文件、工具栏及四个菜单。截图只证明组件渲染，不证明真机业务。 |
+| 连接信息 | 已真实通过（组件路径） | 工具栏显示打洞/局域网/指定地址直连、腾讯 QClaw、华为上海、共享节点和实际 endpoint。真实会话的端点仍须朋友真机核对。 |
+| 默认显示 | 已真实通过（代码与组件回读） | MuMu 默认使用 adaptive，保留设备已保存的 original/custom。工具栏可在适应窗口、原始尺寸、自定义缩放之间切换。 |
+| 游戏模式 | 已真实通过（组件与回执解析专项） | 流畅、均衡、画质、高性能、60/90/120 和恢复预设均有卡片入口。会话是否达到目标帧率仍待两台正常 Windows 真机。 |
+| 手柄 | 已真实通过（SDL3 组件） | SDL3 虚拟输入读到四轴、五档扳机、4104 按键值和双马达停止回执。没有实体手柄和第二台真机，不能写成原生透传通过。ViGEmBus 状态现在读取 Windows 服务，界面区分缺失/停止/运行/未知。 |
+| 安装组件 | 已真实通过（本机包组件校验） | SDL3、ViGEmBus、USB/IP、OpenSSH 组件下载并校验，随包目录和许可证说明已写入。未在本机安装驱动。 |
+| 客户端更新 | 已真实通过（代码与隔离条件专项） | GitHub Release 严格匹配 vX.Y.Z、文件名、清单和 digest，下载显示字节进度并二次校验。活动会话延后安装。没有在宿主安装或真实升级。 |
+| 原生编译 | 已真实通过（Win11 Rust 1.75 离线编译） | cargo test --lib --no-run --offline --locked --features flutter,hwcodec,vram 成功，19 条既有 warning，无 error。Flutter analyze 129 条既有 info，无 error/warning。 |
+| 真实双端核心 | 未通过（条件缺失） | 已通过的会话 652 不重测。当前没有朋友真机的日志、截图和实体手柄，不能把真机帧率、鼠标反馈、语音、权限、无人值守或硬件透传写成通过。 |
+
+## 2. 正式包与 Release
+
+- 版本目标为 1.1.0，源码提交号须以正式构建前的推送 SHA 为准。
+- 正式安装包和便携包尚未生成。用户已授权公开 Release v1.1.0，流程是先推送源码，再用 mumudesk-windows.yml 手动打包 publish=false，本机核对 EXE 版本属性、包内依赖和 SHA256SUMS.txt，最后创建 v1.1.0 Release 并上传安装包、便携包、校验清单、许可证和说明。
+- 工作流不再由 tag push 自动触发，避免重复构建。华为上海不写死，由生产账号服务运行时目录下发。构建包不会从中转发送。
+- 录像跳过，HDR 仅预览。未连接生产账号、中转或真实邮件。
+
+## 3. 真机验收入口
+
+逐项操作和通过条件见 docs/MuMuDesk-Windows-Real-Machine-Checklist.md。其中异网打洞、30/60 档帧率、鼠标反馈、文件、剪贴板、语音、权限撤销、无人值守、自定义 ID、更新和手柄均要求双端日志或截图。VMware 只作为虚拟机最差情况与策略检查，不能代替朋友真机。
+
+## 4. 本轮回归面
+
+- UI 路径：mumudesk_shell.dart、mumudesk_home_page.dart、mumudesk_account.dart、mumudesk_settings.dart、mumudesk_game_mode.dart、mumudesk_session_status.dart、remote_toolbar.dart、server_page.dart、file_manager_page.dart、chat_page.dart、install_page.dart。
+- 运行路径：src/mumudesk/update.rs、src/flutter_ffi.rs、src/mumudesk/host.rs、src/tray.rs、src/platform/windows.rs、src/server/gamepad.rs、src/client/io_loop.rs 和 SDL/ViGEmBus 桥接。
+- 这些改动没有改变旧端的非 MuMu 路径。安装驱动仍由 Windows 系统授权决定，未伪造安装成功。
+
+## 5. 历史证据说明
+
+下方旧表记录会话 652、VMware、本地账号页和此前组件测试的范围。它们继续有效，但“已真实通过”只对旧表写明的专项、组件、本机或 VM 范围有效，不能推导本轮真机双端完成。
 
 ## 本轮正式 Windows 包结果
 

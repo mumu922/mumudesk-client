@@ -9,10 +9,35 @@ import 'package:ffi/ffi.dart';
 import 'package:win32/win32.dart' as win32;
 
 import '../utils/game_keys.dart';
+import 'sdl_gamepad.dart';
 import '../utils/mumudesk_services.dart';
+
+final _sdlPads = SdlGamepads.load();
+
+String? gamepadName(int index) => _sdlPads == null
+    ? (readGamepad(index) != null ? 'XInput' : null)
+    : _sdlPads!.name(index);
+
+void closeGamepad(int index) => _sdlPads?.close(index);
+
+bool rumbleGamepad(int index, int motors) {
+  if (!Platform.isWindows || index < 0 || index > 3 || motors < 0 || motors > 65535) return false;
+  if (_sdlPads != null) return _sdlPads!.rumble(index, motors);
+  try {
+    return using((arena) {
+      final v = arena<win32.XINPUT_VIBRATION>();
+      v.ref.wLeftMotorSpeed = (motors >> 8) * 257;
+      v.ref.wRightMotorSpeed = (motors & 255) * 257;
+      return win32.XInputSetState(index, v) == 0;
+    });
+  } catch (_) {
+    return false;
+  }
+}
 
 PadSample? readGamepad(int index) {
   if (!Platform.isWindows || index < 0 || index > 3) return null;
+  if (_sdlPads != null) return _sdlPads!.read(index);
   try {
     return using((arena) {
       final state = arena<win32.XINPUT_STATE>();
@@ -133,7 +158,10 @@ bool launchSystemSsh(
     final dir = arena<Uint16>(win32.MAX_PATH).cast<Utf16>();
     final length = win32.GetSystemDirectory(dir, win32.MAX_PATH);
     if (length == 0 || length >= win32.MAX_PATH) return false;
-    final ssh = dir.toDartString() + r'\OpenSSH\ssh.exe';
+    final system = dir.toDartString() + r'\OpenSSH\ssh.exe';
+    final ssh = File(system).existsSync()
+        ? system
+        : File(Platform.resolvedExecutable).parent.path + r'\OpenSSH\ssh.exe';
     if (!File(ssh).existsSync()) return false;
     return win32.ShellExecute(
             0,
