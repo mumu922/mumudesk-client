@@ -96,4 +96,3 @@ async function connectWeb() {
 }
 connect.addEventListener('click', connectWeb);
 window.addEventListener('pagehide', clean);
-
