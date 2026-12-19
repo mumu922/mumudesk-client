@@ -81,7 +81,7 @@ struct UserDelay {
     fps_before_congestion: Option<u32>, // level to return to once replies are good again
     samples_since_restore: Option<u8>,  // set by a restore, cleared once it proved stable
     stall_reference_fps: Option<u32>,   // fps when the outstanding probe passed two seconds
-    startup_good_samples: u8,           // u8::MAX permanently ends startup acceleration
+    startup_good_samples: u8,           // u8::MAX ends probing for the current cap
 }
 
 impl UserDelay {
@@ -564,7 +564,10 @@ impl VideoQoS {
 
     #[cfg(any(windows, test))]
     pub(super) fn apply_game_video(&mut self, id: i32, video: &GameVideo) -> bool {
-        if !self.users.contains_key(&id) || !(5..=MAX_FPS).contains(&video.fps) {
+        let Some(user) = self.users.get_mut(&id) else {
+            return false;
+        };
+        if !(5..=MAX_FPS).contains(&video.fps) {
             return false;
         }
         let quality = match (video.quality.enum_value(), video.custom_quality) {
@@ -574,6 +577,16 @@ impl VideoQoS {
             }
             _ => return false,
         };
+        // A stream at its previous cap has finished startup probing. Reuse the
+        // two-clean-reply ramp on an explicit increase, never during recovery.
+        let previous = user.custom_fps.unwrap_or(FPS);
+        if !user.lock_fps
+            && !video.lock_fps
+            && video.fps > previous
+            && user.delay.fps == Some(previous)
+        {
+            user.delay.startup_good_samples = 0;
+        }
         self.user_image_quality(id, quality);
         self.user_custom_fps(id, video.fps);
         self.user_lock_fps(id, video.lock_fps);

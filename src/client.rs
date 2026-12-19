@@ -3706,10 +3706,10 @@ impl LoginConfigHandler {
     /// * `bitrate` - The given bitrate.
     /// * `quantizer` - The given quantizer.
     pub fn save_custom_image_quality(&mut self, image_quality: i32) -> Message {
-        #[cfg(all(windows, feature = "flutter"))]
-        self.cancel_game_mode();
         let mut misc = Misc::new();
         misc.set_option(OptionMessage {
+            #[cfg(all(windows, feature = "flutter"))]
+            supported_decoding: self.leave_game_profile().into(),
             custom_image_quality: image_quality << 8,
             ..Default::default()
         });
@@ -3729,11 +3729,13 @@ impl LoginConfigHandler {
     /// * `value` - The image quality.
     pub fn save_image_quality(&mut self, value: String) -> Option<Message> {
         #[cfg(all(windows, feature = "flutter"))]
-        self.cancel_game_mode();
+        let restore_decoder = self.leave_game_profile();
         let mut res = None;
         if let Some(q) = self.get_image_quality_enum(&value, false) {
             let mut misc = Misc::new();
             misc.set_option(OptionMessage {
+                #[cfg(all(windows, feature = "flutter"))]
+                supported_decoding: restore_decoder.into(),
                 image_quality: q.into(),
                 ..Default::default()
             });
@@ -3766,14 +3768,18 @@ impl LoginConfigHandler {
     pub fn set_custom_fps(&mut self, fps: i32, save_config: bool) -> Message {
         let mut misc = Misc::new();
         misc.set_option(OptionMessage {
+            #[cfg(all(windows, feature = "flutter"))]
+            supported_decoding: if save_config {
+                self.leave_game_profile().into()
+            } else {
+                Default::default()
+            },
             custom_fps: fps,
             ..Default::default()
         });
         let mut msg_out = Message::new();
         msg_out.set_misc(misc);
         if save_config {
-            #[cfg(all(windows, feature = "flutter"))]
-            self.cancel_game_mode();
             let mut config = self.load_config();
             config
                 .options
@@ -4073,12 +4079,9 @@ impl LoginConfigHandler {
     }
 
     pub fn update_supported_decodings(&self) -> Message {
-        let decoding = scrap::codec::Decoder::supported_decodings(
-            Some(&self.id),
-            use_texture_render(),
-            self.adapter_luid,
-            &self.mark_unsupported,
-        );
+        let decoding = self.get_supported_decoding();
+        #[cfg(all(windows, feature = "flutter"))]
+        let decoding = self.game_decoding(decoding);
         let mut misc = Misc::new();
         misc.set_option(OptionMessage {
             supported_decoding: hbb_common::protobuf::MessageField::some(decoding),

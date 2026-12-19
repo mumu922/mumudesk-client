@@ -2,7 +2,7 @@ use super::{
     game_request::Action, game_result::Status, BoolOption, ConnType, DisplayResolution,
     GameRequest, GameResult, GameVideo, ImageQuality, LoginConfigHandler, OptionMessage,
 };
-use base::message_proto::Resolution;
+use base::message_proto::{supported_decoding::PreferCodec, Chroma, Resolution, SupportedDecoding};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -60,6 +60,32 @@ struct Pending {
 }
 
 impl LoginConfigHandler {
+    pub(super) fn realtime_profile(&self) -> bool {
+        matches!(self.game.profile, 1 | 4 | 60 | 90 | 120 | 144)
+    }
+
+    // Scope the preference to this session. Never rewrite a manual codec or
+    // switch a 4:4:4 request to an encoder that only supports 4:2:0.
+    pub(super) fn game_decoding(&self, mut decoding: SupportedDecoding) -> SupportedDecoding {
+        if self.realtime_profile()
+            && decoding.prefer == PreferCodec::Auto.into()
+            && decoding.prefer_chroma == Chroma::I420.into()
+        {
+            let host = &self.supported_encoding;
+            decoding.prefer = if host.h264 && decoding.ability_h264 > 0 {
+                PreferCodec::H264
+            } else if host.h265 && decoding.ability_h265 > 0 {
+                PreferCodec::H265
+            } else if host.vp8 && decoding.ability_vp8 > 0 {
+                PreferCodec::VP8
+            } else {
+                PreferCodec::Auto
+            }
+            .into();
+        }
+        decoding
+    }
+
     // Only video fields belong in a live update. Reusing a login message would
     // also resend permissions and decoder preferences.
     fn game_options(&self, target: i32) -> Option<OptionMessage> {
@@ -202,10 +228,12 @@ impl LoginConfigHandler {
         }))
     }
 
-    pub(crate) fn cancel_game_mode(&mut self) {
+    pub(super) fn leave_game_profile(&mut self) -> Option<SupportedDecoding> {
+        let restore = self.realtime_profile();
         self.game.profile = 0;
         self.game.pending = None;
         self.game.last = None;
+        restore.then(|| self.get_supported_decoding())
     }
 
     pub(crate) fn reset_game_mode_on_reconnect(&mut self) {
@@ -511,6 +539,47 @@ impl<T: crate::ui_session_interface::InvokeUiSession> crate::ui_session_interfac
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn realtime_preset_uses_a_common_codec_and_restores_auto() {
+        let mut login = LoginConfigHandler::default();
+        login.game.profile = 60;
+        login.supported_encoding.h264 = true;
+        login.supported_encoding.h265 = true;
+        login.supported_encoding.vp8 = true;
+        let mut decoder = SupportedDecoding {
+            ability_h264: 1,
+            ability_h265: 1,
+            ability_vp8: 1,
+            ..Default::default()
+        };
+        let selected = |host: &LoginConfigHandler, caps: &SupportedDecoding| {
+            host.game_decoding(caps.clone()).prefer.enum_value().unwrap()
+        };
+        assert_eq!(selected(&login, &decoder), PreferCodec::H264);
+        decoder.ability_h264 = 0;
+        assert_eq!(selected(&login, &decoder), PreferCodec::H265);
+        login.supported_encoding.h265 = false;
+        assert_eq!(selected(&login, &decoder), PreferCodec::VP8);
+        login.game.profile = 0;
+        assert_eq!(login.game_decoding(decoder.clone()), decoder);
+    }
+
+    #[test]
+    fn smooth_preset_preserves_manual_codec_and_full_chroma() {
+        let mut login = LoginConfigHandler::default();
+        login.game.profile = 1;
+        login.supported_encoding.h264 = true;
+        let mut decoder = SupportedDecoding {
+            ability_h264: 1,
+            prefer: PreferCodec::AV1.into(),
+            ..Default::default()
+        };
+        assert_eq!(login.game_decoding(decoder.clone()), decoder);
+        decoder.prefer = PreferCodec::Auto.into();
+        decoder.prefer_chroma = Chroma::I444.into();
+        assert_eq!(login.game_decoding(decoder.clone()), decoder);
+    }
 
     #[test]
     fn game_caps_restore_saved_quality_without_changing_peer_preferences() {

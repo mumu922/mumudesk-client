@@ -19,6 +19,26 @@ fn reply(qos: &mut VideoQoS, delay: u32) {
 }
 
 #[test]
+fn raising_a_running_preset_probes_the_new_cap_on_clean_replies() {
+    let mut qos = session(30, true);
+    for _ in 0..6 {
+        reply(&mut qos, 10);
+    }
+    assert_eq!(qos.fps(), 30);
+    let video = GameVideo {
+        custom_quality: 50,
+        fps: 60,
+        ..Default::default()
+    };
+    assert!(qos.apply_game_video(1, &video));
+    assert_eq!(qos.fps(), 30);
+    reply(&mut qos, 10);
+    assert!(qos.fps() < 60);
+    reply(&mut qos, 10);
+    assert_eq!(qos.fps(), 60);
+}
+
+#[test]
 fn clean_startup_reaches_the_cap_without_waiting_for_slow_growth() {
     println!("| cap | base RTT ms | ABR | replies to cap | FPS after each reply |");
     println!("|---|---|---|---|---|");

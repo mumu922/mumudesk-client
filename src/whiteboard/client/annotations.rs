@@ -43,7 +43,14 @@ impl Drop for Layer {
 // must never block the connection's keyboard, video or permission messages.
 async fn display(id: i32, mut rx: watch::Receiver<(u64, String)>, peer: Option<crate::server::Sender>) {
     let mut layer = None;
+    // Keep a fixed cadence. Restarting a sleep after each draw accumulates
+    // Windows timer rounding and can halve the refresh rate.
+    let mut cadence = tokio::time::interval(Duration::from_micros(16_667));
+    cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     'updates: loop {
+        if !rx.borrow().1.is_empty() {
+            cadence.tick().await;
+        }
         let (revision, value) = rx.borrow_and_update().clone();
         if value.is_empty() {
             layer = None;
@@ -81,9 +88,6 @@ async fn display(id: i32, mut rx: watch::Receiver<(u64, String)>, peer: Option<c
                                             return;
                                         }
                                         // Drop obsolete receipts, especially on permission loss.
-                                        if !rx.borrow().1.is_empty() {
-                                            sleep(Duration::from_millis(80)).await;
-                                        }
                                         continue 'updates;
                                     },
                                     ready = tokio::time::timeout(Duration::from_secs(4),
@@ -113,6 +117,5 @@ async fn display(id: i32, mut rx: watch::Receiver<(u64, String)>, peer: Option<c
         if rx.changed().await.is_err() {
             break;
         }
-        sleep(Duration::from_millis(80)).await;
     }
 }

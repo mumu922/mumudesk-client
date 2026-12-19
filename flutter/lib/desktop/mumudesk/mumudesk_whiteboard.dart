@@ -297,7 +297,7 @@ class _WhiteboardState extends State<_Whiteboard> {
               },
               onPointerMove: (e) {
                 if (_drawing.move(e.pointer, e.localPosition) && _sharing) {
-                  _timer ??= Timer(const Duration(milliseconds: 160), _flush);
+                  _timer ??= Timer(_drawing.shareInterval, _flush);
                 }
               },
               onPointerUp: (e) {

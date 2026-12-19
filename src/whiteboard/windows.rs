@@ -13,7 +13,7 @@ use tao::{
     platform::windows::WindowBuilderExtWindows,
     window::WindowBuilder,
 };
-use tiny_skia::{Color, FillRule, Paint, PathBuilder, PixmapMut, Stroke, Transform};
+use tiny_skia::{FillRule, Paint, PathBuilder, PixmapMut, Stroke, Transform};
 
 pub(super) fn create_event_loop() -> ResultType<()> {
     let face = match create_font_face() {
@@ -125,7 +125,7 @@ pub(super) fn create_event_loop() -> ResultType<()> {
                     log::error!("Failed to create pixmap from buffer");
                     return;
                 };
-                pixmap.fill(Color::TRANSPARENT);
+                bytemuck::fill_zeroes(pixmap.data_mut());
 
                 let mut painted = false;
                 if !drawings.is_empty() {

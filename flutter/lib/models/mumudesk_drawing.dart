@@ -30,6 +30,11 @@ class MuMuDrawing extends ChangeNotifier {
   MuMuDrawing(this.frame);
 
   bool get isEmpty => _lines.isEmpty;
+  // Each update resends all points. Keep the full-board traffic budget while
+  // allowing a short stroke to track the display refresh.
+  Duration get shareInterval => Duration(
+      microseconds: (_pointCount * 160000 ~/ 4096).clamp(16667, 160000).toInt());
+
   bool get isFull =>
       _pointCount >= 4096 || (_pointer == null && _lines.length >= 64);
 

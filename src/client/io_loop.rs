@@ -2559,10 +2559,19 @@ impl<T: InvokeUiSession> Remote<T> {
                     Some(misc::Union::GameResult(result)) => {
                         let login = self.handler.lc.clone();
                         // Persistence may touch disk. Keep it off the async worker.
-                        if tokio::task::spawn_blocking(move || {
-                            login.write().unwrap().finish_game_request(result)
-                        }).await.unwrap_or(false) {
+                        let (changed, codec) = tokio::task::spawn_blocking(move || {
+                            let mut login = login.write().unwrap();
+                            let realtime = login.realtime_profile();
+                            let changed = login.finish_game_request(result);
+                            let codec = (realtime != login.realtime_profile())
+                                .then(|| login.update_supported_decodings());
+                            (changed, codec)
+                        }).await.unwrap_or_default();
+                        if changed {
                             self.last_auto_fps = None;
+                        }
+                        if let Some(msg) = codec {
+                            allow_err!(peer.send(&msg).await);
                         }
                     }
                     Some(misc::Union::AudioFormat(f)) => {
@@ -2791,7 +2800,16 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                     Some(misc::Union::SupportedEncoding(e)) => {
                         log::info!("update supported encoding:{:?}", e);
+                        #[cfg(all(windows, feature = "flutter"))]
+                        let refresh = {
+                            let login = self.handler.lc.read().unwrap();
+                            login.realtime_profile() && login.supported_encoding != e
+                        };
                         self.handler.lc.write().unwrap().supported_encoding = e;
+                        #[cfg(all(windows, feature = "flutter"))]
+                        if refresh {
+                            self.handler.update_supported_decodings();
+                        }
                     }
                     Some(misc::Union::FollowCurrentDisplay(d_idx)) => {
                         self.handler.set_current_display(d_idx);

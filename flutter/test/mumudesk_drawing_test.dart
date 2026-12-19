@@ -30,12 +30,14 @@ void main() {
     expect(drawing.begin(1, const Offset(-1, 0), 0, 3), isFalse);
     expect(drawing.begin(1, Offset.zero, 3, 10), isTrue);
     drawing.move(1, const Offset(9999, -100));
+    expect(drawing.shareInterval, lessThan(const Duration(milliseconds: 17)));
     expect(drawing.snapshot(), '[[3,10,[[10,20],[8009,20]]]]');
     for (var x = 1; x <= 5000; x++) {
       drawing.move(1, Offset(x.toDouble(), 1));
     }
     drawing.end(1);
     expect(drawing.isFull, isTrue);
+    expect(drawing.shareInterval, const Duration(milliseconds: 160));
     expect(jsonDecode(drawing.snapshot())[0][2], hasLength(4096));
     drawing.undo();
     expect(drawing.begin(2, Offset.zero, 3, 6), isTrue);
