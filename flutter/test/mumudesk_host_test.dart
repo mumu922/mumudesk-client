@@ -30,6 +30,27 @@ void main() {
   String unattended(MuMuHostStatus host) =>
       host.unattended(installed: true, online: true);
 
+  test('Confirmed device policy overrides a positive heartbeat', () {
+    for (final policy in ['frozen', 'banned', 'frozen-pending', 'banned-pending', 'unconfirmed', 'active', null]) {
+      final host = MuMuHostStatus.parse(jsonEncode({
+        'service': 'running',
+        'startup': 'auto',
+        'server': {'devicePolicy': policy, 'options': {kOptionStopService: ''}},
+      }));
+      final issue = host.connectionIssue(1, installed: true);
+      expect(issue?.label, {
+        'frozen': '本机已被冻结',
+        'banned': '本机已被封禁',
+        'frozen-pending': '本机已被冻结',
+        'banned-pending': '本机已被封禁',
+        'unconfirmed': '设备状态未知',
+      }[policy]);
+      if (policy?.endsWith('-pending') == true) {
+        expect(issue?.hint, contains('尚未强制执行'));
+      }
+    }
+  });
+
   test('Service manager state never substitutes for host response', () {
     for (final raw in [
       '',

@@ -19,6 +19,7 @@ import '../mobile/widgets/android_file_transfer_setup.dart';
 import '../utils/android_documents.dart';
 import 'model.dart';
 import 'mumudesk_host.dart';
+import 'mumudesk_directory.dart';
 
 const kLoginDialogTag = "LOGIN";
 
@@ -79,6 +80,7 @@ class ServerModel with ChangeNotifier {
       ? _host.connectionIssue(_connectStatus, installed: bind.mainIsInstalled())
       : null;
 
+  final relayDirectory = MuMuDirectory();
   MuMuHostStatus _host = const MuMuHostStatus();
   MuMuHostStatus get host => _host;
   String? _hostResponse;
@@ -191,6 +193,7 @@ class ServerModel with ChangeNotifier {
           (_lastHostQuery == null ||
               DateTime.now().difference(_lastHostQuery!).inSeconds >= 5)) {
         unawaited(readHostStatus());
+        unawaited(relayDirectory.refresh());
       }
       int statusNum;
       try {

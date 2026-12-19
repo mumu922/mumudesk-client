@@ -8,7 +8,7 @@ class MuMuGroups {
   static const unassigned = '未分组';
 
   final Map<String, String> _devices = {};
-  final Set<String> _names = {};
+  final List<String> _names = [];
 
   static String storageKey(String account) =>
       'mumudesk-groups-v1-${const Uuid().v5(Uuid.NAMESPACE_URL, account)}';
@@ -61,12 +61,15 @@ class MuMuGroups {
     name = name.trim();
     final error = validate(name, replacing: current);
     if (error != null) throw FormatException(error);
-    if (current != null) {
-      if (current == name && _names.contains(current)) return;
-      if (!_names.remove(current)) throw const FormatException('分组已移除');
-      _devices.updateAll((_, value) => value == current ? name : value);
+    if (current == null) {
+      _names.add(name);
+      return;
     }
-    _names.add(name);
+    final index = _names.indexOf(current);
+    if (index < 0) throw const FormatException('分组已移除');
+    if (current == name) return;
+    _names[index] = name;
+    _devices.updateAll((_, value) => value == current ? name : value);
   }
 
   void remove(String name) {
@@ -79,6 +82,8 @@ class MuMuGroups {
     if (name == unassigned) {
       _devices.remove(id);
     } else if (_names.contains(name)) {
+      if (_devices[id] == name) return;
+      _devices.remove(id);
       _devices[id] = name;
     } else {
       throw const FormatException('分组已移除');

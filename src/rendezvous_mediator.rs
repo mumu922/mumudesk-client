@@ -755,8 +755,8 @@ impl RendezvousMediator {
         webrtc_sdp_answer: String,
         meta: ConnectionMeta,
     ) -> ResultType<()> {
-        let relay_server = if initiate && crate::mumudesk::is_windows_client() {
-            crate::mumudesk::relay::ranked().await.into_iter().next().unwrap_or(relay_server)
+        let relay_server = if crate::mumudesk::is_windows_client() {
+            crate::mumudesk::relay::inbound(relay_server, initiate).await?
         } else {
             relay_server
         };

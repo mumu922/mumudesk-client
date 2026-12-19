@@ -18,15 +18,29 @@ String muMuRouteText(bool? direct, String detail, {bool compact = false}) {
   }
   if (detail == 'turn') return 'WebRTC 中转 · TURN';
   final fields = detail.split('|');
-  if (fields.length != 2 || fields.last.isEmpty) return '中转 · 节点未回报';
+  if (fields.length < 2 || fields.length > 3 || fields[1].isEmpty) {
+    return '中转 · 节点未回报';
+  }
+  final endpoint = fields[1];
+  final revision = fields.length == 3 ? int.tryParse(fields[2]) : null;
   final label = switch (fields.first) {
     'qclaw' => '腾讯 QClaw',
     'shanghai' => '华为上海',
     'shared' => '共享节点',
+    String name when name.startsWith('official:') =>
+      '官方中转 · ${name.substring(9)}',
+    String name when name.startsWith('contributor:') =>
+      '贡献节点 · ${name.substring(12)}',
     _ => '',
   };
-  if (label.isEmpty) return '中转 · ${fields.last}';
-  return compact ? '中转 · $label' : '中转 · $label  ${fields.last}';
+  if (fields.first.startsWith('official:') ||
+      fields.first.startsWith('contributor:')) {
+    if (compact) return label;
+    final source = revision == null ? '目录版本未回报' : '目录 v$revision';
+    return '$label  $endpoint · $source';
+  }
+  if (label.isEmpty) return '中转 · 节点待核实 · $endpoint';
+  return compact ? '中转 · $label' : '中转 · $label  $endpoint';
 }
 
 class MuMuSessionStatus extends StatelessWidget {

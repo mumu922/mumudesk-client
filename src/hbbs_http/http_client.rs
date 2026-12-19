@@ -117,6 +117,15 @@ pub fn create_http_client_async(
     configure_http_client!(builder, tls_type, danger_accept_invalid_cert, AsyncClient::new())
 }
 
+pub fn create_mumudesk_directory_client() -> ResultType<SyncClient> {
+    let builder = SyncClient::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none());
+    Ok(configure_http_client!(
+        builder, TlsType::Rustls, false, bail!("Could not create secure directory client")
+    ))
+}
+
 pub fn create_mumudesk_account_client() -> ResultType<AsyncClient> {
     // A 307/308 must not forward the registration password or authentication data.
     let builder = AsyncClient::builder()

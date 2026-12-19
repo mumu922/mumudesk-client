@@ -46,6 +46,7 @@ pub(crate) fn server_status() -> String {
     json!({
         "options": options,
         "password": password,
+        "devicePolicy": super::device_policy::current(),
         "twoFactor": crate::auth_2fa::get_2fa(None).is_some(),
         "needsDeployment": crate::rendezvous_mediator::NEEDS_DEPLOY.load(std::sync::atomic::Ordering::SeqCst),
         "printerAdapter": crate::server::printer_service::adapter_initialized(),

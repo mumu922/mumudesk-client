@@ -14,6 +14,7 @@ class MuMuHostStatus {
   final bool? twoFactor;
   final bool? printerAdapter;
   final bool needsDeployment;
+  final String? devicePolicy;
 
   const MuMuHostStatus({
     this.service = 'unknown',
@@ -24,6 +25,7 @@ class MuMuHostStatus {
     this.twoFactor,
     this.printerAdapter,
     this.needsDeployment = false,
+    this.devicePolicy,
   });
 
   factory MuMuHostStatus.parse(String raw) {
@@ -39,6 +41,7 @@ class MuMuHostStatus {
         twoFactor: server?['twoFactor'] as bool?,
         printerAdapter: server?['printerAdapter'] as bool?,
         needsDeployment: server?['needsDeployment'] == true,
+        devicePolicy: server?['devicePolicy'] as String?,
       );
     } catch (_) {
       return const MuMuHostStatus();
@@ -61,6 +64,21 @@ class MuMuHostStatus {
       );
     }
     if (!responding) return (label: '被控进程未响应', hint: check);
+    if (devicePolicy == 'frozen-pending' || devicePolicy == 'banned-pending') {
+      return (
+        label: devicePolicy == 'frozen-pending' ? '本机已被冻结' : '本机已被封禁',
+        hint: '账号服务已记录，ID 服务器尚未强制执行。请联系管理员核实。',
+      );
+    }
+    if (devicePolicy == 'unconfirmed') {
+      return (label: '设备状态未知', hint: '设备登记或限制状态尚未确认，正在重新读取。');
+    }
+    if (devicePolicy == 'frozen' || devicePolicy == 'banned') {
+      return (
+        label: devicePolicy == 'frozen' ? '本机已被冻结' : '本机已被封禁',
+        hint: 'ID 服务器已限制本机远程连接，请联系管理员核实。',
+      );
+    }
     if (needsDeployment) {
       return (label: '设备尚未部署', hint: '注册服务要求先部署本机，请联系管理员。');
     }

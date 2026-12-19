@@ -2,6 +2,8 @@
 
 import { api, ApiError, session, setToken, clearToken, onUnauthorized } from './api.js';
 
+import { adminDirectory } from './admin-directory.js';
+
 const appEl = document.getElementById('app');
 
 /* ------------------------------------------------------------------ DOM helpers */
@@ -898,7 +900,7 @@ function buildSidebar(shell) {
 
   return h('aside', { class: 'sidebar' },
     h('div', { class: 'sidebar-brand' },
-      h('div', { class: 'sidebar-brand-logo' }, h('img', { src: '/assets/icon.svg', alt: '' })),
+      h('div', { class: 'sidebar-brand-logo' }, h('img', { src: '/assets/mumu-cat.svg', alt: '' })),
       h('div', {},
         h('div', { class: 'sidebar-brand-name' }, '沐木远控'),
         h('div', { class: 'sidebar-brand-sub' }, '账号控制台'),
@@ -1166,52 +1168,91 @@ async function renderAddressBook(root) {
   const unassigned = '未分组';
   let filter = all;
   let grouping = null;
+  let draft = null;
   const strongTag = /^"[^"\r\n]+"$/;
   let loaded = false;
   let cancelled = false;
+  const accountToken = session.token;
+  const currentAccount = () => !cancelled && accountToken && session.token === accountToken;
   addCleanup(() => {
     cancelled = true;
   });
 
+  function validGroupName(name) {
+    return name && name === name.trim() && [...name].length <= 32 &&
+      ![all, unassigned].includes(name) && !/[\uD800-\uDFFF]/u.test(name);
+  }
+
+  function validGroups(groups) {
+    if (!groups || typeof groups !== 'object' || Array.isArray(groups)) return false;
+    const names = new Set();
+    const available = new Set(ab.peers.map(p => p.id));
+    for (const [name, ids] of Object.entries(groups)) {
+      if (!validGroupName(name) || names.has(name.toLowerCase()) || !Array.isArray(ids) ||
+          !ids.every(id => typeof id === 'string' && available.delete(id))) return false;
+      names.add(name.toLowerCase());
+    }
+    return true;
+  }
+
+  async function groupRequest(path, body) {
+    if (!currentAccount()) return;
+    const { data, status } = await api('POST', path, body, { withStatus: true });
+    if (!currentAccount()) return;
+    if (status !== 200 || !Number.isSafeInteger(data?.revision) || data.revision < 0 ||
+        Object.keys(data).length !== 2 || !validGroups(data.groups)) {
+      throw new Error('无法核对分组版本或设备列表，请刷新地址簿。');
+    }
+    return data;
+  }
+
+  function groupError(err) {
+    if (err.status === 400) return '请核对分组名称、设备归属和版本格式。';
+    if (err.status === 403) return '当前账号没有分组同步权限。';
+    if (err.status === 404) return '云端分组接口未部署（404），请联系管理员。';
+    return errText(err);
+  }
+
   async function loadGroups() {
     grouping = null;
     try {
-      const data = await api('POST', '/api/ab/groups/get', {});
-      if (cancelled) return;
-      if (!Number.isSafeInteger(data?.revision) || data.revision < 0 || !data.groups ||
-          typeof data.groups !== 'object' || Array.isArray(data.groups) ||
-          !Object.values(data.groups).every((ids) => Array.isArray(ids) && ids.every((id) => typeof id === 'string'))) {
-        throw new Error('分组数据格式错误');
-      }
-      grouping = data;
+      grouping = await groupRequest('/api/ab/groups/get', {});
     } catch (err) {
-      if (!cancelled && err.status !== 404 && err.status !== 401) toast('分组读取失败，请刷新后重试', 'error');
+      if (currentAccount() && err.status !== 401) toast(groupError(err), 'error');
     }
     if (!grouping || (filter !== unassigned && !Object.hasOwn(grouping.groups, filter))) filter = all;
   }
 
-  async function saveGroups(groups, selected = filter) {
-    if (cancelled || !grouping || body.inert) return;
-    body.inert = addBtn.disabled = true;
+  async function saveGroups(change) {
+    if (!currentAccount() || !grouping || body.inert || (draft && draft !== change)) return;
     const { revision } = grouping;
+    // Reapply only the requested edit to the latest snapshot after confirmation.
+    const groups = change.apply(grouping.groups);
+    if (!validGroups(groups) || JSON.stringify(groups) === JSON.stringify(grouping.groups)) {
+      toast('设备或分组已变化，请核对最新内容后重新编辑。', 'info');
+      return;
+    }
+    body.inert = addBtn.disabled = true;
     try {
-      const result = await api('POST', '/api/ab/groups', { revision, groups });
-      if (cancelled) return;
-      if (result?.revision !== revision + 1 || !result.groups || Array.isArray(result.groups) ||
-          Object.keys(result.groups).length !== Object.keys(groups).length ||
-          !Object.keys(groups).every((key) => JSON.stringify(result.groups[key]) === JSON.stringify(groups[key]))) {
-        throw new Error('无法确认分组保存结果，请刷新后核对');
+      const result = await groupRequest('/api/ab/groups', { revision, groups });
+      if (!currentAccount()) return;
+      const readback = await groupRequest('/api/ab/groups/get', {});
+      if (!currentAccount()) return;
+      if (![result, readback].every(s => s.revision === revision + 1 &&
+          JSON.stringify(s.groups) === JSON.stringify(groups))) {
+        throw new Error('分组回读与提交的版本、内容或顺序不一致。');
       }
-      grouping = result;
-      filter = selected;
+      draft = null;
+      grouping = readback;
+      if (change.select) filter = change.select;
       renderList();
       toast('分组已保存');
     } catch (err) {
-      if (cancelled) return;
-      if (err.status === 409) {
-        toast('其他设备已修改分组，正在刷新，请核对后重试', 'info');
-        await load();
-      } else if (err.status !== 401) toast(errText(err), 'error');
+      if (!currentAccount() || err.status === 401) return;
+      draft = change;
+      if ([409, 412].includes(err.status)) toast('其他设备已修改分组，正在刷新，请核对草稿', 'info');
+      else toast(groupError(err), 'error');
+      await load();
     } finally {
       body.inert = addBtn.disabled = false;
     }
@@ -1224,7 +1265,7 @@ async function renderAddressBook(root) {
       if (cancelled || !grouping) return;
       const name = input.value.trim();
       const names = Object.keys(grouping.groups);
-      if (!name || [...name].length > 32 || [all, unassigned].includes(name)) {
+      if (!validGroupName(name)) {
         return showAlert(error, '请使用 1–32 个字符，不能使用“全部设备”或“未分组”');
       }
       if (names.some((n) => n !== previous && n.toLowerCase() === name.toLowerCase())) {
@@ -1232,9 +1273,15 @@ async function renderAddressBook(root) {
       }
       modal.close();
       if (previous === name) return;
-      const groups = { ...grouping.groups, [name]: previous ? grouping.groups[previous] : [] };
-      if (previous) delete groups[previous];
-      saveGroups(groups, previous ? name : filter);
+      saveGroups({
+        label: previous ? '将“' + previous + '”重命名为“' + name + '”' : '新建“' + name + '”',
+        select: previous ? name : null,
+        apply(groups) {
+          if (Object.hasOwn(groups, name) || (previous && !Object.hasOwn(groups, previous))) return null;
+          if (!previous) return { ...groups, [name]: [] };
+          return Object.fromEntries(Object.entries(groups).map(([key, ids]) => [key === previous ? name : key, ids]));
+        },
+      });
     } }, '保存分组');
     const modal = openModal({
       title: previous ? '重命名分组' : '新建分组', icon: previous ? 'edit' : 'plus',
@@ -1247,9 +1294,15 @@ async function renderAddressBook(root) {
   async function deleteGroup() {
     const name = filter;
     if (!await confirmDialog({ title: '删除分组', message: `删除“${name}”后，组内设备将移到未分组。确定删除吗？`, confirmText: '删除分组', danger: true })) return;
-    const groups = { ...grouping.groups };
-    delete groups[name];
-    await saveGroups(groups, all);
+    await saveGroups({
+      label: '删除“' + name + '”并将组内设备移到未分组',
+      select: all,
+      apply(groups) {
+        const next = { ...groups };
+        delete next[name];
+        return next;
+      },
+    });
   }
 
   function groupSelect(peerId, current) {
@@ -1257,6 +1310,7 @@ async function renderAddressBook(root) {
     options.push(...Object.keys(grouping.groups));
     return h('select', {
       class: 'input ab-group', id: peerId ? null : 'ab-group-filter',
+      disabled: !!peerId && !!draft,
       'aria-label': peerId ? '移动设备到分组' : '筛选分组',
       onclick: (event) => event.stopPropagation(), onkeydown: (event) => event.stopPropagation(),
       onchange: (event) => {
@@ -1267,10 +1321,16 @@ async function renderAddressBook(root) {
           return;
         }
         event.target.value = current;
-        const groups = cloneJson(grouping.groups);
-        if (current !== unassigned) groups[current] = groups[current].filter((id) => id !== peerId);
-        if (name !== unassigned) groups[name].push(peerId);
-        saveGroups(groups);
+        saveGroups({
+          label: '将设备 ' + formatId(peerId) + ' 移至“' + name + '”',
+          apply(groups) {
+            if (name !== unassigned && (!Object.hasOwn(groups, name) || groups[name].includes(peerId))) return null;
+            const next = cloneJson(groups);
+            for (const key of Object.keys(next)) next[key] = next[key].filter(id => id !== peerId);
+            if (name !== unassigned) next[name].push(peerId);
+            return next;
+          },
+        });
       },
     }, options.map((name) => h('option', { value: name, selected: current === name }, name)));
   }
@@ -1279,13 +1339,21 @@ async function renderAddressBook(root) {
     const peers = Array.isArray(ab.peers) ? ab.peers : [];
     const membership = new Map();
     const toolbar = h('div', { class: 'toolbar' });
+    if (draft) {
+      toolbar.append(
+        h('div', { class: 'alert alert-info', role: 'status' }, '本页草稿尚未确认保存 · ' + draft.label),
+        grouping ? h('button', { class: 'btn btn-primary btn-sm', onclick: () => saveGroups(draft) }, '确认按新版重试')
+          : h('button', { class: 'btn btn-outline btn-sm', onclick: load }, '重新读取'),
+        h('button', { class: 'btn btn-outline btn-sm', onclick: () => { draft = null; renderList(); } }, '放弃草稿'),
+      );
+    }
     if (grouping) {
       for (const [name, ids] of Object.entries(grouping.groups)) {
         for (const id of ids) membership.set(id, name);
       }
-      toolbar.append(groupSelect(null, filter),
-        h('button', { class: 'btn btn-outline btn-sm', onclick: () => editGroup() }, '新建分组'));
-      if (Object.hasOwn(grouping.groups, filter)) {
+      toolbar.append(h('span', { class: 'mm-chip' }, '云端 v' + grouping.revision), groupSelect(null, filter),
+        !draft && h('button', { class: 'btn btn-outline btn-sm', onclick: () => editGroup() }, '新建分组'));
+      if (!draft && Object.hasOwn(grouping.groups, filter)) {
         toolbar.append(h('button', { class: 'btn btn-outline btn-sm', onclick: () => editGroup(filter) }, '重命名分组'),
           h('button', { class: 'btn btn-danger btn-sm', onclick: deleteGroup }, '删除分组'));
       }
@@ -1316,11 +1384,11 @@ async function renderAddressBook(root) {
     body.replaceChildren(loadingBlock('正在加载地址簿…'));
     try {
       const { data, etag } = await api('POST', '/api/ab/get', {}, { withETag: true });
-      if (cancelled) return;
+      if (!currentAccount()) return;
       ab = parseAbResponse(data);
       bookTag = etag;
       await loadGroups();
-      if (cancelled) return;
+      if (!currentAccount()) return;
       loaded = true;
       renderList();
     } catch (err) {
@@ -1728,7 +1796,7 @@ async function renderAccount(root) {
 async function renderAdmin(root) {
   document.title = '管理后台 · 沐木远控控制台';
   const { content } = buildShell(root);
-  content.appendChild(pageHead('管理后台', '管理用户、查看全部设备、分配邀请码。'));
+  content.appendChild(pageHead('管理后台', '管理用户、设备、中转目录与邀请码。'));
 
   const state = { active: 'users', users: [], userSearch: '', deviceSearch: '' };
   const tabBar = h('div', { class: 'tabs' });
@@ -1739,6 +1807,7 @@ async function renderAdmin(root) {
   const tabs = [
     { key: 'users', label: '用户列表', icon: 'users' },
     { key: 'devices', label: '设备总览', icon: 'monitor' },
+    { key: 'directory', label: '中转目录', icon: 'globe' },
     { key: 'invites', label: '邀请码管理', icon: 'ticket' },
   ];
 
@@ -1764,6 +1833,7 @@ async function renderAdmin(root) {
     try {
       if (state.active === 'users') await loadUsersTab(gen);
       else if (state.active === 'devices') await loadDevicesTab(gen);
+      else if (state.active === 'directory') await directoryTools(gen).relays();
       else await loadInvitesTab(gen);
     } catch (err) {
       if (gen !== paneGen) return;
@@ -2036,9 +2106,18 @@ async function renderAdmin(root) {
 
   /* ---------- 设备总览 */
 
+  function directoryTools(gen) {
+    return adminDirectory({ h, icon, openModal, toast, errText, formatId, fullTime, pane,
+      reload: loadPane, current: () => gen === paneGen });
+  }
+
   async function loadDevicesTab(gen) {
-    const data = await api('GET', '/api/admin/devices');
+    const data = await api('GET', '/api/admin/devices?schema=2');
     if (gen !== paneGen) return;
+    if (data?.schema === 2 || data?.devices?.some?.(d => d?.device_ref != null)) {
+      directoryTools(gen).devices(data, state);
+      return;
+    }
     if (!Array.isArray(data?.devices) || data.devices.some((d) => typeof d?.online !== 'boolean')) {
       throw new Error('无法确认设备上报状态');
     }

@@ -9,6 +9,8 @@ pub(crate) mod device_id;
 pub(crate) mod history;
 #[cfg(all(windows, feature = "flutter"))]
 pub(crate) mod host;
+#[cfg(all(windows, feature = "flutter"))]
+mod device_policy;
 pub(crate) mod relay;
 #[cfg(all(windows, feature = "flutter"))]
 pub(crate) mod update;
@@ -22,6 +24,13 @@ pub const PUBLIC_KEY: &str = "EmriYtsTPIL2TTKHtjG+AuClg+U9QaNZ2+whDezyfFA=";
 pub(crate) fn is_windows_client() -> bool {
     cfg!(all(windows, feature = "flutter"))
         && config::APP_NAME.read().unwrap().as_str() == NAME
+}
+
+pub(crate) fn server_setting(key: &str) -> bool {
+    matches!(key, keys::OPTION_CUSTOM_RENDEZVOUS_SERVER | keys::OPTION_RELAY_SERVER
+        | keys::OPTION_API_SERVER | keys::OPTION_KEY | "rendezvous-servers"
+        | "rendezvous-server" | "id-server" | "relay" | "host" | "api"
+        | "ice-servers" | "relay-directory" | "directory-keys")
 }
 
 pub(crate) fn check_peer_id(id: &str) -> ResultType<()> {

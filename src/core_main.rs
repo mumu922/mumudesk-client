@@ -760,7 +760,23 @@ fn import_config(path: &str) {
             log::info!("config written");
         }
     }
-    let config2: Config2 = load_path(path2.into());
+    let mut config2: Config2 = load_path(path2.into());
+    if crate::mumudesk::is_windows_client() {
+        config2.options.retain(|key, _| !crate::mumudesk::server_setting(key));
+        // The cached ID server is a private Config2 field outside of options.
+        match serde_json::to_value(&config2).and_then(|mut data| {
+            if let Some(fields) = data.as_object_mut() {
+                fields.remove("rendezvous_server");
+            }
+            serde_json::from_value(data)
+        }) {
+            Ok(filtered) => config2 = filtered,
+            Err(err) => {
+                log::warn!("Skipped unusable settings import: {err}");
+                return;
+            }
+        }
+    }
     if get_modified_time(&path2) > get_modified_time(&Config2::file()) {
         if store_path(Config2::file(), config2).is_err() {
             log::info!("config2 written");

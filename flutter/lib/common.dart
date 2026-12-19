@@ -3038,6 +3038,7 @@ class ServerConfig {
   /// encode to shared string
   /// also see [ServerConfig.decode]
   String encode() {
+    if (isWindows && appName == 'MuMuDesk') return '';
     Map<String, String> config = {};
     config['host'] = idServer.trim();
     config['relay'] = relayServer.trim();
@@ -3635,6 +3636,7 @@ class _CountDownButtonState extends State<_CountDownButton> {
 
 importConfig(List<TextEditingController>? controllers, List<RxString>? errMsgs,
     String? text) {
+  if (isWindows && appName == 'MuMuDesk') return null;
   text = text?.trim();
   if (text != null && text.isNotEmpty) {
     try {
@@ -3668,6 +3670,7 @@ Future<bool> setServerConfig(
   List<RxString>? errMsgs,
   ServerConfig config,
 ) async {
+  if (isWindows && appName == 'MuMuDesk') return false;
   String removeEndSlash(String input) {
     if (input.endsWith('/')) {
       return input.substring(0, input.length - 1);

@@ -180,7 +180,6 @@ jobs:
           MUMUDESK_BUILD_NUMBER: ${{ github.run_number }}
           MUMUDESK_PRODUCT_VERSION: ${{ env.VERSION }}
           MUMUDESK_UPDATE_PUBLIC_KEY: ${{ vars.MUMUDESK_UPDATE_PUBLIC_KEY }}
-          MUMUDESK_SECONDARY_RELAY: ${{ vars.MUMUDESK_SECONDARY_RELAY }}
         run: |
           python .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
           if ($LASTEXITCODE -ne 0) { throw 'MuMuDesk build failed' }

@@ -41,6 +41,7 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
 
   String get _key => MuMuGroups.storageKey(widget.account!);
   String get _cloudKey => '$_key-cloud';
+  bool get _hasDraft => _cloud && _revision == null && _groups != null;
   bool get _editable => !_saving && (!_cloud || _revision != null);
 
   @override
@@ -61,6 +62,7 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
   void didUpdateWidget(MuMuDeviceGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (_cloud &&
+        !_hasDraft &&
         !_saving &&
         !setEquals(oldWidget.peers.map((p) => p.id).toSet(),
             widget.peers.map((p) => p.id).toSet())) {
@@ -87,6 +89,20 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
 
   Future<void> _refresh({bool local = false}) async {
     if (_saving || !_sync.current) return;
+    if (_hasDraft) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(local ? '切回本机分组？' : '重新读取云端分组？'),
+          content: const Text('当前草稿尚未确认保存。继续将丢弃草稿，不会覆盖其他设备的更改。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('保留草稿')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('丢弃草稿并继续')),
+          ],
+        ),
+      );
+      if (!mounted || discard != true || _saving || !_sync.current) return;
+    }
     setState(() => _saving = true);
     try {
       if (local) {
@@ -133,6 +149,9 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
         _cloud = true;
       }
       _apply(remote);
+    } on MuMuGroupConflict {
+      if (!mounted || !_sync.current) return;
+      showToast('云端分组已有更新，本机分组已保留，请重新同步。');
     } catch (e) {
       if (!mounted || !_sync.current) return;
       _revision = null;
@@ -158,8 +177,8 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
   Future<void> _save(void Function(MuMuGroups) change, {String? select}) async {
     if (!mounted || !_editable || _groups == null || !_sync.current) return;
     setState(() => _saving = true);
+    final next = MuMuGroups.decode(_groups!.encode());
     try {
-      final next = MuMuGroups.decode(_groups!.encode());
       change(next);
       if (_cloud) {
         final saved = await _sync.write(_revision!, next);
@@ -184,9 +203,17 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
       if (!mounted || !_sync.current) return;
       if (_cloud) {
         _revision = null;
-        _groups = null;
+        _groups = next;
+        if (select != null) _selected = select;
+        if (_selected != MuMuGroups.unassigned && !next.names.contains(_selected)) {
+          _selected = MuMuGroups.all;
+        }
       }
-      showToast(e is FormatException ? e.message : '无法确认分组保存结果，请刷新后核对');
+      showToast(switch (e) {
+        MuMuGroupConflict() => '云端分组已变化。当前修改保留为草稿，请核对后重新读取。',
+        FormatException() => e.message,
+        _ => '无法确认分组保存结果，请刷新后核对',
+      });
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -358,6 +385,12 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (widget.account != null && (groups != null || _cloud))
         Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+          if (_cloud && _revision != null)
+            Text('云端 v$_revision  ',
+                style: muMuText(color: MuMuPalette.teal, fontSize: 12)),
+          if (_hasDraft)
+            Text('未确认的草稿  ',
+                style: muMuText(color: MuMuPalette.amber, fontSize: 12)),
           TextButton.icon(
             onPressed: _saving ? null : () => _refresh(),
             icon: Icon(_cloud ? Icons.sync : Icons.cloud_outlined, size: 16),

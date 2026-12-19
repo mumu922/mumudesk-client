@@ -87,6 +87,7 @@ export async function api(method, path, body, options = {}) {
         : `请求失败（HTTP ${response.status}）`;
     throw new ApiError(response.status, message);
   }
+  if (options.withStatus) return { status: response.status, data };
   if (options.withETag) return { data, etag: response.headers.get('ETag') };
   return data;
 }

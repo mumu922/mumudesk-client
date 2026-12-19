@@ -30,7 +30,7 @@ void main() {
       ..move('deviceB', '工作室')
       ..rename('工作室', '办公');
     final saved = MuMuGroups.decode(groups.encode());
-    expect(saved.names, unorderedEquals(['办公', '家']));
+    expect(saved.names, orderedEquals(['办公', '家']));
     expect(saved.groupOf('deviceA'), '办公');
     expect(saved.groupOf('deviceB'), '办公');
     saved.move('deviceB', '家');
@@ -40,6 +40,16 @@ void main() {
     saved.move('deviceB', MuMuGroups.unassigned);
     expect(MuMuGroups.decode(saved.encode()).groupOf('deviceB'),
         MuMuGroups.unassigned);
+  });
+
+  test('renaming and moving retain group order and append only the moved ID', () {
+    final groups = MuMuGroups.decode('{"办公室":["A","B"],"家":["C"],"空组":[]}')
+      ..rename('办公室', '办公')
+      ..move('A', '家')
+      ..move('C', '家');
+    expect(groups.encode(), '{"办公":["B"],"家":["C","A"],"空组":[]}');
+    expect(MuMuGroupSnapshot.decode('{"revision":0,"groups":{}}').groups.names,
+        isEmpty);
   });
 
   test('invalid or conflicting groups leave saved membership intact', () {
@@ -58,6 +68,8 @@ void main() {
     expect(() => MuMuGroups.decode('{"A":["same"],"B":["same"]}'),
         throwsFormatException);
     expect(() => MuMuGroups.decode('{"Lab":{}}'), throwsFormatException);
+    expect(() => MuMuGroups.decode('{"Lab":[],"lab":[]}'), throwsFormatException);
+    expect(() => MuMuGroups.decode('{"未分组":[]}'), throwsFormatException);
   });
 
   test('a different signed-in account uses separate local storage', () {
