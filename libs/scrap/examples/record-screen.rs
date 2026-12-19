@@ -1,5 +1,4 @@
 extern crate docopt;
-extern crate quest;
 extern crate repng;
 extern crate scrap;
 extern crate serde;
@@ -10,7 +9,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use std::{io, thread};
+use std::{
+    io::{self, Write},
+    thread,
+};
 
 use docopt::Docopt;
 use scrap::codec::{EncoderApi, EncoderCfg};
@@ -52,6 +54,14 @@ enum Codec {
     Vp9,
 }
 
+fn ask(prompt: &str) -> io::Result<String> {
+    print!("\x1b[1m{prompt}\x1b[0m");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(line)
+}
+
 fn main() -> io::Result<()> {
     let args: Args = Docopt::new(USAGE)
         .and_then(|d| d.deserialize())
@@ -73,9 +83,15 @@ fn main() -> io::Result<()> {
         Ok(file) => file,
         Err(ref e) if e.kind() == io::ErrorKind::AlreadyExists => {
             if loop {
-                quest::ask("Overwrite the existing file? [y/N] ");
-                if let Some(b) = quest::yesno(false)? {
-                    break b;
+                let answer = ask("Overwrite the existing file? [y/N] ")?;
+                match answer
+                    .trim_end_matches(['\r', '\n'])
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "y" | "ye" | "yes" => break true,
+                    "" | "n" | "no" => break false,
+                    _ => continue,
                 }
             } {
                 File::create(&args.arg_path)?
@@ -118,8 +134,9 @@ fn main() -> io::Result<()> {
     thread::spawn({
         let stop = stop.clone();
         move || {
-            let _ = quest::ask("Recording! Press ⏎ to stop.");
-            let _ = quest::text();
+            if let Err(err) = ask("Recording! Press ⏎ to stop.") {
+                eprintln!("Failed to read input: {err}");
+            }
             stop.store(true, Ordering::Release);
         }
     });

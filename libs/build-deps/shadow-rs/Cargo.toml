@@ -1,0 +1,15 @@
+[package]
+name = "shadow-rs"
+version = "0.21.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies.upstream]
+package = "shadow-rs"
+git = "https://github.com/baoyachi/shadow-rs"
+rev = "cea1b1a2cfaaff415e3113855cb30196d6f4ff2d"
+default-features = false
+features = ["tzdb"]
