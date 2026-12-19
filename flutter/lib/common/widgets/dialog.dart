@@ -21,6 +21,7 @@ import '../../common.dart';
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
 import 'address_book.dart';
+import '../../desktop/mumudesk/mumudesk_theme.dart';
 
 void clientClose(SessionID sessionId, FFI ffi) async {
   if (allowAskForNoteAtEndOfConnection(ffi, true)) {
@@ -110,7 +111,9 @@ void changeIdDialog() {
       String status;
       if (windowsClient) {
         try {
-          await bind.mainChangeId(newId: newId).timeout(const Duration(seconds: 5));
+          await bind
+              .mainChangeId(newId: newId)
+              .timeout(const Duration(seconds: 5));
           final elapsed = Stopwatch()..start();
           do {
             if (!context.mounted) return;
@@ -213,7 +216,8 @@ void changeIdDialog() {
         dialogButton("Cancel",
             onPressed: windowsClient && isInProgress ? null : close,
             isOutline: true),
-        dialogButton("OK", onPressed: windowsClient && isInProgress ? null : submit),
+        dialogButton("OK",
+            onPressed: windowsClient && isInProgress ? null : submit),
       ],
       onSubmit: submit,
       onCancel: windowsClient && isInProgress ? null : close,
@@ -1434,6 +1438,14 @@ void showWaitAcceptDialog(SessionID sessionId, String type, String title,
   dialogManager.show((setState, close, context) {
     onCancel() {
       closeConnection();
+    }
+
+    if (isWindows && appName == 'MuMuDesk') {
+      return MuMuAuthorizationDialog(
+        title: title.isEmpty ? '等待对方接受' : title,
+        message: text.isEmpty ? '请在被控端点击“接受”，连接会在授权后继续。' : text,
+        onCancel: onCancel,
+      );
     }
 
     return CustomAlertDialog(
@@ -2851,7 +2863,8 @@ void confrimDeleteTrustedDevicesDialog(
         trustedDevices.clear();
         selectedDevices.clear();
       } else {
-        final json = jsonEncode(selectedDevices.map((e) => e.toList()).toList());
+        final json =
+            jsonEncode(selectedDevices.map((e) => e.toList()).toList());
         await bind.mainRemoveTrustedDevices(json: json);
         trustedDevices.removeWhere((element) {
           return selectedDevices.contains(element.recordId);

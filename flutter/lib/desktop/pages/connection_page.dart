@@ -20,6 +20,7 @@ import '../../common/widgets/peer_tab_page.dart';
 import '../../common/widgets/autocomplete.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
+import '../mumudesk/mumudesk_theme.dart';
 
 class OnlineStatusWidget extends StatefulWidget {
   const OnlineStatusWidget({Key? key, this.onSvcStatusChanged})
@@ -304,8 +305,19 @@ class _ConnectionPageState extends State<ConnectionPage>
   @override
   Widget build(BuildContext context) {
     final isOutgoingOnly = bind.isOutgoingOnly();
-    return Column(
+    final body = Column(
       children: [
+        if (isWindows && appName == 'MuMuDesk')
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 2),
+            child: _MuMuConnectionActions(
+              onRemote: onConnect,
+              onFiles: () => onConnect(isFileTransfer: true),
+              onTerminal: () => onConnect(isTerminal: true),
+              onCamera: () => onConnect(isViewCamera: true),
+              onTunnel: () => onConnect(isTcpTunneling: true),
+            ),
+          ),
         Expanded(
             child: Column(
           children: [
@@ -323,6 +335,15 @@ class _ConnectionPageState extends State<ConnectionPage>
         if (!isOutgoingOnly) OnlineStatusWidget()
       ],
     );
+    if (isWindows && appName == 'MuMuDesk') {
+      return MuMuPageSurface(
+        title: '连接设备',
+        subtitle: '输入设备 ID，选择你要使用的远程工具',
+        icon: Icons.link_rounded,
+        child: body,
+      );
+    }
+    return body;
   }
 
   /// Callback for the connect button.
@@ -664,5 +685,83 @@ class _ConnectionPageState extends State<ConnectionPage>
     );
     return Container(
         constraints: const BoxConstraints(maxWidth: 600), child: w);
+  }
+}
+
+class _MuMuConnectionActions extends StatelessWidget {
+  final VoidCallback onRemote;
+  final VoidCallback onFiles;
+  final VoidCallback onTerminal;
+  final VoidCallback onCamera;
+  final VoidCallback onTunnel;
+
+  const _MuMuConnectionActions({
+    required this.onRemote,
+    required this.onFiles,
+    required this.onTerminal,
+    required this.onCamera,
+    required this.onTunnel,
+  });
+
+  Widget _action({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+    bool primary = false,
+  }) {
+    final child = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 16),
+        const SizedBox(width: 6),
+        Text(label),
+      ],
+    );
+    return primary
+        ? ElevatedButton(onPressed: onPressed, child: child)
+        : OutlinedButton(onPressed: onPressed, child: child);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MuMuCard(
+      title: '快速连接',
+      subtitle: '桌面控制优先，也可以直接打开文件、终端或摄像头',
+      icon: Icons.bolt_rounded,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _action(
+              icon: Icons.desktop_windows_rounded,
+              label: '进入桌面',
+              onPressed: onRemote,
+              primary: true,
+            ),
+            _action(
+              icon: Icons.folder_copy_outlined,
+              label: '文件传输',
+              onPressed: onFiles,
+            ),
+            _action(
+              icon: Icons.terminal_rounded,
+              label: '终端',
+              onPressed: onTerminal,
+            ),
+            _action(
+              icon: Icons.videocam_outlined,
+              label: '摄像头',
+              onPressed: onCamera,
+            ),
+            _action(
+              icon: Icons.account_tree_outlined,
+              label: '端口映射',
+              onPressed: onTunnel,
+            ),
+          ],
+        ),
+      ],
+    );
   }
 }

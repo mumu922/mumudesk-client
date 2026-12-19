@@ -26,6 +26,7 @@ import '../../common.dart';
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
 import '../widgets/popup_menu.dart';
+import '../mumudesk/mumudesk_theme.dart';
 
 /// status of location bar
 enum LocationStatus {
@@ -163,7 +164,7 @@ class _FileManagerPageState extends State<FileManagerPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return Overlay(key: _overlayKeyState.key, initialEntries: [
+    final content = Overlay(key: _overlayKeyState.key, initialEntries: [
       OverlayEntry(builder: (_) {
         return willPopScope(Scaffold(
           backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -184,6 +185,15 @@ class _FileManagerPageState extends State<FileManagerPage>
         ));
       })
     ]);
+    if (isWindows && appName == 'MuMuDesk') {
+      return MuMuPageSurface(
+        title: '文件传输',
+        subtitle: '拖放文件或文件夹，双向传输状态会实时显示',
+        icon: Icons.folder_copy_rounded,
+        child: content,
+      );
+    }
+    return content;
   }
 
   Widget dropArea(FileManagerView fileView) {

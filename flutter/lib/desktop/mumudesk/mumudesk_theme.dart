@@ -751,3 +751,267 @@ class MuMuSettingsCard extends StatelessWidget {
     );
   }
 }
+
+/// Shared page chrome for MuMuDesk surfaces that still use the upstream
+/// session model underneath. It keeps the interaction and protocol paths
+/// intact while giving every window the same rounded, friendly visual frame.
+class MuMuPageSurface extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Widget child;
+  final Widget? trailing;
+  final bool scroll;
+
+  const MuMuPageSurface({
+    Key? key,
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.child,
+    this.trailing,
+    this.scroll = false,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final body = scroll
+        ? SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+            child: child,
+          )
+        : Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+            child: child,
+          );
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [MuMuPalette.cream, Color(0xFFFFF8F0), Color(0xFFF0E8DC)],
+        ),
+      ),
+      child: Stack(
+        children: [
+          const Positioned.fill(
+            child: IgnorePointer(
+                child: CustomPaint(painter: _MuMuCatPatternPainter())),
+          ),
+          Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 18, 24, 14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: MuMuPalette.forest,
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      padding: const EdgeInsets.all(7),
+                      child: SvgPicture.asset('assets/icon.svg'),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title,
+                              style: muMuText(
+                                  fontSize: 19, fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 3),
+                          Text(subtitle,
+                              style: muMuText(
+                                  fontSize: 12, color: MuMuPalette.inkMuted)),
+                        ],
+                      ),
+                    ),
+                    if (trailing != null) trailing!,
+                  ],
+                ),
+              ),
+              Expanded(child: body),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A non-blocking ribbon used above an active remote session or transfer
+/// surface. The child remains the owner of input and protocol events.
+class MuMuSessionChrome extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final Widget child;
+  final Widget? trailing;
+
+  const MuMuSessionChrome({
+    Key? key,
+    required this.title,
+    required this.subtitle,
+    required this.child,
+    this.trailing,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned.fill(child: child),
+        Positioned(
+          top: 12,
+          left: 14,
+          right: 14,
+          child: IgnorePointer(
+            ignoring: trailing == null,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 760),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: MuMuPalette.forestDeep.withOpacity(0.92),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x33000000),
+                      blurRadius: 16,
+                      offset: Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.pets_rounded,
+                        size: 17, color: MuMuPalette.mint),
+                    const SizedBox(width: 8),
+                    Text(title,
+                        style: muMuText(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white)),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(subtitle,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              muMuText(fontSize: 11, color: MuMuPalette.mint)),
+                    ),
+                    if (trailing != null) ...[
+                      const SizedBox(width: 8),
+                      trailing!,
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class MuMuAuthorizationDialog extends StatelessWidget {
+  final String title;
+  final String message;
+  final VoidCallback onCancel;
+
+  const MuMuAuthorizationDialog({
+    Key? key,
+    required this.title,
+    required this.message,
+    required this.onCancel,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 420),
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 18),
+        decoration: BoxDecoration(
+          color: MuMuPalette.surface,
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: MuMuPalette.border),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x3322352F),
+              blurRadius: 32,
+              offset: Offset(0, 14),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: MuMuPalette.amberSoft,
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: SvgPicture.asset('assets/icon.svg'),
+            ),
+            const SizedBox(height: 14),
+            Text(title,
+                textAlign: TextAlign.center,
+                style: muMuText(fontSize: 19, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            Text(message,
+                textAlign: TextAlign.center,
+                style: muMuText(
+                    fontSize: 13, color: MuMuPalette.inkMuted, height: 1.55)),
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.close_rounded, size: 17),
+                label: const Text('取消连接'),
+                onPressed: onCancel,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MuMuCatPatternPainter extends CustomPainter {
+  const _MuMuCatPatternPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = MuMuPalette.amber.withOpacity(0.08)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    for (var i = 0; i < 6; i++) {
+      final x = size.width - 100.0 - i * 36;
+      final y = 42.0 + i * 28;
+      canvas.drawCircle(Offset(x, y), 18 + i * 5.0, paint);
+    }
+    canvas.drawArc(
+      Rect.fromLTWH(size.width - 210, size.height - 150, 150, 100),
+      3.2,
+      2.2,
+      false,
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}

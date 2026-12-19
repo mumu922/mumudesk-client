@@ -60,7 +60,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    if (bind.isCustomClient() &&
+    if (isCustomClient &&
         isDesktop &&
         !MuMuDesktopLayout.isNative(context) &&
         !bind.isIncomingOnly() &&
@@ -89,7 +89,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final isOutgoingOnly = bind.isOutgoingOnly();
     final children = <Widget>[
       if (!isOutgoingOnly) buildPresetPasswordWarning(),
-      if (bind.isCustomClient())
+      if (isCustomClient)
         Align(
           alignment: Alignment.center,
           child: loadPowered(context),
@@ -448,7 +448,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         await start_service(true);
       });
     }
-    if (!bind.isCustomClient() &&
+    if (!isCustomClient &&
         updateUrl.isNotEmpty &&
         !isCardClosed &&
         bind.mainUriPrefixSync().contains('rustdesk')) {

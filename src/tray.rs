@@ -1,10 +1,10 @@
 use crate::client::translate;
 #[cfg(windows)]
 use crate::ipc::Data;
+use base::config::keys;
 #[cfg(windows)]
 use hbb_common::tokio;
 use hbb_common::{allow_err, log};
-use base::config::keys;
 use std::sync::{Arc, Mutex};
 #[cfg(windows)]
 use std::time::Duration;
@@ -64,17 +64,33 @@ fn make_tray() -> hbb_common::ResultType<()> {
     let mut event_loop = EventLoopBuilder::new().build();
 
     let tray_menu = Menu::new();
-    let hide_stop_service = crate::ui_interface::get_builtin_option(
-        keys::OPTION_HIDE_STOP_SERVICE,
-    ) == "Y";
+    let hide_stop_service =
+        crate::ui_interface::get_builtin_option(keys::OPTION_HIDE_STOP_SERVICE) == "Y";
     // The tray icon is only shown when the service is running, so we don't need to check
     // the `stop-service` option here.
+    let mumu = crate::mumudesk::is_windows_client();
     let quit_i = if !hide_stop_service {
-        Some(MenuItem::new(translate("Stop service".to_owned()), true, None))
+        Some(MenuItem::new(
+            if mumu {
+                "暂停沐木服务".to_owned()
+            } else {
+                translate("Stop service".to_owned())
+            },
+            true,
+            None,
+        ))
     } else {
         None
     };
-    let open_i = MenuItem::new(translate("Open".to_owned()), true, None);
+    let open_i = MenuItem::new(
+        if mumu {
+            "打开沐木远控".to_owned()
+        } else {
+            translate("Open".to_owned())
+        },
+        true,
+        None,
+    );
     if let Some(quit_i) = &quit_i {
         tray_menu.append_items(&[&open_i, quit_i]).ok();
     } else {

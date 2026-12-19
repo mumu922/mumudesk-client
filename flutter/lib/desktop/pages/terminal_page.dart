@@ -7,6 +7,7 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/terminal_model.dart';
 import 'package:flutter_hbb/models/terminal_mouse_handler.dart';
 import 'terminal_connection_manager.dart';
+import '../mumudesk/mumudesk_theme.dart';
 
 class TerminalPage extends StatefulWidget {
   TerminalPage({
@@ -66,7 +67,8 @@ class _TerminalPageState extends State<TerminalPage>
     super.initState();
 
     // Listen for tab selection changes to request focus
-    _tabStateSubscription = widget.tabController.state.listen(_onTabStateChanged);
+    _tabStateSubscription =
+        widget.tabController.state.listen(_onTabStateChanged);
 
     // Use shared FFI instance from connection manager
     _ffi = TerminalConnectionManager.getConnection(
@@ -163,7 +165,9 @@ class _TerminalPageState extends State<TerminalPage>
     // Use post-frame callback to ensure widget is fully laid out in focus tree
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Re-check conditions after frame: mounted, focusable, still selected, not already focused
-      if (!mounted || !_terminalFocusNode.canRequestFocus || _terminalFocusNode.hasFocus) return;
+      if (!mounted ||
+          !_terminalFocusNode.canRequestFocus ||
+          _terminalFocusNode.hasFocus) return;
       final state = widget.tabController.state.value;
       if (state.selected >= 0 && state.selected < state.tabs.length) {
         if (state.tabs[state.selected].key == widget.tabKey) {
@@ -203,7 +207,7 @@ class _TerminalPageState extends State<TerminalPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return Scaffold(
+    final content = Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: LayoutBuilder(
         builder: (context, constraints) {
@@ -234,6 +238,15 @@ class _TerminalPageState extends State<TerminalPage>
         },
       ),
     );
+    if (isWindows && appName == 'MuMuDesk') {
+      return MuMuPageSurface(
+        title: widget.windowsCmd ? 'Windows CMD' : '终端',
+        subtitle: '命令输出和剪贴板都在独立会话中运行',
+        icon: Icons.terminal_rounded,
+        child: content,
+      );
+    }
+    return content;
   }
 
   @override

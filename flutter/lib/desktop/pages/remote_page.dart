@@ -24,6 +24,7 @@ import '../../common/shared_state.dart';
 import '../../utils/image.dart';
 import '../widgets/remote_toolbar.dart';
 import '../widgets/kb_layout_type_chooser.dart';
+import '../mumudesk/mumudesk_theme.dart';
 import '../widgets/tabbar_widget.dart';
 import 'macos_full_screen_focus_recovery.dart';
 
@@ -72,18 +73,25 @@ class RemotePage extends StatefulWidget {
 
   FFI? get attachedSession {
     final state = _lastState.value as _RemotePageState?;
-    return state != null && state.mounted && !state._ffi.closed ? state._ffi : null;
+    return state != null && state.mounted && !state._ffi.closed
+        ? state._ffi
+        : null;
   }
 
   bool get previewBlocked =>
-      (_lastState.value as _RemotePageState?)?._blockableOverlayState.middleBlocked.value ?? true;
+      (_lastState.value as _RemotePageState?)
+          ?._blockableOverlayState
+          .middleBlocked
+          .value ??
+      true;
 
   void releaseInputForScreenWall() {
     final state = _lastState.value as _RemotePageState?;
     if (state == null || !state.mounted || state._ffi.closed) return;
     final input = state._ffi.inputModel;
     input.pen.stop();
-    if (input.relativeMouseMode.value) input.exitRelativeMouseModeWithKeyRelease();
+    if (input.relativeMouseMode.value)
+      input.exitRelativeMouseModeWithKeyRelease();
     state._rawKeyFocusNode.unfocus();
     input.enterOrLeave(false);
   }
@@ -172,12 +180,14 @@ class _RemotePageState extends State<RemotePage>
   void initState() {
     super.initState();
     _ffi = FFI(widget.sessionId);
-    _ffi.inputModel.game.desktopFocused = () => mounted &&
-        !_isWindowBlur && _windowsCanFocusRemoteInput &&
+    _ffi.inputModel.game.desktopFocused = () =>
+        mounted &&
+        !_isWindowBlur &&
+        _windowsCanFocusRemoteInput &&
         _rawKeyFocusNode.hasPrimaryFocus;
     if (isWindows && appName == 'MuMuDesk') {
-      _ffi.inputModel.game.canTouch = () => mounted &&
-          !_isWindowBlur && _windowsCanFocusRemoteInput;
+      _ffi.inputModel.game.canTouch =
+          () => mounted && !_isWindowBlur && _windowsCanFocusRemoteInput;
       _ffi.inputModel.pen.hitTest = _penPosition;
       _tabStateSubscription = widget.tabController?.state.listen((_) {
         if (!_isSelectedTab) {
@@ -315,7 +325,9 @@ class _RemotePageState extends State<RemotePage>
   }
 
   Offset? _penPosition(Offset physical) {
-    if (!mounted || _isWindowBlur || !_windowsCanFocusRemoteInput ||
+    if (!mounted ||
+        _isWindowBlur ||
+        !_windowsCanFocusRemoteInput ||
         ModalRoute.of(context)?.isCurrent != true) return null;
     final surface = _penSurface.currentContext?.findRenderObject();
     if (surface == null || !surface.attached) return null;
@@ -796,7 +808,8 @@ class _RemotePageState extends State<RemotePage>
               child: RawKeyFocusScope(
                   focusNode: _rawKeyFocusNode,
                   onFocusChange: (bool imageFocused) {
-                    if (imageFocused && widget.tabController?.showingScreenWall == true) {
+                    if (imageFocused &&
+                        widget.tabController?.showingScreenWall == true) {
                       _rawKeyFocusNode.unfocus();
                       return;
                     }
@@ -821,7 +834,8 @@ class _RemotePageState extends State<RemotePage>
                   },
                   inputModel: _ffi.inputModel,
                   child: isWindows && appName == 'MuMuDesk'
-                      ? Listener(key: _penSurface, child: getBodyForDesktop(context))
+                      ? Listener(
+                          key: _penSurface, child: getBodyForDesktop(context))
                       : getBodyForDesktop(context))),
           if (isWindows && appName == 'MuMuDesk')
             Positioned.fill(
@@ -905,7 +919,7 @@ class _RemotePageState extends State<RemotePage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return WillPopScope(
+    final content = WillPopScope(
         onWillPop: () async {
           clientClose(sessionId, _ffi);
           return false;
@@ -917,6 +931,14 @@ class _RemotePageState extends State<RemotePage>
           ChangeNotifierProvider.value(value: _ffi.canvasModel),
           ChangeNotifierProvider.value(value: _ffi.recordingModel),
         ], child: buildBody(context)));
+    if (isWindows && appName == 'MuMuDesk') {
+      return MuMuSessionChrome(
+        title: '远程桌面',
+        subtitle: '画面、输入和游戏控制都在同一条加密会话中',
+        child: content,
+      );
+    }
+    return content;
   }
 
   void enterView(PointerEnterEvent evt) {

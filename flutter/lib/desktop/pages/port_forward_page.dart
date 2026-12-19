@@ -9,6 +9,7 @@ import 'package:flutter_hbb/utils/mumudesk_services.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:get/get.dart';
+import '../mumudesk/mumudesk_theme.dart';
 
 const double _kColumn1Width = 30;
 const double _kColumn4Width = 100;
@@ -122,7 +123,7 @@ class _PortForwardPageState extends State<PortForwardPage>
         isWindows &&
         appName == 'MuMuDesk' &&
         !isTcpTunnelingMenuHidden();
-    return Scaffold(
+    final content = Scaffold(
       body: Padding(
         padding: const EdgeInsets.all(18),
         child: services
@@ -134,6 +135,15 @@ class _PortForwardPageState extends State<PortForwardPage>
             : mapping,
       ),
     );
+    if (isWindows && appName == 'MuMuDesk') {
+      return MuMuPageSurface(
+        title: widget.isRDP ? '远程桌面（RDP）' : '端口映射',
+        subtitle: '安全转发本机与对方设备的指定端口',
+        icon: Icons.lan_rounded,
+        child: content,
+      );
+    }
+    return content;
   }
 
   buildPrompt(BuildContext context) {

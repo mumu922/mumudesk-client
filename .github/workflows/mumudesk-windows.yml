@@ -180,6 +180,7 @@ jobs:
       - name: Build MuMuDesk
         env:
           MUMUDESK_BUILD_NUMBER: ${{ github.run_number }}
+          MUMUDESK_PRODUCT_VERSION: ${{ env.VERSION }}
           MUMUDESK_UPDATE_PUBLIC_KEY: ${{ vars.MUMUDESK_UPDATE_PUBLIC_KEY }}
           MUMUDESK_SECONDARY_RELAY: ${{ vars.MUMUDESK_SECONDARY_RELAY }}
         run: |
@@ -257,7 +258,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push' || inputs.publish
+    if: startsWith(github.ref, 'refs/tags/') || inputs.publish
     needs: [bridge, windows]
     runs-on: ubuntu-latest
     permissions:

@@ -66,8 +66,56 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
     return MuMuSettingsCard(
         title: '客户端更新',
         icon: Icons.system_update_alt_rounded,
-        subtitle: _message ?? '优先复用本地安装包，下载期间保持当前会话。',
+        subtitle: _message ?? '更新源：GitHub Release。下载完成后会校验 SHA-256。',
         children: [
+          if ((_result['version'] ?? '').toString().isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: MuMuPalette.surfaceMuted,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: MuMuPalette.border),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.new_releases_outlined,
+                      size: 18, color: MuMuPalette.teal),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${_result['release_name'] ?? 'GitHub Release'} · ${_result['version']}',
+                      style:
+                          muMuText(fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  if ((_result['published_at'] ?? '').toString().isNotEmpty)
+                    Text(
+                      (_result['published_at'] as String).split('T').first,
+                      style:
+                          muMuText(fontSize: 11, color: MuMuPalette.inkMuted),
+                    ),
+                ],
+              ),
+            ),
+          if ((_result['notes'] ?? '').toString().trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              constraints: const BoxConstraints(maxHeight: 150),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: MuMuPalette.cream,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: MuMuPalette.border),
+              ),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  (_result['notes'] as String).trim(),
+                  style: muMuText(
+                      fontSize: 12, color: MuMuPalette.inkMuted, height: 1.45),
+                ),
+              ),
+            ),
+          ],
           Wrap(spacing: 10, runSpacing: 8, children: [
             OutlinedButton(
                 onPressed: _busy ? null : () => _run('check'),
@@ -92,6 +140,16 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
                     }
                   },
                   child: const Text('复制文件路径')),
+            if ((_result['source'] ?? '').toString().isNotEmpty)
+              TextButton.icon(
+                icon: const Icon(Icons.link_rounded, size: 16),
+                label: const Text('复制 Release 地址'),
+                onPressed: () async {
+                  await Clipboard.setData(
+                      ClipboardData(text: _result['source'].toString()));
+                  showToast('已复制 Release 地址');
+                },
+              ),
           ]),
         ]);
   }

@@ -126,9 +126,9 @@ Future<void> initEnv(String appType) async {
   // for convenience, use global FFI on mobile platform
   // focus on multi-ffi on desktop first
   await initGlobalFFI();
-  if (bind.isCustomClient()) {
-    mumuTextScale.value = parseMuMuTextScale(
-        bind.mainGetLocalOption(key: kMuMuTextScaleKey));
+  if (isCustomClient) {
+    mumuTextScale.value =
+        parseMuMuTextScale(bind.mainGetLocalOption(key: kMuMuTextScaleKey));
   }
   // await Firebase.initializeApp();
   _registerEventHandler();
@@ -159,13 +159,12 @@ void runMainApp(bool startService) async {
   WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
       isMainWindow: true,
       alwaysOnTop: alwaysOnTop,
-      size: bind.isCustomClient() ? kMuMuMainWindowSize : null,
-      minimumSize:
-          bind.isCustomClient() ? kMuMuMainWindowMinSize : null);
+      size: isCustomClient ? kMuMuMainWindowSize : null,
+      minimumSize: isCustomClient ? kMuMuMainWindowMinSize : null);
   windowManager.waitUntilReadyToShow(windowOptions, () async {
     // Restore the location of the main window before window hide or show.
     await restoreWindowPosition(WindowType.Main);
-    if (bind.isCustomClient()) {
+    if (isCustomClient) {
       await ensureMuMuMainWindowSize();
     }
     // Check the startup argument, if we successfully handle the argument, we keep the main window hidden.
@@ -364,7 +363,7 @@ hideCmWindow({bool isStartup = false}) async {
 }
 
 bool get _fixedBrandTheme =>
-    bind.isCustomClient() && !(isWindows && appName == 'MuMuDesk');
+    bind.isCustomClient() || (isWindows && appName == 'MuMuDesk');
 
 ThemeData muMuClientTheme() => mumuThemeData().copyWith(
       extensions: <ThemeExtension<dynamic>>[
@@ -384,7 +383,7 @@ void _runApp(
       navigatorKey: globalKey,
       debugShowCheckedModeBanner: false,
       title: title,
-      theme: bind.isCustomClient() ? muMuClientTheme() : MyTheme.lightTheme,
+      theme: isCustomClient ? muMuClientTheme() : MyTheme.lightTheme,
       darkTheme: _fixedBrandTheme ? muMuClientTheme() : MyTheme.darkTheme,
       themeMode: _fixedBrandTheme ? ThemeMode.light : themeMode,
       home: home,
@@ -574,7 +573,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
 
 Widget _keepScaleBuilder(BuildContext context, Widget? child) {
   final content = child ?? Container();
-  if (bind.isCustomClient()) {
+  if (isCustomClient) {
     return Obx(
       () => MediaQuery(
         data: MediaQuery.of(context).copyWith(

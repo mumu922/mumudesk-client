@@ -1,79 +1,104 @@
 use hbb_common::{
     anyhow::{anyhow, bail},
-    base64::{engine::general_purpose::STANDARD, Engine as _},
     config::Config,
     log,
     sha2::{Digest, Sha256},
-    sodiumoxide::{self, crypto::sign},
     ResultType,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
-    path::{Path, PathBuf},
+    io::Read,
+    path::Path,
     sync::Mutex,
     time::Duration,
 };
 
-const LIMIT: usize = 1024 * 1024;
+const RELEASE_API: &str = "https://api.github.com/repos/mumu922/mumudesk-client/releases/latest";
+const RELEASE_DOWNLOAD_PREFIX: &str =
+    "https://github.com/mumu922/mumudesk-client/releases/download/";
+const INSTALL_ASSET_SUFFIX: &str = "-windows-x86_64-install.exe";
+const SUMS_ASSET: &str = "SHA256SUMS.txt";
+const MAX_PACKAGE_SIZE: u64 = 512 * 1024 * 1024;
 static UPDATE: Mutex<()> = Mutex::new(());
 
 #[derive(Deserialize)]
-struct Envelope {
-    payload: String,
-    signature: String,
+struct Release {
+    tag_name: String,
+    name: String,
+    body: Option<String>,
+    html_url: String,
+    published_at: Option<String>,
+    assets: Vec<Asset>,
 }
 
 #[derive(Deserialize)]
-struct Chunk {
-    size: usize,
-    hash: String,
-    offset: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct Manifest {
-    format: String,
-    build: u64,
+struct Asset {
+    name: String,
+    browser_download_url: String,
     size: u64,
-    sha256: String,
-    base: Option<String>,
-    chunks: Vec<Chunk>,
 }
 
-fn digest(data: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(data))
-}
-
-fn verify(data: &[u8], public: &str) -> ResultType<Manifest> {
-    sodiumoxide::init().map_err(|_| anyhow!("签名校验无法初始化"))?;
-    let envelope: Envelope = serde_json::from_slice(data)?;
-    let bytes = STANDARD.decode(envelope.payload)?;
-    let key = sign::PublicKey::from_slice(&STANDARD.decode(public)?)
-        .ok_or_else(|| anyhow!("更新公钥无效"))?;
-    let signature = sign::Signature::from_bytes(&STANDARD.decode(envelope.signature)?)
-        .map_err(|_| anyhow!("更新签名格式错误"))?;
-    if !sign::verify_detached(&signature, &bytes, &key) {
-        bail!("更新签名不匹配");
+fn client(url: &str) -> ResultType<reqwest::blocking::Client> {
+    if !url.starts_with("https://api.github.com/") && !url.starts_with(RELEASE_DOWNLOAD_PREFIX) {
+        bail!("更新地址不在 GitHub Release 白名单中");
     }
-    let info: Manifest = serde_json::from_slice(&bytes)?;
-    let hash_ok = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
-    if info.format != "mumudesk-win-x64-v1"
-        || !hash_ok(&info.sha256)
-        || info.base.as_deref().is_some_and(|s| !hash_ok(s))
-        || !(1..=256 * LIMIT as u64).contains(&info.size)
-        || info.chunks.len() > 4096
-        || info
-            .chunks
-            .iter()
-            .any(|c| !(1..=LIMIT).contains(&c.size) || !hash_ok(&c.hash))
-        || info.chunks.iter().map(|c| c.size as u64).sum::<u64>() != info.size
+    Ok(crate::hbbs_http::create_http_client_with_url_strict(url)?)
+}
+
+fn latest_release() -> ResultType<Release> {
+    let response = client(RELEASE_API)?
+        .get(RELEASE_API)
+        .header(reqwest::header::USER_AGENT, "MuMuDesk-Update")
+        .timeout(Duration::from_secs(25))
+        .send()?;
+    if !response.status().is_success() {
+        bail!("GitHub Release 查询失败：{}", response.status());
+    }
+    Ok(response.json()?)
+}
+
+fn release_version(tag: &str) -> ResultType<Vec<u64>> {
+    let raw = tag.strip_prefix('v').unwrap_or(tag);
+    let parts: Vec<_> = raw.split('.').collect();
+    if parts.len() != 3 || parts.iter().any(|part| part.parse::<u64>().is_err()) {
+        bail!("GitHub Release 版本号无效");
+    }
+    Ok(parts
+        .into_iter()
+        .map(|part| part.parse::<u64>())
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+fn current_version() -> ResultType<Vec<u64>> {
+    release_version(option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.0.0"))
+}
+
+fn asset_url(asset: &Asset, tag: &str) -> ResultType<String> {
+    if !asset
+        .browser_download_url
+        .starts_with(RELEASE_DOWNLOAD_PREFIX)
+        || !asset.browser_download_url.contains(&format!("/{tag}/"))
     {
-        bail!("更新清单不符合当前客户端");
+        bail!("GitHub Release 文件地址无效");
     }
-    Ok(info)
+    Ok(asset.browser_download_url.clone())
+}
+
+fn checksum(sums: &str, name: &str) -> ResultType<String> {
+    for line in sums.lines() {
+        let mut fields = line.split_whitespace();
+        let Some(hash) = fields.next() else { continue };
+        let Some(file) = fields.next() else { continue };
+        if file.trim_start_matches('*') == name
+            && hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Ok(hash.to_ascii_lowercase());
+        }
+    }
+    bail!("SHA256SUMS.txt 缺少安装包校验值");
 }
 
 fn verified(path: &Path, hash: &str) -> bool {
@@ -83,105 +108,121 @@ fn verified(path: &Path, hash: &str) -> bool {
     let Ok(meta) = file.metadata() else {
         return false;
     };
-    if !meta.is_file() || meta.len() > 256 * LIMIT as u64 {
+    if !meta.is_file() || meta.len() > MAX_PACKAGE_SIZE {
         return false;
     }
     let mut hasher = Sha256::new();
     std::io::copy(&mut file, &mut hasher).is_ok() && format!("{:x}", hasher.finalize()) == hash
 }
 
-fn baseline(dir: &Path, info: &Manifest) -> Option<File> {
-    let hash = info.base.as_deref()?;
-    let cached = dir.join(format!("{hash}.exe"));
-    let launcher = std::env::var_os("MUMUDESK_LAUNCH_PACKAGE").map(PathBuf::from);
-    std::iter::once(cached).chain(launcher).find_map(|p| {
-        if verified(&p, hash) {
-            File::open(p).ok()
-        } else {
-            None
-        }
-    })
+fn download_verified(url: &str, path: &Path, hash: &str, size: u64) -> ResultType<()> {
+    let response = client(url)?
+        .get(url)
+        .header(reqwest::header::USER_AGENT, "MuMuDesk-Update")
+        .timeout(Duration::from_secs(120))
+        .send()?;
+    if !response.status().is_success() {
+        bail!("GitHub Release 下载失败：{}", response.status());
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length != size)
+    {
+        bail!("更新文件大小与 Release 不一致");
+    }
+    let parent = path.parent().ok_or_else(|| anyhow!("更新目录无效"))?;
+    fs::create_dir_all(parent)?;
+    let tmp = parent.join(format!("{}.part", uuid::Uuid::new_v4()));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let mut limited = response.take(MAX_PACKAGE_SIZE + 1);
+    std::io::copy(&mut limited, &mut file)?;
+    file.sync_all()?;
+    drop(file);
+    if !verified(&tmp, hash) {
+        hbb_common::allow_err!(fs::remove_file(&tmp));
+        bail!("下载文件 SHA-256 校验失败");
+    }
+    fs::rename(tmp, path)?;
+    Ok(())
 }
 
-fn assemble(
-    info: &Manifest,
-    mut previous: Option<File>,
-    dest: &mut File,
-    mut download: impl FnMut(&str) -> ResultType<Vec<u8>>,
-) -> ResultType<u64> {
-    let mut downloaded = 0;
-    let mut hasher = Sha256::new();
-    for chunk in &info.chunks {
-        let mut data = vec![0; chunk.size];
-        let reuse = match (&mut previous, chunk.offset) {
-            (Some(file), Some(offset)) => {
-                file.seek(SeekFrom::Start(offset)).is_ok()
-                    && file.read_exact(&mut data).is_ok()
-                    && digest(&data) == chunk.hash
-            }
-            _ => false,
-        };
-        if !reuse {
-            data = download(&chunk.hash)?;
-            if data.len() != chunk.size || digest(&data) != chunk.hash {
-                bail!("更新数据校验失败");
-            }
-            downloaded += chunk.size as u64;
-        }
-        hasher.update(&data);
-        dest.write_all(&data)?;
+fn with_state(mut value: serde_json::Value, state: &str) -> serde_json::Value {
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "state".to_owned(),
+            serde_json::Value::String(state.to_owned()),
+        );
     }
-    if format!("{:x}", hasher.finalize()) != info.sha256 {
-        bail!("安装包校验失败");
-    }
-    dest.sync_all()?;
-    Ok(downloaded)
+    value
 }
 
-fn request(action: &str) -> ResultType<Value> {
+fn request(action: &str) -> ResultType<serde_json::Value> {
     let _guard = UPDATE
         .try_lock()
         .map_err(|_| anyhow!("已有更新操作正在进行"))?;
-    let public = option_env!("MUMUDESK_UPDATE_PUBLIC_KEY")
-        .unwrap_or("")
-        .trim();
-    let current = option_env!("MUMUDESK_BUILD_NUMBER").and_then(|s| s.parse::<u64>().ok());
-    if public.is_empty() || current.is_none() {
-        bail!("此版本未配置更新签名或构建号");
+    let release = latest_release()?;
+    let version = release_version(&release.tag_name)?;
+    let current = current_version()?;
+    let install = release
+        .assets
+        .iter()
+        .find(|asset| asset.name.ends_with(INSTALL_ASSET_SUFFIX))
+        .ok_or_else(|| anyhow!("Release 没有 Windows 安装包"))?;
+    let sums_asset = release
+        .assets
+        .iter()
+        .find(|asset| asset.name == SUMS_ASSET)
+        .ok_or_else(|| anyhow!("Release 没有 SHA256SUMS.txt"))?;
+    let sums_url = asset_url(sums_asset, &release.tag_name)?;
+    let sums_response = client(&sums_url)?
+        .get(&sums_url)
+        .header(reqwest::header::USER_AGENT, "MuMuDesk-Update")
+        .timeout(Duration::from_secs(25))
+        .send()?;
+    if !sums_response.status().is_success() {
+        bail!("无法读取 Release 校验清单");
     }
-    let root = format!("{}/api/updates/windows", super::API);
-    let http = crate::hbbs_http::create_http_client_with_url_strict(&root)?;
-    let read = |path: &str| -> ResultType<Vec<u8>> {
-        let r = http
-            .get(format!("{root}/{path}"))
-            .timeout(Duration::from_secs(25))
-            .send()?;
-        if !r.status().is_success() || r.url().as_str() != format!("{root}/{path}") {
-            bail!("更新源不可用");
-        }
-        let mut buf = Vec::new();
-        r.take(LIMIT as u64 + 1).read_to_end(&mut buf)?;
-        if buf.len() > LIMIT {
-            bail!("更新数据过大");
-        }
-        Ok(buf)
-    };
-    let info = verify(&read("manifest.json")?, public)?;
-    if Some(info.build) <= current {
-        return Ok(json!({"state":"current"}));
-    }
+    let expected_hash = checksum(&sums_response.text()?, &install.name)?;
+    let install_url = asset_url(install, &release.tag_name)?;
     let dir = Config::path("updates");
-    let path = dir.join(format!("{}.exe", info.sha256));
-    let ready = verified(&path, &info.sha256);
+    let path = dir.join(format!("{expected_hash}.exe"));
+    let ready = verified(&path, &expected_hash);
+    let notes = release.body.clone().unwrap_or_default();
+    let base = json!({
+        "build": release.tag_name,
+        "version": release.tag_name,
+        "release_name": release.name,
+        "notes": notes,
+        "source": release.html_url,
+        "published_at": release.published_at,
+        "size": install.size,
+        "hash": expected_hash,
+        "path": path,
+        "installed": crate::platform::is_installed(),
+    });
+    if version <= current {
+        return Ok(with_state(base, "current"));
+    }
+    if action == "check" {
+        return Ok(with_state(base, if ready { "ready" } else { "available" }));
+    }
+    if let Some(hash) = action.strip_prefix("stage/") {
+        if hash != expected_hash {
+            bail!("可用版本已变化，请重新检查");
+        }
+        if !ready {
+            download_verified(&install_url, &path, &expected_hash, install.size)?;
+        }
+        return Ok(with_state(base, "ready"));
+    }
     if let Some(hash) = action.strip_prefix("apply/") {
-        if hash != info.sha256 || !ready {
-            bail!("更新已变化，请重新检查");
+        if hash != expected_hash || !verified(&path, &expected_hash) {
+            bail!("更新文件已变化，请重新检查并下载");
         }
         if !crate::platform::is_installed() {
-            bail!("便携版请退出后手动打开已下载的文件");
+            bail!("便携版请退出后手动打开已下载的安装包");
         }
-        let status: Value = serde_json::from_str(&super::host::read())?;
-        // The server's IPC count can lag a newly opened controller window.
+        let status: serde_json::Value = serde_json::from_str(&super::host::read())?;
         if status["server"]["idle"] != true
             || !crate::updater::has_no_active_conns()
             || !crate::flutter::sessions::get_sessions().is_empty()
@@ -190,53 +231,18 @@ fn request(action: &str) -> ResultType<Value> {
         }
         crate::platform::windows::update_to_verified(
             path.to_str().ok_or_else(|| anyhow!("更新路径无效"))?,
-            &info.sha256,
-            info.size,
+            &expected_hash,
+            install.size,
         )?;
-        return Ok(json!({"state":"launched"}));
+        return Ok(with_state(base, "launched"));
     }
-    let mut old = baseline(&dir, &info);
-    let mut transfer = info
-        .chunks
-        .iter()
-        .filter(|c| old.is_none() || c.offset.is_none())
-        .map(|c| c.size as u64)
-        .sum::<u64>();
-    let stage = action.strip_prefix("stage/");
-    if let Some(hash) = stage {
-        if hash != info.sha256 {
-            bail!("可用版本已变化，请重新检查");
-        }
-        if !ready {
-            fs::create_dir_all(&dir)?;
-            let tmp = dir.join(format!("{}.part", uuid::Uuid::new_v4()));
-            let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-            let result = assemble(&info, old.take(), &mut file, |h| {
-                read(&format!("chunks/{h}"))
-            });
-            drop(file);
-            let saved = result.and_then(|bytes| {
-                fs::rename(&tmp, &path)?;
-                Ok(bytes)
-            });
-            if saved.is_err() {
-                hbb_common::allow_err!(fs::remove_file(tmp));
-            }
-            transfer = saved?;
-        }
-    }
-    Ok(json!({
-        "state": if ready || stage.is_some() { "ready" } else { "available" },
-        "build": info.build, "size": info.size, "hash": info.sha256,
-        "transfer": if ready { 0 } else { transfer }, "path": path,
-        "installed": crate::platform::is_installed(),
-    }))
+    bail!("未知更新操作")
 }
 
 pub(crate) fn run(action: &str) -> String {
     request(action)
         .unwrap_or_else(|err| {
-            log::debug!("Update operation failed: {}", err);
+            log::debug!("GitHub Release 更新失败：{}", err);
             json!({"state":"error","message":err.to_string()})
         })
         .to_string()

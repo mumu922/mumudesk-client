@@ -4089,9 +4089,14 @@ bool isUnlockPinDisabled() =>
 
 bool? _isCustomClient;
 bool get isCustomClient {
-  _isCustomClient ??= bind.isCustomClient();
+  // MuMuDesk is a first-party Windows client even when the native bridge was
+  // built without the upstream custom-client flag.
+  _isCustomClient ??=
+      bind.isCustomClient() || (isWindows && appName == 'MuMuDesk');
   return _isCustomClient!;
 }
+
+bool get isMuMuDeskWindows => isWindows && appName == 'MuMuDesk';
 
 get defaultOptionLang => isCustomClient ? 'default' : '';
 get defaultOptionTheme => isCustomClient ? 'system' : '';

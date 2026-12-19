@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../mobile/pages/home_page.dart';
+import '../../desktop/mumudesk/mumudesk_theme.dart';
 
 enum ChatPageType {
   mobileMain,
@@ -76,7 +77,7 @@ class ChatPage extends StatelessWidget implements PageShape {
 
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider.value(
+    final content = ChangeNotifierProvider.value(
       value: chatModel,
       child: Container(
         color: Theme.of(context).scaffoldBackgroundColor,
@@ -178,5 +179,14 @@ class ChatPage extends StatelessWidget implements PageShape {
         ),
       ),
     );
+    if (isWindows && appName == 'MuMuDesk') {
+      return MuMuPageSurface(
+        title: '聊天',
+        subtitle: '和对方交换文字、状态与文件提示',
+        icon: Icons.chat_bubble_rounded,
+        child: content,
+      );
+    }
+    return content;
   }
 }

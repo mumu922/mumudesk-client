@@ -356,9 +356,8 @@ class _ToolbarTheme {
 
   static double dividerSpaceToAction = isWindows ? 8 : 14;
 
-  static double get menuBorderRadius => isCustomClient
-      ? 14.0
-      : (isWindows ? 5.0 : 7.0);
+  static double get menuBorderRadius =>
+      isCustomClient ? 14.0 : (isWindows ? 5.0 : 7.0);
   static EdgeInsets get menuPadding => isCustomClient
       ? const EdgeInsets.fromLTRB(6, 10, 6, 10)
       : (isWindows
@@ -370,9 +369,8 @@ class _ToolbarTheme {
       ? MuMuPalette.border
       : (MyTheme.color(context).border3 ?? MyTheme.border);
 
-  static Color? dividerColor(BuildContext context) => isCustomClient
-      ? MuMuPalette.border
-      : MyTheme.color(context).divider;
+  static Color? dividerColor(BuildContext context) =>
+      isCustomClient ? MuMuPalette.border : MyTheme.color(context).divider;
 
   static MenuStyle defaultMenuStyle(BuildContext context) => MenuStyle(
         side: MaterialStateProperty.all(BorderSide(
@@ -852,13 +850,15 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       }
     }));
 
-    if (isWindows && appName == 'MuMuDesk' &&
+    if (isWindows &&
+        appName == 'MuMuDesk' &&
         widget.ffi.connType == ConnType.defaultConn) {
       toolbarItems.add(MuMuSessionStatus(
         ffi: widget.ffi,
         compact: !isHorizontal || MediaQuery.sizeOf(context).width < 850,
         displaySettings:
-            bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) != 'Y',
+            bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
+                'Y',
       ));
       toolbarItems.add(_MumuGameModeButton(id: widget.id, ffi: widget.ffi));
       toolbarItems.add(_MumuGamepadButton(id: widget.id, ffi: widget.ffi));
@@ -965,7 +965,11 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
           style: MenuStyle(
         padding: MaterialStatePropertyAll(EdgeInsets.zero),
         elevation: MaterialStatePropertyAll(0),
-        shape: MaterialStatePropertyAll(BeveledRectangleBorder()),
+        shape: MaterialStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(isCustomClient ? 16 : 0),
+          ),
+        ),
       ).copyWith(
               backgroundColor:
                   Theme.of(context).menuBarTheme.style?.backgroundColor)),
@@ -1357,7 +1361,8 @@ class _ControlMenu extends StatelessWidget {
         hoverColor: _ToolbarTheme.hoverBlueColor,
         ffi: ffi,
         menuChildrenGetter: (_) => [
-              if (isWindows && appName == 'MuMuDesk' &&
+              if (isWindows &&
+                  appName == 'MuMuDesk' &&
                   ffi.connType == ConnType.defaultConn &&
                   Get.isRegistered<DesktopTabController>()) ...[
                 MenuButton(
@@ -1830,7 +1835,8 @@ class _DisplayMenuState extends State<_DisplayMenu> {
         viewStyle(customPercent: _customPercent),
         scrollStyle(state, colorScheme),
         imageQuality(),
-        if (isWindows && appName == 'MuMuDesk' &&
+        if (isWindows &&
+            appName == 'MuMuDesk' &&
             ffi.connType == ConnType.defaultConn)
           gameMode(),
         codec(),
@@ -2712,29 +2718,34 @@ class _KeyboardMenu extends StatelessWidget {
               keyboardMode(),
               localKeyboardType(),
               inputSource(),
-              if (isWindows && appName == 'MuMuDesk' &&
+              if (isWindows &&
+                  appName == 'MuMuDesk' &&
                   ffi.connType == ConnType.defaultConn) ...[
                 MenuButton(
                   ffi: ffi,
                   child: Text(ffi.inputModel.game.visible.value
-                          ? '触屏游戏键盘 · 已开启' : '触屏游戏键盘')
+                          ? '触屏游戏键盘 · 已开启'
+                          : '触屏游戏键盘')
                       .paddingOnly(left: 26.0),
                   onPressed: ffiModel.viewOnly
-                      ? null : () => showGameControls(ffi, onScreen: true),
+                      ? null
+                      : () => showGameControls(ffi, onScreen: true),
                 ),
                 if (ffi.inputModel.supportsPen)
                   CkbMenuButton(
                     ffi: ffi,
                     value: ffi.inputModel.pen.enabled,
-                    onChanged: ffiModel.viewOnly ? null : (value) async {
-                      if (value == true) {
-                        if (!await ffi.inputModel.pen.enable()) {
-                          showToast('数位板未开启，请检查 Windows Ink、远控权限和相对鼠标模式');
-                        }
-                      } else {
-                        ffi.inputModel.pen.stop();
-                      }
-                    },
+                    onChanged: ffiModel.viewOnly
+                        ? null
+                        : (value) async {
+                            if (value == true) {
+                              if (!await ffi.inputModel.pen.enable()) {
+                                showToast('数位板未开启，请检查 Windows Ink、远控权限和相对鼠标模式');
+                              }
+                            } else {
+                              ffi.inputModel.pen.stop();
+                            }
+                          },
                     child: const Text('数位板压感 · Windows Ink'),
                   ),
               ],

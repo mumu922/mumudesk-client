@@ -20,6 +20,7 @@ import '../../utils/image.dart';
 import '../widgets/remote_toolbar.dart';
 import '../widgets/kb_layout_type_chooser.dart';
 import '../widgets/tabbar_widget.dart';
+import '../mumudesk/mumudesk_theme.dart';
 
 import 'package:flutter_hbb/native/custom_cursor.dart'
     if (dart.library.html) 'package:flutter_hbb/web/custom_cursor.dart';
@@ -350,7 +351,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return WillPopScope(
+    final content = WillPopScope(
         onWillPop: () async {
           clientClose(sessionId, _ffi);
           return false;
@@ -362,6 +363,14 @@ class _ViewCameraPageState extends State<ViewCameraPage>
           ChangeNotifierProvider.value(value: _ffi.canvasModel),
           ChangeNotifierProvider.value(value: _ffi.recordingModel),
         ], child: buildBody(context)));
+    if (isWindows && appName == 'MuMuDesk') {
+      return MuMuSessionChrome(
+        title: '远程摄像头',
+        subtitle: '被控端摄像头画面',
+        child: content,
+      );
+    }
+    return content;
   }
 
   void enterView(PointerEnterEvent evt) {

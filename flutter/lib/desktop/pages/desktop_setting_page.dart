@@ -290,7 +290,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    if (bind.isCustomClient() && isDesktop && !kUseCompatibleUiMode &&
+    if (isCustomClient && isDesktop && !kUseCompatibleUiMode &&
         !MuMuDesktopLayout.isNative(context)) {
       return Scaffold(
         backgroundColor: MuMuPalette.cream,
@@ -554,7 +554,7 @@ class _GeneralState extends State<_General> {
     final incomingOnly = bind.isIncomingOnly();
     final outgoingOnly = bind.isOutgoingOnly();
     final showAutoUpdate = (isWindows && bind.mainIsInstalled()) ||
-    (isMacOS && bind.mainIsInstalled() && bind.mainIsInstalledDaemon(prompt: false) && !bind.isCustomClient());
+    (isMacOS && bind.mainIsInstalled() && bind.mainIsInstalledDaemon(prompt: false) && !isCustomClient);
     final children = <Widget>[
       if (!isWeb && isWindows && !incomingOnly)
         _OptionCheckBox(
@@ -630,7 +630,7 @@ class _GeneralState extends State<_General> {
             ),
           ),
       ],
-      if (!isWeb && !bind.isCustomClient())
+      if (!isWeb && !isCustomClient)
         _OptionCheckBox(
           context,
           'Check for software update on startup',
