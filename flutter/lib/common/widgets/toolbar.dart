@@ -687,9 +687,14 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
     );
   }
   // blockUserInput
+  final waitForBlockReceipt =
+      pi.platformAdditions['mumudesk_block_input_receipt'] == true;
   if (isDefaultConn &&
       ffi.ffiModel.keyboard &&
       ffi.ffiModel.permissions['block_input'] != false &&
+      (!waitForBlockReceipt ||
+          !ffiModel.viewOnly ||
+          BlockInputState.find(id).value) &&
       pi.platform == kPeerPlatformWindows) // privacy-mode != true ??
   {
     v.add(TTextMenu(
@@ -700,7 +705,9 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
           bind.sessionToggleOption(
               sessionId: sessionId,
               value: '${blockInput.value ? 'un' : ''}block-input');
-          blockInput.value = !blockInput.value;
+          if (!waitForBlockReceipt) {
+            blockInput.value = !blockInput.value;
+          }
         },
         actionId: kShortcutActionToggleBlockInput));
   }

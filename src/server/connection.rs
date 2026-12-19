@@ -1042,6 +1042,10 @@ impl Connection<'_> {
                                 conn.send_permission(Permission::Recording, enabled).await;
                             } else if &name == "block_input" {
                                 conn.block_input = enabled;
+                                #[cfg(windows)]
+                                if !enabled {
+                                    conn.restore_local_input();
+                                }
                                 conn.send_permission(Permission::BlockInput, enabled).await;
                             } else if &name == "privacy_mode" {
                                 #[cfg(windows)]
@@ -1506,6 +1510,7 @@ impl Connection<'_> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn handle_input(receiver: std_mpsc::Receiver<MessageInput>, tx: Sender) {
         let mut block_input_mode = false;
+        let mumu = crate::mumudesk::is_windows_client();
         #[cfg(windows)]
         let mut gamepad = gamepad::Gamepad::default();
         #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -1550,11 +1555,21 @@ impl Connection<'_> {
                         handle_pointer(&msg, id);
                     }
                     MessageInput::BlockOn => {
+                        if mumu && block_input_mode {
+                            continue;
+                        }
                         let (ok, msg) = crate::platform::block_input(true);
                         if ok {
                             block_input_mode = true;
+                            if mumu {
+                                Self::send_block_input_state(
+                                    &tx,
+                                    back_notification::BlockInputState::BlkOnSucceeded,
+                                    msg,
+                                );
+                            }
                         } else {
-                            Self::send_block_input_error(
+                            Self::send_block_input_state(
                                 &tx,
                                 back_notification::BlockInputState::BlkOnFailed,
                                 msg,
@@ -1562,11 +1577,21 @@ impl Connection<'_> {
                         }
                     }
                     MessageInput::BlockOff => {
+                        if mumu && !block_input_mode {
+                            continue;
+                        }
                         let (ok, msg) = crate::platform::block_input(false);
                         if ok {
                             block_input_mode = false;
+                            if mumu {
+                                Self::send_block_input_state(
+                                    &tx,
+                                    back_notification::BlockInputState::BlkOffSucceeded,
+                                    msg,
+                                );
+                            }
                         } else {
-                            Self::send_block_input_error(
+                            Self::send_block_input_state(
                                 &tx,
                                 back_notification::BlockInputState::BlkOffFailed,
                                 msg,
@@ -1575,7 +1600,8 @@ impl Connection<'_> {
                     }
                 },
                 Err(err) => {
-                    if block_input_mode {
+                    // Respect a local Windows unlock, including Ctrl+Alt+Del.
+                    if block_input_mode && !mumu {
                         let _ = crate::platform::block_input(true);
                     }
                     if std_mpsc::RecvTimeoutError::Disconnected == err {
@@ -2248,6 +2274,9 @@ impl Connection<'_> {
             if self.is_remote() {
                 platform_additions.insert("mumudesk_gamepad".into(), json!(true));
                 platform_additions.insert("mumudesk_input_receipt".into(), json!(true));
+                if crate::mumudesk::is_windows_client() {
+                    platform_additions.insert("mumudesk_block_input_receipt".into(), json!(true));
+                }
                 if crate::platform::windows::is_win_10_or_greater() && !crate::platform::is_prelogin() {
                     platform_additions.insert("mumudesk_ink".into(), json!(true));
                     platform_additions.insert("mumudesk_ink_receipt".into(), json!(true));
@@ -2782,7 +2811,7 @@ impl Connection<'_> {
     }
 
     #[inline]
-    pub fn send_block_input_error(
+    fn send_block_input_state(
         s: &Sender,
         state: back_notification::BlockInputState,
         details: String,
@@ -2831,11 +2860,23 @@ impl Connection<'_> {
     }
 
     #[cfg(windows)]
+    fn restore_local_input(&self) {
+        // Only the thread that called BlockInput can release it.
+        if crate::mumudesk::is_windows_client()
+            && self.is_remote()
+            && self.tx_input.send(MessageInput::BlockOff).is_err()
+        {
+            log::trace!("Input thread already closed");
+        }
+    }
+
+    #[cfg(windows)]
     fn release_input_devices(&mut self) {
         self.pending_virtual_display = None;
         if !self.is_remote() {
             return;
         }
+        self.restore_local_input();
         self.annotations.close();
         let mut event = PointerDeviceEvent::new();
         event.set_pen_event(PenEvent {
@@ -5565,7 +5606,12 @@ impl Connection<'_> {
             }
         }
         if let Ok(q) = o.block_input.enum_value() {
-            if self.keyboard && self.block_input {
+            if self.keyboard
+                && self.block_input
+                && !(crate::mumudesk::is_windows_client()
+                    && self.disable_keyboard
+                    && q == BoolOption::Yes)
+            {
                 match q {
                     BoolOption::Yes => {
                         self.tx_input.send(MessageInput::BlockOn).ok();
@@ -5583,7 +5629,7 @@ impl Connection<'_> {
                         back_notification::BlockInputState::BlkOffFailed
                     };
                     if let Some(tx) = &self.inner.tx {
-                        Self::send_block_input_error(tx, state, "No permission".to_string());
+                        Self::send_block_input_state(tx, state, "No permission".to_string());
                     }
                 }
             }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/common.dart' show SessionID;
+import 'package:flutter_hbb/common/shared_state.dart' show BlockInputState;
 import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/shortcut_constants.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
@@ -45,6 +46,15 @@ class _ChatBinding extends Fake implements RustdeskImpl {
 class _ToolbarBinding extends _ChatBinding {
   String option = '';
   int voiceCallRequests = 0;
+  final toggles = <String>[];
+
+  @override
+  Future<void> sessionToggleOption(
+          {required SessionID sessionId,
+          required String value,
+          dynamic hint}) async =>
+      toggles.add(value);
+
   @override
   Future<void> sessionRequestVoiceCall(
       {required SessionID sessionId, dynamic hint}) async {
@@ -152,6 +162,8 @@ class _Session extends Fake implements FFI {
   @override
   late final FfiModel ffiModel = FfiModel(WeakReference(this));
   @override
+  late final InputModel inputModel = InputModel(WeakReference(this));
+  @override
   late final _Chat chatModel = _Chat(this);
   @override
   late final ElevationModel elevationModel = ElevationModel(WeakReference(this));
@@ -173,6 +185,41 @@ void main() {
   });
 
   tearDown(() => model.clear());
+
+  testWidgets('input block menu waits for the Windows peer receipt',
+      (tester) async {
+    final binding = _ToolbarBinding();
+    platformFFI.setBindingForTesting(binding);
+    final peer = session.ffiModel;
+    peer.pi.platform = kPeerPlatformWindows;
+    peer.pi.platformAdditions['mumudesk_block_input_receipt'] = true;
+    BlockInputState.init(session.id);
+    addTearDown(() => BlockInputState.delete(session.id));
+    await tester.pumpWidget(const SizedBox());
+    final context = tester.element(find.byType(SizedBox));
+    final menu = toolbarControls(context, session.id, session)
+        .firstWhere((item) => item.actionId == kShortcutActionToggleBlockInput);
+    await tester.pumpWidget(MaterialApp(home: menu.getChild()));
+    menu.onPressed!();
+    await tester.pump();
+    expect(find.text('Block user input'), findsOneWidget);
+    peer.updateBlockInputState({'input_state': 'on'}, session.id);
+    await tester.pump();
+    expect(find.text('Unblock user input'), findsOneWidget);
+    menu.onPressed!();
+    await tester.pump();
+    expect(find.text('Unblock user input'), findsOneWidget);
+    peer.updateBlockInputState({'input_state': 'off'}, session.id);
+    await tester.pump();
+    expect(find.text('Block user input'), findsOneWidget);
+    expect(binding.toggles, ['block-input', 'unblock-input']);
+    peer.setViewOnly(session.id, true);
+    expect(peer.viewOnly, isTrue);
+    expect(
+        toolbarControls(context, session.id, session)
+            .any((item) => item.actionId == kShortcutActionToggleBlockInput),
+        isFalse);
+  });
 
   for (final peer in [
     kPeerPlatformWindows,

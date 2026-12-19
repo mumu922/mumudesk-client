@@ -971,6 +971,17 @@ pub fn base_bitrate(width: u32, height: u32) -> u32 {
 }
 
 pub fn codec_thread_num(limit: usize) -> usize {
+    codec_threads(limit, false)
+}
+
+pub(super) fn software_encoder_threads(width: u32, height: u32, i444: bool) -> usize {
+    let pixels = u64::from(width) * u64::from(height);
+    let windows_hd_encoder =
+        cfg!(windows) && !i444 && (1920 * 1080..=2560 * 1440).contains(&pixels);
+    codec_threads(64, windows_hd_encoder)
+}
+
+fn codec_threads(limit: usize, windows_hd_encoder: bool) -> usize {
     let max: usize = num_cpus::get();
     let mut res;
     let info;
@@ -997,7 +1008,14 @@ pub fn codec_thread_num(limit: usize) -> usize {
         res = (((max as f64) - avg.one) * 0.5).round() as usize;
     }
     res = std::cmp::min(res, max / 2);
-    res = std::cmp::min(res, memory as usize / 2);
+    // One free GiB per worker for the first four HD software encoding
+    // threads. Keep the CPU limit and the original budget above four.
+    let memory_cap = if windows_hd_encoder {
+        (memory / 2).max(memory.min(4))
+    } else {
+        memory / 2
+    };
+    res = res.min(memory_cap as usize);
     //  Use common thread count
     res = match res {
         _ if res >= 64 => 64,
