@@ -99,6 +99,20 @@ def _file_response(path: str, *, cache_control: str = "no-cache") -> Response | 
 def static_response(cfg: Config, path: str) -> Response:
     front = os.path.abspath(cfg.frontend_dir)
     index = os.path.join(front, "index.html")
+    # The remote desktop is a separate ES-module application. Keep it outside
+    # the account-console bundle so a failed WebRTC adapter cannot affect login.
+    remote_root = os.path.abspath(os.path.join(front, os.pardir, "remote"))
+    if path in ("/remote", "/remote/"):
+        remote_index = os.path.join(remote_root, "index.html")
+        resp = _file_response(remote_index)
+        if resp is not None:
+            return resp
+    elif path.startswith("/remote/"):
+        remote_path = _safe_join(remote_root, path[len("/remote/"):])
+        if remote_path is not None and not os.path.isdir(remote_path):
+            resp = _file_response(remote_path, cache_control="public, max-age=300")
+            if resp is not None:
+                return resp
 
     if path in ("/favicon.ico", "/favicon.svg"):
         icon = os.path.join(front, "assets", "icon.svg")
