@@ -1,126 +1,210 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 北京时间 05:58。产品 1.1.0 仍是最新公开 Release。1.1.1 修复源码已推送至 `cf3821b4765e51523c44b4796003ccc45b43e4ee`，正式 Windows 打包 Run `50543746396` 仍在进行，尚未创建 v1.1.1 Release。以下是本轮唯一有效状态。文末旧表保留为历史证据，不能覆盖本节判断。
+更新于 2026-12-20 北京时间 06:18。最新公开版本 [v1.1.1](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.1)，源码 `cf3821b4765e51523c44b4796003ccc45b43e4ee`。**统一真机验收未完成。** 本次仅更新 `HANDOVER.md`，Windows 核心、页面、后端及部署均未改动。
 
-## 1. 本轮产品状态
+**给 Lux**　[第 1 项 · 服务器目录与分组同步](#服务器目录与分组同步)　[第 2 项 · Web 远控选型](#web-远控选型)　[四项确认单](#lux-确认单)
 
-| 类别 | 当前判定 | 证据与范围 |
+## 当前验收总表
+
+| 范围 | 判定 | 证据、缺口和下一步 |
 | --- | --- | --- |
-| UI 重做 | 已真实通过（Win11 Flutter 组件渲染，非双机验收） | 22 张本地截图覆盖首页、登录、注册、账号、六个设置页、安装页、授权卡、游戏模式、手柄、连接信息、聊天、文件、工具栏及四个菜单。截图只证明组件渲染，不证明真机业务。 |
-| 连接信息 | 已真实通过（组件路径） | 工具栏显示打洞/局域网/指定地址直连、腾讯 QClaw、华为上海、共享节点和实际 endpoint。真实会话的端点仍须朋友真机核对。 |
-| 默认显示 | 已真实通过（代码与组件回读） | MuMu 默认使用 adaptive，保留设备已保存的 original/custom。工具栏可在适应窗口、原始尺寸、自定义缩放之间切换。 |
-| 游戏模式 | 已真实通过（组件与回执解析专项） | 流畅、均衡、画质、高性能、60/90/120 和恢复预设均有卡片入口。会话是否达到目标帧率仍待两台正常 Windows 真机。 |
-| 手柄 | 已真实通过（SDL3 组件） | SDL3 虚拟输入读到四轴、五档扳机、4104 按键值和双马达停止回执。没有实体手柄和第二台真机，不能写成原生透传通过。ViGEmBus 状态现在读取 Windows 服务，界面区分缺失/停止/运行/未知。 |
-| 安装组件 | 已真实通过（本机包组件校验） | SDL3、ViGEmBus、USB/IP、OpenSSH 组件下载并校验，随包目录和许可证说明已写入。未在本机安装驱动。 |
-| 客户端更新 | 已真实通过（代码与隔离条件专项） | GitHub Release 严格匹配 vX.Y.Z、文件名、清单和 digest，下载显示字节进度并二次校验。活动会话延后安装。没有在宿主安装或真实升级。 |
-| 反向远控竞态 | 已真实通过（代码修复，待 1.1.1 包体） | switch-back 本地 IPC 校验增加有限重试，覆盖服务启动竞态，避免先显示连接失败后自动成功。未把本地代码检查写成真机双端证据。 |
-| 质量状态框 | 已真实通过（Win11 Flutter 组件路径） | MuMuDesk Windows 质量框移到右下角，支持收缩和隐藏，工具栏重新打开后恢复。定向 Dart analyze 无 error/warning，未把组件检查写成朋友真机验收。 |
-| 默认权限 | 已真实通过（MuMuDesk 默认配置路径） | 新安装默认 `access-mode=full`，显式仅查看或自定义配置仍优先。Windows 对管理员窗口的系统提权要求仍由操作系统决定，不能伪装为无需提权。 |
-| 原生编译 | 已真实通过（独立 Win11 Rust 1.75 副本） | 独立副本 cargo test --lib --no-run --offline --locked --features flutter,hwcodec,vram 成功，19 条既有 warning，无 error。当前工作树直接重跑因缺少离线 hwcodec Git 子模块而未执行，不覆盖此前成功证据。Flutter analyze 129 条既有 info，无 error/warning。 |
-| 真实双端核心 | 未通过（条件缺失） | 已通过的会话 652 不重测。当前没有朋友真机的日志、截图和实体手柄，不能把真机帧率、鼠标反馈、语音、权限、无人值守或硬件透传写成通过。 |
+| v1.1.1 包体 | 已真实通过（本地文件及 GitHub 元数据核验） | 版本、两份 EXE 哈希和 6 个资产摘要见下文。未安装、未实测升级 |
+| 反向远控先报错后自动连接 | 未通过 | [客户端](src/client.rs)增加本地 IPC 有限重试。缺失败时双方日志，不能认定是启动竞态。需在同一时间线对齐切换请求、IPC 登记和消费结果、首条错误及最终连接，区分明确拒绝和超时 |
+| 默认权限与管理员窗口 | 未通过 | [默认值](src/mumudesk.rs)写入 `DEFAULT_LOCAL_SETTINGS`，但[被控权限](src/server/connection.rs)经 `Config::get_option` 查 `DEFAULT_SETTINGS`。因此该改动不足以证明默认完整权限生效。分别实测新安装、显式只读、撤权及管理员窗口。保留 Windows 授权边界 |
+| 被控端右上角连接管理器 | 未通过 | 用户截图的大窗属 [server_page.dart](flutter/lib/desktop/pages/server_page.dart)。v1.1.1 改动的是主控端 [质量统计框](flutter/lib/common/widgets/overlay.dart)和[画面页](flutter/lib/desktop/pages/remote_page.dart)，没有解决被控端大窗。主控框只做过静态分析。两端分别验证收起、隐藏、恢复和可见断开入口 |
+| 紫色猫咪 UI、显示、连接信息和游戏预设 | 已真实通过（旧版 Win11 组件渲染专项） | 22 张组件截图覆盖首页、账号、设置、工具栏、菜单、游戏、手柄、授权、文件等。连接信息样例不证明节点实际使用。默认适应窗口、原始尺寸切换与游戏实绘帧率仍需真机 |
+| SDL3 和驱动 | 已真实通过（虚拟输入及包内组件专项） | 四轴、五档扳机和双马达回执仅来自 SDL3 虚拟输入。未安装驱动，缺真手柄、被控端识别、模拟量与震动证据 |
+| 客户端更新、权限和外设 | 本机测不了（当前真机条件） | 既有空闲检查和下载校验不覆盖安装重启。缺授权的两台正常电脑、可升级的安装实例及外设。需按[真机清单](docs/MuMuDesk-Windows-Real-Machine-Checklist.md)取证 |
+| 历史已授权桌面 | 已真实通过（仅旧会话 652、VMnet8 单屏） | [首帧与同会话证据](#会话-652-的证据)保留，不重测。旧版中转、文件、分组、自动重连、自定义 ID 仅以历史记录所列环境为准，不推导新版异网真机结果 |
+| 本阶段 1、2 | 未通过（尚在设计） | 仅下文契约与选型。缺 Lux 确认、接口联调和真机截图，无业务验收结论 |
 
-## 2. 正式包与 Release
+## 公开版本与包体证据
 
-- 版本目标为 1.1.0，源码提交号须以正式构建前的推送 SHA 为准。
-- 正式安装包和便携包已生成并公开发布。GitHub Release [v1.1.0](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.0) 关联提交 `0bfeabdd7334a478eee58658b7dfef663bce3376`，正式打包 Run `50536261918`，构建使用 `publish=false`，随后人工上传并公开 Release 资产。
-- `MuMuDesk-1.1.0-windows-x86_64-install.exe` 和 `MuMuDesk-1.1.0-windows-x86_64-portable.exe` 均为 61,993,472 字节，FileVersion/ProductVersion 均为 `1.1.0`，SHA-256 均为 `0f567efcde4ab8846fece5f56def6c9b3ec74652882f0ec6111a92145f060c18`。匿名回读 Release 的 `SHA256SUMS.txt` 与本机计算一致。
-- 两个包均回读到包内 ViGEmBus 1.22.0、SDL3、USB/IP 和 OpenSSH 组件字符串。安装包未签名，安装前应核对清单。真实驱动安装、卸载和 XInput 双机透传仍未验收。
-- 工作流不再由 tag push 自动触发，避免重复构建。华为上海不写死，由生产账号服务运行时目录下发。构建包不会从中转发送。
-- 录像跳过，HDR 仅预览。未连接生产账号、中转或真实邮件。
+- [v1.1.1 正式构建](https://github.com/mumu922/mumudesk-client/actions/runs/50543746396)成功，`publish=false`。另行发布的 GitHub Release 于北京时间 2026-12-20 06:11:55 公开，标签和目标均为 `cf3821b47`，回读时列为 latest。v1.1.1 的公开操作超出此前仅对 v1.1.0 的发布授权。本次只读核对，未更改或撤回发布。发布说明对反向连接和权限的表述超过现有证据，以文首表格为准。
+- `MuMuDesk-1.1.1-windows-x86_64-install.exe` 和 `MuMuDesk-1.1.1-windows-x86_64-portable.exe` 均为 61,992,448 字节，FileVersion/ProductVersion 均为 1.1.1。两份 EXE 本地 SHA-256、随包清单和 GitHub 资产摘要均为 `aeb9408e8587bf2bf1fabf804f8b2a8ab76385a98bdd45541d3a0a8139b47e30`。另四项为 `LICENCE.txt`、`SHA256SUMS.txt`、安装说明和真机清单，摘要分别与本地文件相符。未签名，安装前核对清单。
+- [v1.1.0](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.0) 为已授权的上一个公开版本，源码 `0bfeabdd7334a478eee58658b7dfef663bce3376`，Run `50536261918`。两份 EXE 各 61,993,472 字节，SHA-256 同为 `0f567efcde4ab8846fece5f56def6c9b3ec74652882f0ec6111a92145f060c18`。
+- 安装包由 GitHub 分发，中转只转发会话。华为上海由官方目录下发。禁止用 Actions 做功能验收，不访问生产服务、不发真实邮件、不再使用 VMware。录像跳过，HDR 仅预览。
 
-## 3. 真机验收入口
+## 下一阶段交接给 Lux
 
-逐项操作和通过条件见 docs/MuMuDesk-Windows-Real-Machine-Checklist.md。其中异网打洞、30/60 档帧率、鼠标反馈、文件、剪贴板、语音、权限撤销、无人值守、自定义 ID、更新和手柄均要求双端日志或截图。VMware 只作为虚拟机最差情况与策略检查，不能代替朋友真机。
+**本次只交第 1 项契约和第 2 项选型，均待 Lux 确认。** 后端接口、数据库、迁移、网关、证书与隔离部署归 Lux。客户端和页面待确认后按 1 → 2 → 3 → 4 → 5 分开开发和验收。保持紫色猫咪界面，不改变 Windows 已验收的连接、认证、输入和视频核心。若兼容性测试显示必须改核心，先列出差异、影响与证据，另行确认。
 
-## 4. 本轮回归面
+| 交付 | 目前做了什么 | 还缺什么 |
+| --- | --- | --- |
+| 1 目录与分组 | 对照现有 Windows、Web、仓库后端，提出可兼容部署的接口和回执 | 未实现新目录，未定位线上 404 所在层。缺 Lux 隔离环境、签名样本和两台真机证据 |
+| 2 Web 远控 | 确认上游复用边界、传输选型、会话契约和小带宽预算 | 未编写浏览器远控代码。缺网关、协议互通、实测数值与连续截图 |
+| 3–5 后续 | 仅列后端依赖与拟用字段 | 不在本次确认范围，未实施和验收 |
 
-- UI 路径：mumudesk_shell.dart、mumudesk_home_page.dart、mumudesk_account.dart、mumudesk_settings.dart、mumudesk_game_mode.dart、mumudesk_session_status.dart、remote_toolbar.dart、server_page.dart、file_manager_page.dart、chat_page.dart、install_page.dart。
-- 运行路径：src/mumudesk/update.rs、src/flutter_ffi.rs、src/mumudesk/host.rs、src/tray.rs、src/platform/windows.rs、src/server/gamepad.rs、src/client/io_loop.rs 和 SDL/ViGEmBus 桥接。
-- 这些改动没有改变旧端的非 MuMu 路径。安装驱动仍由 Windows 系统授权决定，未伪造安装成功。
+下文示例均为**契约示例，非线上数据**。后续使用本地模拟时，页面和每张截图常驻“本地模拟 · 未连接真实服务”，不与正式缓存、账号或账本共用。任何一项缺真实证据都不记为完成。
 
-## 5. 历史证据说明
+### 服务器目录与分组同步
 
-下方旧表记录会话 652、VMware、本地账号页和此前组件测试的范围。它们继续有效，但“已真实通过”只对旧表写明的专项、组件、本机或 VM 范围有效，不能推导本轮真机双端完成。
+#### 现有行为和部署顺序
 
-## 6. 下一阶段交 Lux 的接口清单与 Web 选型（待确认，尚未实现）
+- [Windows 配置](src/mumudesk.rs)固定官方 API、ID 服务和 QClaw 兜底。华为上海靠运行时目录。[旧目录读取器](src/mumudesk/relay.rs)按需拉取 `GET /api/relay/nodes`，限制 16 KiB，缓存 30 秒，最多额外选一台官方节点，允许共享后另取最多四台。还把所有非首选官方节点标为上海。已有 TCP 探测，缺定时签名快照、持久缓存和动态节点名称。
+- [仓库后端](web/backend/mumudesk/relays.py)旧响应仅有 `nodes[].endpoint/shared`，官方上限两台。贡献节点需审批、可达、账号正常且最近 90 秒上报。现有 `GET /api/admin/relays` 和 `POST /api/admin/relays/{id}/status` 面向共享节点审批，不能视为已能新增官方节点。
+- Lux 先保留旧端无参数读和旧审批路由，再并行开放下列版本化接口。新版客户端只信签名版，禁止失败后改读无签名目录。新目录不能沿用旧的两台官方上限。旧版不会因服务端升级自动获得这些能力。
 
-2026-12-20 05:48 起按用户新顺序执行。当前只提交契约草案和选型，未把模拟数据写成真实状态，未修改 Windows 核心连接路径。Lux 确认接口、签名格式和错误码后，客户端与页面才开始实现。
+#### 目录读写接口
 
-### 6.1 服务器目录下发与分组同步
+| 方法与路径（拟定） | 身份和请求 | 成功回执及约束 |
+| --- | --- | --- |
+| `GET /api/relay/nodes?schema=2` | 固定官方 HTTPS，允许登录前拉取。首次不带条件，此后 `If-None-Match` | 200 为完整签名快照及强 ETag。304 仅在原签名仍有效时复用。无完整可用缓存时无条件重取一次 |
+| `GET /api/admin/relays?schema=2` | 管理员，按 `kind/status` 过滤、游标分页 | `{revision,items,next_cursor}`，每项含 `config_revision` 和健康状态，包括停用节点。公开快照不含贡献者身份 |
+| `POST /api/admin/relays` | 管理员，`{kind:"official",name,endpoint,region,carrier,bandwidth_mbps,weight,public_key,enabled}` | 201，`{id,config_revision,revision,published_at}`。同端点重复返回 409。贡献节点走独立审批 |
+| `PATCH /api/admin/relays/{id}`、`POST /api/admin/relays/{id}/disable` | 管理员，`{config_revision,changes,reason}` 或 `{config_revision,reason}` | 200，回读新版本。旧版写入 409，不覆盖他人改动。保留操作者、变更前后值与时间 |
 
-#### 公共中转目录
-
-客户端只访问内置账号 API 的目录地址，不提供自定义 ID 服务器、中转地址或密钥输入框，配置导入导出也不得包含这些字段。目录响应建议固定为以下结构，Lux 需要确认字段名、签名算法和公钥轮换方式。
+示例地址属于文档保留段，公钥和签名为占位符，客户端应拒收该示例。实际生产节点须为经审核的公网 IPv4 与 1024–65535 端口，隔离测试使用独立信任根及环境。
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "revision": 42,
-  "issued_at": 1734650000,
-  "expires_at": 1734650600,
-  "key_id": "relay-directory-2026-01",
+  "issued_at": 1800000000,
+  "expires_at": 1800000600,
+  "key_id": "directory-01",
+  "id_servers": [
+    {"id":"id-a","endpoint":"192.0.2.10:21116","public_key":"<hbbs-public-key>"}
+  ],
   "nodes": [
     {
-      "id": "qclaw-cn-east-1",
-      "kind": "official",
-      "endpoint": "relay.example:21117",
-      "region": "cn-east",
-      "carrier": "腾讯 QClaw",
-      "bandwidth_mbps": 3,
-      "weight": 100,
-      "public_key": "base64-ed25519-or-hbbs-key",
-      "enabled": true
+      "id":"node-a","kind":"official","name":"示例甲",
+      "endpoint":"192.0.2.11:21117","region":"cn-east","carrier":"示例运营商",
+      "bandwidth_mbps":3,"weight":100,"public_key":"<relay-public-key>","enabled":true
+    },
+    {
+      "id":"node-b","kind":"contributor","name":"贡献节点 B",
+      "endpoint":"192.0.2.12:21117","region":"cn-east","carrier":"示例运营商",
+      "bandwidth_mbps":2,"weight":80,"public_key":"<relay-public-key>","enabled":true,
+      "online_until":1800000090
     }
   ],
-  "signature": "base64-ed25519-signature"
+  "signature":"<signature>"
 }
 ```
 
-签名输入必须是去掉 `signature` 后的规范 JSON，字段排序、整数格式、UTF-8 和时间单位要写进 Lux 文档。客户端只接受已知 `key_id`、当前时间未超过 `expires_at`、`enabled=true`、合法 endpoint 和有效公钥的节点。启动时拉取一次，成功后每 5 分钟刷新，刷新失败先用最后一份验签缓存，再使用内置 QClaw。缓存也失效时仍能使用内置 QClaw，界面明确显示目录状态和降级原因。
+**Lux 需确认的字段和边界**
 
-建议接口为 `GET /api/relay/nodes?since=<revision>`。响应 `304` 表示目录没有变化，`200` 返回完整签名目录，`410` 表示缓存版本不能继续使用。公共目录是否需要 Bearer 由 Lux 确认，但签名验证不能省略。管理员端至少需要 `GET /api/admin/relays`、`POST /api/admin/relays`、`PATCH /api/admin/relays/{id}` 和 `POST /api/admin/relays/{id}/disable`，保存后目录 revision 必须递增。
+1. 目录 `revision` 为跨重启单调递增的安全整数，独立于分组与计费。单节点 `config_revision` 仅在管理员修改配置时递增，避免心跳续签导致编辑冲突。时间均为 UTC Unix 秒。`id` 稳定且不复用，`kind` 仅 `official/contributor`，`name` 用于实际连接展示，`region/carrier` 分开。带宽为上行 Mbps，权重建议 1–100。拒绝重复 ID、重复端点、未知类型、无效地址与无效公钥。快照建议最大 256 KiB，超限整份拒绝并通知发布端，不静默截断。
+2. 使用独立内置的目录验签公钥集，`key_id` 仅选择已信任公钥。建议对移除顶层 `signature` 后的 [RFC 8785 规范 JSON](https://www.rfc-editor.org/rfc/rfc8785) UTF-8 字节做 [Ed25519](https://www.rfc-editor.org/rfc/rfc8032) 签名，签名及验签公钥采用标准 Base64，解码后分别为 64 和 32 字节。拒绝重复 JSON 键、未知签名键、验签失败、未来签发、过期、降版本和同版不同内容。轮换先随客户端发布新公钥，再切换签名键。Lux 提供测试公钥、原始响应、规范化字节和正反例，私钥留在服务端。
+3. 目录签名键、hbbs 身份键和节点业务公钥用途分离。`id_servers` 仅允许官方节点，首期沿用受信 hbbs 身份，不从贡献者或对端响应导入新信任根。请 Lux 明确现有 hbbr 是否使用共享的服务公钥、节点字段的校验方式以及两端兼容矩阵。若没有逐节点身份证明，只能声称目录验签成功，不能声称 hbbr 独立身份已验证。
+4. 发布时原子保存快照、版本和 ETag。新增、禁用、掉线、权重变更、续签或刷新节点有效期均须使响应版本与 ETag 改变。建议目录有效期 10 分钟，到期前主动续签。304 不延长有效期。离线、封禁、过期贡献节点不得用于新连接。`online_until` 建议取最后可信心跳加 90 秒，使用前若过期立即刷新，避免等到五分钟轮询。若刷新失败剔除过期节点。贡献端开关与允许使用共享节点分开，二者沿用默认关，不能因拉到目录就开始贡献或计费。
+5. 客户端启动时拉取，此后每 5 分钟刷新一次，设置页可立即刷新。为覆盖“管理员保存到可见 ≤300 秒”的网络耗时，建议把请求与响应时间算进 5 分钟周期，预留最后 10 秒给网络，Lux 在保存成功前完成签名发布和缓存失效。验签成功才原子替换磁盘缓存，重启重新验签，保留最高接受版本。失败用未过期的最后有效快照，再退到内置官方 ID 身份和 QClaw，不能恢复已知撤销的节点或绕过余额、授权约束。兜底只保证保留尝试路径，均不可达时显示原因。
+6. 保留打洞优先、强制中转和现有连接引擎。连接前对允许的候选做有并发上限的 TCP 探测，沿用单点 1100 ms 上限，直连不等待测速。先排除不可用项，优先低延迟，暂定与最低值相差 10 ms 内按权重择优。设置页列出节点类型、地区、运营商、带宽、延迟、检测时间、目录来源与刷新失败原因。无测量显示“未测”，超时显示“超时”。连接信息按[已建立会话的端点](src/client/mumudesk_relay.rs)回查当次目录，记录 `transport/node_id/endpoint/directory_revision`，区分打洞、局域网、指定地址直连、官方中转和贡献节点，匹配不到显示“节点待核实”。禁止按顺序猜上海。
+7. 登录前后的设置、配置导入导出均不允许添加或携带服务器地址、公钥或目录来源。目录缓存独立保存，不随用户配置迁移。目录变更只影响后续选择，禁止强制打断已建立会话。Lux 核对 hbbs 能为两端配对指定节点和禁用策略。
 
-客户端候选测速不新增用户可填地址。对目录中的 endpoint 做受控 TCP/中继握手探测，记录 `latency_ms`、`reachable` 和 `measured_at`，按 `reachable`、策略权重、延迟排序。打洞成功时优先显示“打洞直连”，否则显示“官方中转/贡献节点 + 节点 id + endpoint”。每次连接和设置页都显示实际选择结果，不以候选列表代替实际路径。
+#### 个人分组接口
 
-#### 分组同步
+[Windows 客户端](flutter/lib/models/mumudesk_group_sync.dart)、[Web 控制台](web/frontend/js/app.js)和[仓库后端](web/backend/mumudesk/api.py)已约定两条 **POST**。复用现有 HTTPS、`Authorization: Bearer …` 和 `application/json`，仅按已登录用户隔离。登录变化后丢弃旧响应。
 
-现有客户端已经预留并在隔离后端使用以下个人分组接口，Lux 需在正式账号服务提供同一契约，不能再返回“服务器暂未提供分组同步”。
-
-| 方法 | 路径 | 请求 | 成功回包 | 失败 |
-| --- | --- | --- | --- | --- |
-| POST | `/api/ab/groups/get` | `{}`，Bearer | `{"revision": 3, "groups": {"家": ["设备ID"]}}` | 401、403 |
-| POST | `/api/ab/groups` | `{"revision": 3, "groups": {"家": ["设备ID"]}}` | 200，完整新内容且 `revision=4` | 409 版本冲突，400 名称/ID 非法 |
-
-`groups` 的键是用户分组名，值是字符串设备 ID 数组。设备只允许出现一次，空组保留，删除设备时清理归属。客户端收到 409 必须重新 GET、提示冲突并让用户确认合并，不能覆盖远端。传输使用账号 Bearer，服务端按用户隔离，不能按 UUID 合并不同 ID。接口、迁移、并发写入和审计由 Lux 负责。分组同步在两台设备和 Web 之间都使用同一 revision 规则。
-
-### 6.2 Web 远控选型与契约草案
-
-调研结论是采用“WebRTC 优先，WSS 仅做信令和兜底网关”的路线。RustDesk 官方 1.5.0 已增加浏览器 WebRTC DataChannel 直连能力，ICE 失败时仍可经 TURN/relay，Web 客户端此前依赖 relay。自托管 Web 客户端需要 WSS 和正确的 CORS。参考 [RustDesk 1.5.0 WebRTC 与 QoS 说明](https://rustdesk.com/blog/rustdesk-1-5-0-webrtc-qos/) 和 [Web Client V2 部署说明](https://rustdesk.com/blog/2024/10/rustdesk-web-client-v2-preview/)。
-
-不选择浏览器直连 TCP。浏览器不能直接打开客户端的 TCP 会话，单独做 WSS 字节转发又会把所有视频和输入固定压在网关，故采用以下路径。
-
-1. 浏览器登录账号后 POST `/api/web/sessions`，服务端校验 Bearer、目标设备 ID 和密码/授权方式，返回短时 `session_id`、一次性 `ticket`、过期时间、ICE/WSS 地址和被控端能力摘要。密码不保存到 localStorage、IndexedDB 或 URL。
-2. 浏览器对 `/api/web/sessions/{session_id}/signal` 建立 WSS，使用一次性 ticket 交换 WebRTC offer、answer、ICE candidate。WSS 只允许当前账号、当前 session 和短时 ticket，不能作为匿名代理。
-3. WebRTC DataChannel 承载 RustDesk 会话数据，优先直连，失败后走受信 TURN/relay。视频优先 H.264，WebCodecs 可用时使用硬件解码，不可用时使用受控 WASM/Canvas 降级。默认自适应窗口，保留原始尺寸和全屏切换。
-4. 浏览器不能建立 WebRTC 时，WSS gateway 作为明确标记的兜底路径。服务端必须返回 `transport=webrtc-direct|webrtc-turn|websocket-relay`，页面不能把三种路径混写成“直连”。
-
-建议 Web 会话接口如下，最终字段和错误码由 Lux 确认后再写客户端。
-
-| 方法 | 路径 | 关键字段 |
+| 方法与路径 | 请求示例 | 200 回包示例 |
 | --- | --- | --- |
-| POST | `/api/web/sessions` | `{peer_id, password, login_method}`，返回 `{session_id, ticket, expires_at, transport_candidates, peer_capabilities}` |
-| GET | `/api/web/sessions/{id}` | 返回 `{state, transport, relay_id, endpoint, secure, expires_at}` |
-| WSS | `/api/web/sessions/{id}/signal` | 一次性 ticket，交换 offer/answer/ICE 和错误码 |
-| POST | `/api/web/sessions/{id}/reconnect` | 仅当前账号会话，返回新 ticket，不复用旧 ticket |
-| DELETE | `/api/web/sessions/{id}` | 关闭会话、释放网关资源 |
+| `POST /api/ab/groups/get` | `{}` | 初始 `{"revision":0,"groups":{}}`，后续为完整快照 |
+| `POST /api/ab/groups` | `{"revision":0,"groups":{"家":["demoA"],"朋友":[]}}` | `{"revision":1,"groups":{"家":["demoA"],"朋友":[]}}` |
 
-连接状态至少包括 `authorizing`、`connecting`、`connected`、`reconnecting`、`closed`、`denied`。状态事件要带 `transport`、`relay_id`、`endpoint`、`secure`，页面显示实际路径。数据通道最少覆盖桌面视频、控制输入、剪贴板文本、文件分片/进度和会话控制。文件分片需要 job id、offset、total、sha256 以及取消/重试事件，不能只显示本地上传进度。
+- `revision` 为非负整数。分组名 1–32 个字符，无首尾空白，忽略大小写后唯一，保留“全部设备”和“未分组”。成员是本人地址簿中的设备 ID 字符串，每台至多一组，允许空组。移除设备时同事务删除归属并推进受影响的分组版本。不随分组发送密码、备注或凭据库。
+- Lux 以用户为边界做原子版本比较和全量写入。成功后恰好加一。当前 Windows 先核对写回，再 `POST /api/ab/groups/get` 二次回读，比较版本及序列化内容。请保持分组和组内 ID 顺序，数据库若重排键需明确返回顺序或先协商比较方式。首次同步已有本机分组时，先读云端再提示合并，不能用空快照直接抹掉本机内容。
+- 400 非法名称、重复归属或格式错误，401 登录过期，403 无权，409 版本过期或地址簿成员已移除。兼容 412 冲突。错误体保留 `{"error":"可读原因"}`，建议增加稳定 `code` 和脱敏 `request_id`。冲突后保留本地编辑，重读地址簿和分组，用户确认后才以新版本提交。
+- **404 的证据边界**。该中文提示只在客户端收到 404 时触发。单凭提示不能判定缺表。请 Lux 对照隔离环境网关和应用访问日志，分别提供两条 POST 的路由、状态、应用版本、迁移版本及脱敏请求号，核对 `/api` 前缀、反代方法、登录鉴权和空账号首读。未建分组返回 200 空快照，禁止吞掉真实错误或假报同步成功。
 
-3 Mbps/2 Mbps 中转约束下，默认目标为 720p、30 FPS、H.264 约 1.2 Mbps 上限，稳定后才允许 1080p，单会话设置硬上限并在拥塞时降帧/降码率。60 FPS 和游戏模式不能突破目录或中转带宽策略。实际验收必须记录浏览器、被控电脑、transport、relay_id、FPS、首帧、延迟、码率和连续截图。手机浏览器先验收触控、滚轮、键盘组合键、中文输入和断线重连，再扩大功能范围。
+#### 第 1 项真机验收
 
-以上是方案和接口草案，不代表服务端已经提供，也不代表 Web 功能已完成。Lux 未确认前不新增 Web 客户端代码，不把本地模拟数据写成在线目录、账号状态或远控成功。
+| 场景 | 操作与合格证据（当前均未取得） |
+| --- | --- |
+| 新中转 | 管理员保存一台可达的隔离官方节点，记录发布时间和新版本。两台已运行的 Windows 不重启、不手刷，300 秒内设置页出现节点与实测延迟。用隔离管理策略让该节点成为合格首选，发起一条强制中转会话。管理页、客户端目录、连接信息三张截图及 hbbr 脱敏会话记录中的节点 ID、时间和端点一致 |
+| 目录异常 | 手动刷新，记录无变更、篡改、过期、降版、断网和节点下线时的界面状态。核实坏响应未覆盖有效缓存，缓存过期尝试内置兜底。检查导出内容与导入后实际配置均无自填服务器 |
+| 分组 | 真机 A 新建中文组和空组、移入设备。B 同账号同步后显示相同分组和版本。B 改名并移动，A 回读一致。用过期版本验证 409 且无覆盖，换账号验证隔离。交两端截图、同轮脱敏读写回执和版本链，不含令牌、设备密码或完整 ID |
 
-## 本轮正式 Windows 包结果
+### Web 远控选型
+
+**建议使用 WebRTC DataChannel 优先直连，同源 WSS 承载登录后的信令和必要的加密中继。** 入口在 `desk.521015.xyz` 登录后的设备卡片和独立“远程桌面”页，手输 ID 或选择设备都进入同一会话界面。该域名是拟部署位置，本次未访问。浏览器网页不能沿用桌面客户端的原始 TCP 打洞路径。纯 WSS 实现较简单，但每路视频都要占网关带宽。纯 WebRTC 在节点不支持或网络受限时会失去兜底。参考 [RustDesk 1.5.0 的传输说明](https://rustdesk.com/blog/rustdesk-1-5-0-webrtc-qos/)和 [Web Client V2 的 WSS 部署说明](https://rustdesk.com/blog/2024/10/rustdesk-web-client-v2-preview/)。
+
+#### 能复用什么
+
+| 来源 | 可复用范围 | 需要先验证的缺口 |
+| --- | --- | --- |
+| [现有控制台](web/frontend/index.html)、[设备列表与登录流程](web/frontend/js/app.js) | 账号会话、设备选择、现有权限入口 | 桌面画布、紫色猫咪工具栏与移动端交互需独立实现，账号页本身不能远控 |
+| [Dart Web 桥](flutter/lib/web/bridge.dart)、[上游桥](https://github.com/rustdesk/rustdesk/blob/master/flutter/lib/web/bridge.dart) | 会话事件、输入、剪贴板和文件接口的调用语义 | 桥会调用外部 JS。本仓库及[上游忽略规则](https://github.com/rustdesk/rustdesk/blob/master/.gitignore)均排除 `flutter/web/`，当前 Git 树没有浏览器传输核心。先核实可交付源码、版本和授权，不依赖不明压缩包或把上游公共站嵌进页面 |
+| [消息定义](libs/base/protos/message.proto)、`libs/hbb_common/protos/rendezvous.proto`、`libs/hbb_common/src/webrtc.rs` | 现有握手、媒体、输入、文件协议及 WebRTC 分片约定 | Windows 的 [Cargo.toml](Cargo.toml) 启用了 `webrtc`，当前应答端只接收首条有序可靠 DataChannel。需对齐分片、消息长度、背压和身份校验，不能假定有额外鼠标通道或原生视频轨 |
+| [Windows 应答端](src/rendezvous_mediator.rs)、[现有客户端](src/client.rs) | 已有 offer、answer 和 ICE 消息处理，可作为互通基线 | 自托管部署须核查发起端启用策略、代理限制、hbbs 版本和 ICE 转发。服务端能转普通中继不等于已支持 WebRTC，hbbr 也不等于 TURN |
+
+优先使用可审计且许可明确的浏览器协议实现，保留[原项目许可](LICENCE)和署名。若 Lux 没有可复用的浏览器核心，单独评估从已有协议实现可移植的 JS/WASM 客户端工作量。先用隔离环境证明“登录 → 普通授权 → 解密首帧 → 键鼠回显”，再铺完整界面。不能用服务器解密、转码桌面或修改 Windows 核心来掩盖互通缺口。
+
+#### 会话与网关接口草案
+
+所有 REST 均需验证账号登录、目标、归属和额度。页面默认请求对方普通“接受”，输入设备密码是另一种已有授权方式。先确认被控端身份和端到端安全握手，校验失败即停止。**设备密码只在浏览器临时内存中用于受信远控协议的端到端认证**，用后清空。网关不收密码或可复用的密码等价物，禁止出现在 REST、地址栏、信令、日志、本地存储、崩溃上传和分析事件中。账号登录不能替代对端授权。
+
+| 方法与路径 | 请求、回执和限制 |
+| --- | --- |
+| `POST /api/web/sessions` | `{peer_id,login_method,requested_caps,client_codecs}`，`login_method` 默认 `request-approval`，可选 `password` → 201 `{session_id,expires_at,signal_ticket,ticket_expires_at,ice_servers,allowed_transports,directory_revision}`。能力是请求上限，实际授权由被控端回执决定 |
+| `WSS /api/web/sessions/{id}/signal` | 首帧消费一次性 `signal_ticket`。`{type,seq,payload}` 交换 offer、answer、ICE、状态和错误，按现有协议传递受保护信令。禁止票据放 URL。只连接本会话目标 |
+| `POST /api/web/sessions/{id}/relay`、`WSS /api/web/sessions/{id}/relay` | 直连不可用且策略允许时签发独立一次性 `relay_ticket`，回 `{relay_id,expires_at}`。WSS 首帧核销后仅转发受信目录中已配对的加密字节流。节点由网关授权选择，浏览器不得指定任意主机或端口 |
+| `GET /api/web/sessions/{id}` | `{state,allowed_caps,transport,relay_id,endpoint,observed_at,expires_at,error_code}`。网关未观测到的字段为 null，分配候选不等于实际路径，连接安全只由端到端握手结果确认 |
+| `POST /api/web/sessions/{id}/reconnect` | 回新会话代次、短效票据和可用路径。旧票据失效，重新确认账号及对端许可。拒绝、撤权、主动断开、密码错误均不自动重试 |
+| `DELETE /api/web/sessions/{id}` | 幂等结束，204，撤销票据、关闭网关通道。退出登录时网页同时关闭本地 DataChannel、媒体和输入，清空临时状态 |
+
+- 所有票据建议 30 秒有效，绑定账号、目标、会话代次、用途和允许能力，服务端原子核销。WSS 校验严格的同源 Origin，未核销前不转发。账号失效或越权返回 401/403，失效会话 410，限流 429，节点无容量 503，附 `{code,request_id,retry_after_ms}`。审计仅记必要的脱敏标识、结果和时间。参考 [OWASP WebSocket 安全建议](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html)。
+- 复用上游 WSS 时，Lux 核对 hbbs/hbbr 的 21118/21119 服务能力和网关路径映射，浏览器只走同源 HTTPS/WSS 443。直连成功即释放未使用的网关资源。TURN 仅在部署了受控 [TURN 服务](https://www.rfc-editor.org/rfc/rfc8656)且提供短期授权时列入候选。不得同时使用两条付费转发路径。直连后网关不能仅靠关掉信令强制切断点对点数据，需验证令牌失效后的浏览器退出及被控端断开行为。
+- 页面依次区分连接中、等待授权、已连接待首帧、正在显示、重连、拒绝和已断开。采用 [WebRTC 统计规范](https://www.w3.org/TR/webrtc-stats/)中 `selectedCandidatePairId` 关联两端候选。任一端为 `relay` 就记 `webrtc-turn`，确认两端均非中继才记 `webrtc-direct`。WSS 数据经网关转发记 `websocket-relay`。仅使用 WSS 信令不会改变直连判定。取不到路径或无法关联目录时注明待核实，严禁用候选、按钮或域名冒充实际中转。
+
+#### 小带宽预算
+
+以下均为**设计上限与容量估算，未实测**。先按两台独立节点上行分别 3 和 2 Mbps、各预留 20% 计算。默认适应窗口，建议从 H.264 720p、20 FPS 启动，画面稳定且有余量才尝试 30 FPS。视频预算 850 kbps，音频 40 kbps，键鼠和控制合计 50 kbps，协议及重传暂估 15%。每路约 `(850+40+50)×1.15=1081 kbps`，双向转发出口合计限 1.10 Mbps。这里的 FPS 是申请档位，开销和可达画质须用真机修正。
+
+| 计量条件 | 3 Mbps 节点 | 2 Mbps 节点 |
+| --- | --- | --- |
+| 只限制出口，可用 2.40 / 1.60 Mbps | 常规最多 2 路，共 2.20 Mbps | 常规最多 1 路，共 1.10 Mbps |
+| 入口和出口合并限速，每路合计约 2.20 Mbps | 常规最多 1 路 | 常规 0 路。降至出口 0.70 Mbps、进出合计 1.40 Mbps 后最多 1 路 |
+
+1.10 Mbps 持续一小时约 0.495 GB 出口，进出合计约 0.99 GB，按十进制计算。网关与 hbbr 如有跨机回源，还要单列回源带宽，禁止一条会话重复结算。Lux 需确认实际限速方向、剩余容量和会话计量口径。
+
+拥塞时先降码率，再申请 540p/15 FPS、360p/10 FPS。只申请被控端支持的参数，回读不足时明确显示受限。文件传输只能使用同一预算的余量，输入优先，积压时暂停文件。按 [DataChannel 排队量](https://developer.mozilla.org/en-US/docs/Web/API/RTCDataChannel/bufferedAmount)、画面到达、RTT 和丢包调节。游戏模式不绕过限速。持续超限时由网关拒绝新增中继并明确提示，保留直连尝试。
+
+#### 页面能力和真机验收
+
+| 功能 | 设计与需要的真实证据（尚未取得） |
+| --- | --- |
+| 首帧和解码 | 依据 [WebCodecs 能力检测](https://developer.mozilla.org/en-US/docs/Web/API/VideoDecoder/isConfigSupported_static) 和 [H.264 封装规范](https://www.w3.org/TR/webcodecs-avc-codec-registration/) 协商 profile、参数集与关键帧。优先 WebCodecs，失败后尝试有许可的 WASM 软件解码或双方支持的其他编码。无可用解码器显示原因。实拍首帧、适应窗口、原始尺寸、全屏及降级路径 |
+| 输入和移动端 | 鼠标移动、点击、滚轮、拖拽、组合键、中文输入法提交、相对鼠标开关，失焦释放按键。手机实测触控、软键盘、旋转和重连，无白屏。浏览器拦截的组合键走已授权工具栏动作 |
+| 剪贴板和文件 | 双向文本，遵守[浏览器剪贴板用户手势限制](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API)。受限时提供可见粘贴或复制按钮。上传和下载显示实际进度、取消及失败，截取拖文件、完成页和两端文件大小与 SHA-256 |
+| 控制与安全 | 画质、游戏、Ctrl+Alt+Del、重启、黑屏隐私按对端能力和授权显示。高影响动作需明确确认并有回执。检查未登录、拒绝、授权撤销、断开、主动重连及退出账号。无回执不显示动作成功 |
+| 路径和性能 | 两台正常电脑异网实测直连及两台受控中继，另测手机。使用同一动态负载和固定采样时段，逐路记录实际节点、首帧时间、已绘制帧数/时长、RTT 中位和 P95、收发字节差换算码率、节点出口和丢包。鼠标输入到画面反馈单独测量，不用 RTT 代替。每个界面留连续脱敏截图，串起登录、授权、打字、拖文件、断开、重连和最终回执。无需新增录像功能 |
+
+### Lux 确认单
+
+请在第 1 项和第 2 项下分别回复“同意”或具体差异，附隔离服务版本、可用入口及脱敏样例。禁止发送生产凭据、签名私钥或真实用户数据。
+
+| 编号 | 需要 Lux 决定或提供 |
+| --- | --- |
+| 1A | 旧无参数目录是否保留，`schema=2`、节点公钥用途、独立签名键轮换、心跳时限、有效期和管理员发布时限是否可行。附一份可验签的隔离快照与一份预期被拒的样本 |
+| 1B | 两条分组 POST 的路由和迁移是否已生效。提供空读、成功写后再读、版本冲突的脱敏回执，并说明 404 发生在哪一层和是否保持顺序 |
+| 2A | 浏览器端可复用源码及许可、hbbs/hbbr 版本、WSS 入口和 ICE 能力矩阵，能否保持 Windows 核心不变。列明 TURN 是否可用，提供受控互通环境 |
+| 2B | 一次性票据和网关边界，3/2 Mbps 各自限速方向、网关回源与流量统计方式、各节点实际可分配带宽 |
+
+### 第 3 至 5 项后端依赖预告
+
+仅供 Lux 估算后续工作量。路径和结构为提议，不要求本轮一并上线。每一阶段开始前再单独确认。涉及管理员的操作均须服务端鉴权和审计，变更带 `reason` 和防重复请求标识。
+
+| 顺序 | 拟用接口与字段 | 后续真机证据 |
+| --- | --- | --- |
+| 3 贡献端 | 兼容 `/api/console/relays`，按节点增加启停、探测、心跳、统计。`{enabled,upload_kbps,monthly_bytes,schedule,timezone,cpu_percent}` 默认关闭。`{probe_id,rtt_ms,measured_kbps,heartbeat_at,online_until,today_bytes,month_bytes,earned_points,active_count}` 只报人数。停用立即停转发与摘除，掉线过期，虚报降权 | A 限速、上线、关闭和下线时间线，B 经 A 连 C |
+| 3 计量与兑换 | `POST /api/relay/sessions/{id}/usage` 按来源记录 `{seq,node_id,route,tx_bytes,rx_bytes,observed_at}`。独立两方按相同方向对账，取小并去重，偏差超阈标异常不结算。`GET /api/points/ledger` 返回 `{entry_id,session_id,at,bytes,delta,balance,rule_version,status}`。`GET /api/points/products`、`POST /api/points/redeem` 配置流量包和会员时长。按十进制 GB，贡献节点使用者扣 100、贡献者得 80、公共池得 20，官方扣 200，打洞免费。余额不足明确提示且只试直连，不自动扣款 | 同一会话对上 B 扣分、A 入账、公共池、管理员账本和异常不入账 |
+| 3 管理员 | `/api/admin/relays` 扩充在线时长、负载、评分、封禁及调权。`/api/admin/overview`、`/api/admin/alerts` 汇总日周月流量、节点数、打洞率、发行与回收，告警含集中掉线、带宽打满和异常流量。`/api/admin/users/{id}/points`、`/api/admin/rules` 涵盖余额、明细、兑换、调账日志、初始积分、汇率、倍率、贡献默认上限、定价、对账阈值与邀请规则 | 普通账号拒绝访问，管理员截图与审计号一致 |
+| 4 邀请 | 扩展 `/api/account/invite_codes` 和 `/api/admin/invite_codes`。个人复制、重置和统计 `{code,link,invited_count,earned_points,reset_at}`，重置立即废旧码。批量、导出、停用 `{count,max_uses,used,expires_at,channel,status}`。`/api/admin/invite-tree` 和规则含 `{parent_id,contribution,registration_mode,min_usage_seconds,reward_both,share_rates,caps}`。开放、仅邀请、关闭三档，按 IP 和设备限刷，实用时长达标才发注册奖励，贡献与消费分成分别封顶。整线封禁先预览范围并确认 | 新旧码、双向奖励、延迟发放、分成与限额、管理员导出及封禁留痕 |
+| 5 体验与安全 | 多屏、声音、隐私屏复用会话能力和回执。保留现有 `/api/console/connections` 历史格式，独立被控审计 `/api/console/access-audit` 拟含 `{session_id,controller_display,started_at,ended_at,duration,route}`，仅归属者可查。`POST /api/diagnostics/crashes` 经预览脱敏和用户确认，回 `report_id`。GitHub Release 选择 `stable/beta`。`/api/account/sessions`、`/api/account/security/events`、`/api/account/2fa` 管理登录设备、撤销、异地提醒和两步验证 | 两台正常电脑的多屏、声音与隐私恢复，审计时长、上传回执、更新渠道、设备撤销、提醒及两步验证截图 |
+
+---
+
+## 历史记录（以下不代表当前版本）
+
+下文保留旧包和旧实验的时间、现象与证据。历史行中的“本轮”“当前”“最新”均指对应批次。当前发布状态及验收结论只看文首[当前验收总表](#当前验收总表)。
+
+### v1.1.0 与 v1.1.1 的改动范围（历史）
+
+- v1.1.0 的 UI 涉及 `mumudesk_shell.dart`、`mumudesk_home_page.dart`、`mumudesk_account.dart`、`mumudesk_settings.dart`、`mumudesk_game_mode.dart`、`mumudesk_session_status.dart`、`remote_toolbar.dart`、`server_page.dart`、`file_manager_page.dart`、`chat_page.dart` 和 `install_page.dart`。更新、状态、托盘、安装、手柄和会话涉及 `src/mumudesk/update.rs`、`src/flutter_ffi.rs`、`src/mumudesk/host.rs`、`src/tray.rs`、`src/platform/windows.rs`、`src/server/gamepad.rs`、`src/client/io_loop.rs` 和 SDL/ViGEmBus 桥接。独立 Win11 Rust 1.75 副本曾完成测试目标编译，19 条警告。Dart 分析当时有 129 条 info，无 error 或 warning。该批结果不覆盖 v1.1.1 的实机交互。
+- v1.1.1 的行为变更集中在 `src/client.rs`、`src/mumudesk.rs`、`flutter/lib/common/widgets/overlay.dart` 和 `flutter/lib/desktop/pages/remote_page.dart`。版本锁文件修正后完成打包。不能从构建成功推断已解决用户反馈的三项问题。
+
+## 历史 Windows 1.0.0 包体记录
 
 GitHub Actions 仅用于正式打包，未用于功能验收。Run `50515642238` 的 `windows` job 成功，`publish=false`，没有创建 Release。Artifact `17321149598` 的 SHA-256 为 `d9b8948a4a0f65dac34d5771dac6b205a7029dd2950b7a418a54e3519e1ae942`。
 
@@ -132,7 +216,7 @@ GitHub Actions 仅用于正式打包，未用于功能验收。Run `50515642238`
 -正式包下载目录为 `C:/Users/Administrator/Downloads/MuMuDesk-1.0.0-Windows-x64-0b548b9f7/`。其中安装包和便携包均为 30,538,240 字节，SHA-256 均为 `9e6a08e070ac1fe7abd631bf20a64d2795cffa80caf2a1a7da6cf595d207fd21`。包内 `drivers/ViGEmBus_1.22.0_x64_x86_arm64.exe` 路径已在两个封装 EXE 中回读，来源和 SHA 由打包步骤固定校验。artifact 下载 ZIP 的本机副本在同目录带时间戳的文件名下。
 - 安装包未签名，安装前须核对 `SHA256SUMS.txt`。安装页选装驱动，静默参数为 `MuMuDesk-1.0.0-windows-x86_64-install.exe --silent-install vigembus=1`。完整安装、驱动安装、卸载、XInput 透传仍需在两台真实 Windows 上由用户验收，不能仅凭构建成功判定通过。
 
-## 上一包历史（不代表当前包）
+## 更早的 1.0.0 包体记录
 
 - 构建提交是 021587269a9cae759355892c985b7e1c839db55f，GitHub Actions run 50505142697，Windows job 成功，publish 被跳过，未创建 Release。
 - 安装包是 MuMuDesk-1.0.0-windows-x86_64-install.exe，本机下载目录为 C:/Users/Administrator/Downloads/MuMuDesk-1.0.0-Windows-x64-021587269/，大小 26836992 字节，SHA-256 eef7a5bba2d6ec671f0ad6515700fa3d00d5d2b55fa8e7c75204ea252240a15e。随包 SHA256SUMS.txt 已逐项回读一致。该包未签名，安装前须核对哈希。
@@ -143,9 +227,9 @@ GitHub Actions 仅用于正式打包，未用于功能验收。Run `50515642238`
 
 **虚拟机最差情况记录。** 这台 Win10 来宾没有可用硬编，帧率不设验收线。只验核心功能、DXGI 采集、选码、软件编码线程分配、60 档升速、拥塞保护与解码回读。下表分开列出 Win10 实际结果、Win11 本机组件结果和仍缺的双端证据。动态帧率、游戏画质与鼠标反馈留给两台正常 Windows 真机。没有重复发起授权或要求重开来宾。
 
-提交 `725fc1470` 的标题把专项验证写成了补齐双端核心验收，表述有误。[旧交接存档](https://github.com/mumu922/mumudesk-client/blob/725fc147023baa087b90c79c662fd23b7d030f3f/HANDOVER.md) 的交付、构建状态和任务顺序已失效。仅下表给出当前判定。历史失败用于复现，独立验证程序的结果见末尾专项索引。[验收单](WINDOWS_ACCEPTANCE.md) 保留操作步骤，[功能表](WINDOWS_FEATURES.md) 只表示源码入口。
+提交 `725fc1470` 的标题把专项验证写成了补齐双端核心验收，表述有误。[旧交接存档](https://github.com/mumu922/mumudesk-client/blob/725fc147023baa087b90c79c662fd23b7d030f3f/HANDOVER.md) 的交付、构建状态和任务顺序已失效。下表仅保留当时判定。历史失败用于复现，独立验证程序的结果见末尾专项索引。[验收单](WINDOWS_ACCEPTANCE.md) 保留操作步骤，[功能表](WINDOWS_FEATURES.md) 只表示源码入口。
 
-## 当前验收总表
+## 历史验收明细（各项仅限原测试环境）
 
 | 验收项 | 判断与范围 | 证据、问题和下一步 |
 | --- | --- | --- |
@@ -283,7 +367,7 @@ Win11 D3D11 独立纹理读取对照，800 次回读、2415 个像素、8 次尺
 - **改动及限制**。Windows 沐木被控端把释放操作排入原输入线程，处理撤销键鼠、取消屏蔽许可、转只读和结束。空闲与断开不再主动重新屏蔽。新屏蔽必须有键鼠及屏蔽权限，且非只读。沿用原协议的开启、解除成功和失败回执。新主控对声明 `mumudesk_block_input_receipt` 的被控端等待成功回执，只读时只保留必要的解除操作。未声明能力的旧端仍走原菜单逻辑。
 - **证据边界**。`core-windows/revocation-before.txt` 与 `revocation-after.txt` 显示三项改为 `[true,false]`，未屏蔽时零调用。仅测试生产代码分支和模拟系统返回，未调用真实 BlockInput，不能证明物理键鼠恢复。Windows 要求原线程执行解除，具体见[微软 BlockInput 文档](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-blockinput)。系统自行解除后的实时状态同步也未验证。
 
-## 构建与交付状态
+## 历史构建与交付记录
 
 - **本轮本机统一组件检查**。Win11、Rust 1.75、`flutter,hwcodec,vram`。两批原生用例 64 + 41，按用例名去重后共 105 项成功，0 失败。Flutter 最新 140 项成功，1 项 Web 专用用例跳过。总数含隔离目录内屏幕墙和轮询各 1 项。另有 2 项临时界面测试，单列不累加。11 份 Dart 文件分析无错误和警告，42 条弃用提示和 1 条多余导入提示。Rust 测试目标 19 条编译警告，依赖另计。最新副本的 5 份相关 Rust 与 11 份 Dart 文件和工作区逐字节一致。临时取证代码未入库。
 - **本轮校验**。`core-chat/SHA256SUMS.txt` 的 SHA-256 为 `d40e3000f02293858975ca863a910f3646eb7a9ae250e5f0570c20d7afa9f673`。`f3aa88a81` 对应的 `core-followup/SHA256SUMS.txt` 的 SHA-256 为 `dc8636a89f66fb7e9da9c95a3fd27392847bc3c33e22fc0196da798c21b61159`。旧批次的 Flutter 数量不累加。
