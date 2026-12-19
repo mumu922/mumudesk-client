@@ -558,9 +558,21 @@ class IOSDraggableState extends State<IOSDraggable> {
   }
 }
 
-class QualityMonitor extends StatelessWidget {
+class QualityMonitor extends StatefulWidget {
   final QualityMonitorModel qualityMonitorModel;
-  QualityMonitor(this.qualityMonitorModel);
+  final bool desktopDock;
+
+  const QualityMonitor(this.qualityMonitorModel,
+      {super.key, this.desktopDock = false});
+
+  @override
+  State<QualityMonitor> createState() => _QualityMonitorState();
+}
+
+class _QualityMonitorState extends State<QualityMonitor> {
+  bool _collapsed = false;
+  bool _hidden = false;
+  bool _wasModelShown = false;
 
   Widget _row(String info, String? value, {Color? rightColor}) {
     return Row(
@@ -581,38 +593,121 @@ class QualityMonitor extends StatelessWidget {
     );
   }
 
+  Widget _statsCard(
+      BuildContext context, QualityMonitorModel qualityMonitorModel) {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 200),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: MyTheme.canvasColor.withAlpha(220),
+        borderRadius: BorderRadius.circular(widget.desktopDock ? 10 : 0),
+        border: widget.desktopDock
+            ? Border.all(color: Colors.white.withOpacity(0.15))
+            : null,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (widget.desktopDock)
+            Row(
+              children: [
+                const Icon(Icons.insights_rounded,
+                    size: 15, color: Colors.white),
+                const SizedBox(width: 5),
+                const Expanded(
+                    child: Text('连接状态',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12))),
+                IconButton(
+                  tooltip: '收缩',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints.tightFor(width: 24, height: 24),
+                  icon: const Icon(Icons.expand_more_rounded,
+                      size: 17, color: Colors.white),
+                  onPressed: () => setState(() => _collapsed = true),
+                ),
+                IconButton(
+                  tooltip: '隐藏状态框（可从工具栏重新打开）',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints.tightFor(width: 24, height: 24),
+                  icon: const Icon(Icons.visibility_off_rounded,
+                      size: 16, color: Colors.white),
+                  onPressed: () => setState(() => _hidden = true),
+                ),
+              ],
+            ),
+          _row("Speed", qualityMonitorModel.data.speed ?? '-'),
+          _row("FPS", qualityMonitorModel.data.fps ?? '-'),
+          _row(
+              "Delay",
+              "${qualityMonitorModel.data.delay == null ? '-' : (qualityMonitorModel.data.fps ?? "").replaceAll(' ', '').replaceAll('0', '').isEmpty ? 0 : qualityMonitorModel.data.delay}ms",
+              rightColor: Colors.green),
+          _row("Target Bitrate",
+              "${qualityMonitorModel.data.targetBitrate ?? '-'}kb"),
+          _row("Codec", qualityMonitorModel.data.codecFormat ?? '-'),
+          _row("Chroma", qualityMonitorModel.data.chroma ?? '-'),
+          if (qualityMonitorModel.webrtcTransport != null)
+            _row("Transport", qualityMonitorModel.webrtcTransport!),
+        ],
+      ),
+    );
+  }
+
+  Widget _collapsedCard(QualityMonitorModel qualityMonitorModel) {
+    return Material(
+      color: MyTheme.canvasColor.withAlpha(230),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => setState(() => _collapsed = false),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.insights_rounded, size: 15, color: Colors.white),
+              const SizedBox(width: 5),
+              Text('FPS ${qualityMonitorModel.data.fps ?? '-'}',
+                  style: const TextStyle(color: Colors.white, fontSize: 11)),
+              const SizedBox(width: 3),
+              const Icon(Icons.expand_less_rounded,
+                  size: 16, color: Colors.white),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => ChangeNotifierProvider.value(
-      value: qualityMonitorModel,
+  Widget build(BuildContext context) {
+    return ChangeNotifierProvider.value(
+      value: widget.qualityMonitorModel,
       child: Consumer<QualityMonitorModel>(
-          builder: (context, qualityMonitorModel, child) => qualityMonitorModel
-                  .show
-              ? Container(
-                  constraints: BoxConstraints(maxWidth: 200),
-                  padding: const EdgeInsets.all(8),
-                  color: MyTheme.canvasColor.withAlpha(150),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _row("Speed", qualityMonitorModel.data.speed ?? '-'),
-                      _row("FPS", qualityMonitorModel.data.fps ?? '-'),
-                      // let delay be 0 if fps is 0
-                      _row(
-                          "Delay",
-                          "${qualityMonitorModel.data.delay == null ? '-' : (qualityMonitorModel.data.fps ?? "").replaceAll(' ', '').replaceAll('0', '').isEmpty ? 0 : qualityMonitorModel.data.delay}ms",
-                          rightColor: Colors.green),
-                      _row("Target Bitrate",
-                          "${qualityMonitorModel.data.targetBitrate ?? '-'}kb"),
-                      _row(
-                          "Codec", qualityMonitorModel.data.codecFormat ?? '-'),
-                      _row("Chroma", qualityMonitorModel.data.chroma ?? '-'),
-                      if (qualityMonitorModel.webrtcTransport != null)
-                        _row("Transport",
-                            qualityMonitorModel.webrtcTransport!),
-                    ],
-                  ),
-                )
-              : const SizedBox.shrink()));
+        builder: (context, qualityMonitorModel, child) {
+          if (!qualityMonitorModel.show) {
+            _wasModelShown = false;
+            return const SizedBox.shrink();
+          }
+          if (!_wasModelShown) {
+            _wasModelShown = true;
+            _hidden = false;
+          }
+          if (_hidden) return const SizedBox.shrink();
+          if (widget.desktopDock && _collapsed) {
+            return _collapsedCard(qualityMonitorModel);
+          }
+          return _statsCard(context, qualityMonitorModel);
+        },
+      ),
+    );
+  }
 }
 
 class BlockableOverlayState extends OverlayKeyState {

@@ -4812,33 +4812,41 @@ async fn request_local_switch_sides_uuid(
     uuid: &Uuid,
     action: crate::ipc::SwitchSidesUuidAction,
 ) -> bool {
-    let Ok(mut conn) = crate::ipc::connect(1000, "").await else {
-        return false;
-    };
     let uuid = uuid.to_string();
-    if conn
-        .send(&crate::ipc::Data::SwitchSidesUuid(
-            uuid.clone(),
-            id.to_owned(),
-            action,
-            None,
-        ))
-        .await
-        .is_err()
-    {
-        return false;
-    }
-    match conn.next_timeout(1000).await {
-        Ok(Some(crate::ipc::Data::SwitchSidesUuid(
-            returned_uuid,
-            returned_id,
-            returned_action,
-            Some(true),
-        ))) => {
-            returned_uuid == uuid && returned_id == id && returned_action == action
+    // The incoming-only service IPC can come up a few hundred milliseconds
+    // after the switch-back process. Retry the local check so a successful
+    // switch is not shown as a failed connection before the service is ready.
+    for attempt in 0..4 {
+        if let Ok(mut conn) = crate::ipc::connect(1200, "").await {
+            if conn
+                .send(&crate::ipc::Data::SwitchSidesUuid(
+                    uuid.clone(),
+                    id.to_owned(),
+                    action,
+                    None,
+                ))
+                .await
+                .is_ok()
+            {
+                if let Ok(Some(crate::ipc::Data::SwitchSidesUuid(
+                    returned_uuid,
+                    returned_id,
+                    returned_action,
+                    Some(true),
+                ))) = conn.next_timeout(1200).await
+                {
+                    if returned_uuid == uuid && returned_id == id && returned_action == action {
+                        return true;
+                    }
+                }
+            }
         }
-        _ => false,
+        if attempt < 3 {
+            hbb_common::sleep(0.2).await;
+        }
     }
+    log::warn!("Switch-back IPC validation did not complete before timeout");
+    false
 }
 
 /// Handle hash message sent by peer.

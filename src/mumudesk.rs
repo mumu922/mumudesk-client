@@ -63,6 +63,10 @@ pub fn init() {
     config::DEFAULT_LOCAL_SETTINGS.write().unwrap().extend(
         [
             (keys::OPTION_LANGUAGE, "zh-cn"),
+            // MuMuDesk starts with full session permissions. A user's explicit
+            // view/custom setting still wins because defaults are only applied
+            // when the local option has no value.
+            (keys::OPTION_ACCESS_MODE, "full"),
             (keys::OPTION_ENABLE_TCP_PUNCH, "Y"),
             (keys::OPTION_ENABLE_UDP_PUNCH, "Y"),
             (keys::OPTION_ENABLE_IPV6_PUNCH, "Y"),

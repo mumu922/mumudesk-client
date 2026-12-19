@@ -1091,12 +1091,17 @@ class _RemotePageState extends State<RemotePage>
                   zoomCursor: _zoomCursor,
                 )));
     }
+    final mumuQualityDock = isWindows && appName == 'MuMuDesk';
     paints.add(
       Positioned(
-        top: 10,
-        right: 10,
+        right: mumuQualityDock ? 12 : 10,
+        bottom: mumuQualityDock ? 12 : null,
+        top: mumuQualityDock ? null : 10,
         child: _buildRawTouchAndPointerRegion(
-            QualityMonitor(_ffi.qualityMonitorModel), null, null),
+            QualityMonitor(_ffi.qualityMonitorModel,
+                desktopDock: mumuQualityDock),
+            null,
+            null),
       ),
     );
     return Stack(
