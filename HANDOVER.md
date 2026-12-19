@@ -9,9 +9,9 @@
 - 安装包工作流会把官方 ViGEmBus 1.22.0 安装器放入 `drivers/`，构建时固定 SHA-256 `89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A`。安装页新增可选的“安装 ViGEmBus 手柄驱动”，静默安装支持 `--silent-install vigembus=1`。安装脚本使用 Windows 已提升的安装上下文，用户拒绝 UAC 时不伪报成功。
 - 远程工具栏把游戏模式和手柄放到沐木 Windows 一级按钮，手柄不再藏在键盘菜单。手柄设置在驱动缺失时提供包内安装器按钮。该入口已做静态分析，尚未在两台真实 Windows 上验证驱动安装、XInput 透传和卸载。
 - 连接信息面板继续区分直连与中转，并读取本次连接实际请求的 relay endpoint。目录未回报时显示“节点待回报”，不把 QClaw 或华为上海写成已使用。两台官方中转的真实测速、切换和朋友跨网会话仍未验收。
-- 安装说明见 [`docs/MuMuDesk-Windows-Install.md`](docs/MuMuDesk-Windows-Install.md)。默认适应窗口的改动没有写入 `libs/hbb_common` 子模块，避免制造未推送的子模块提交，因此当前包仍沿用源码默认值，需在后续 MuMuDesk 专用配置路径单独处理。
+- 安装说明见 [`docs/MuMuDesk-Windows-Install.md`](docs/MuMuDesk-Windows-Install.md)。MuMuDesk Windows 新会话在用户默认文件没有明确保存 `view_style` 时返回 `adaptive`，已有明确保存的 `original` 不会被覆盖。改动在 `src/ui_interface.rs`，没有修改 `libs/hbb_common` 子模块。
 
-本轮正式包必须等定向检查和正式 Windows 构建完成后再补写版本、提交、artifact 与 SHA-256。以下“本轮正式 Windows 包”段落描述的是上一包 021587269，不能用于判断本轮改动。
+本轮后续提交 `e297ae572` 补上新会话默认适应窗口。正式包必须等定向检查和正式 Windows 构建完成后再补写版本、提交、artifact 与 SHA-256。以下“本轮正式 Windows 包”段落描述的是上一包 021587269，不能用于判断本轮改动。
 ## 本轮正式 Windows 包
 
 - 构建提交是 021587269a9cae759355892c985b7e1c839db55f，GitHub Actions run 50505142697，Windows job 成功，publish 被跳过，未创建 Release。
