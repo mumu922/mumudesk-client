@@ -1,18 +1,20 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 北京时间 00:10。Windows x64，产品 1.0.0，核心 1.5.5。源码基线 021587269a9cae759355892c985b7e1c839db55f。游戏档与白板见 6f3a88361，软编线程及屏蔽撤权见 96313ab1b，注册、语音和更新保护见 f3aa88a81，聊天收件目标及停服提示见 021587269。
+更新于 2026-12-20 北京时间 01:33。Windows x64，产品 1.0.0，核心 1.5.5。当前源码基线 `0b548b9f7960bbfc714f7d64cb4c0efb761bdc29`。游戏档与白板见 6f3a88361，软编线程及屏蔽撤权见 96313ab1b，注册、语音和更新保护见 f3aa88a81，聊天收件目标及停服提示见 021587269。
 
-## 当前待正式构建的 Windows 包改动
+## 本轮正式 Windows 包结果
 
-本轮源码已在正式包流程前完成以下专用改动，尚未把它们写成已验收功能。
+GitHub Actions 仅用于正式打包，未用于功能验收。Run `50515642238` 的 `windows` job 成功，`publish=false`，没有创建 Release。Artifact `17321149598` 的 SHA-256 为 `d9b8948a4a0f65dac34d5771dac6b205a7029dd2950b7a418a54e3519e1ae942`。
 
 - 安装包工作流会把官方 ViGEmBus 1.22.0 安装器放入 `drivers/`，构建时固定 SHA-256 `89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A`。安装页新增可选的“安装 ViGEmBus 手柄驱动”，静默安装支持 `--silent-install vigembus=1`。安装脚本使用 Windows 已提升的安装上下文，用户拒绝 UAC 时不伪报成功。
 - 远程工具栏把游戏模式和手柄放到沐木 Windows 一级按钮，手柄不再藏在键盘菜单。手柄设置在驱动缺失时提供包内安装器按钮。该入口已做静态分析，尚未在两台真实 Windows 上验证驱动安装、XInput 透传和卸载。
 - 连接信息面板继续区分直连与中转，并读取本次连接实际请求的 relay endpoint。目录未回报时显示“节点待回报”，不把 QClaw 或华为上海写成已使用。两台官方中转的真实测速、切换和朋友跨网会话仍未验收。
 - 安装说明见 [`docs/MuMuDesk-Windows-Install.md`](docs/MuMuDesk-Windows-Install.md)。MuMuDesk Windows 新会话在用户默认文件没有明确保存 `view_style` 时返回 `adaptive`，已有明确保存的 `original` 不会被覆盖。改动在 `src/ui_interface.rs`，没有修改 `libs/hbb_common` 子模块。
 
-本轮后续提交 `e297ae572` 补上新会话默认适应窗口。正式包必须等定向检查和正式 Windows 构建完成后再补写版本、提交、artifact 与 SHA-256。以下“本轮正式 Windows 包”段落描述的是上一包 021587269，不能用于判断本轮改动。
-## 本轮正式 Windows 包
+-正式包下载目录为 `C:/Users/Administrator/Downloads/MuMuDesk-1.0.0-Windows-x64-0b548b9f7/`。其中安装包和便携包均为 30,538,240 字节，SHA-256 均为 `9e6a08e070ac1fe7abd631bf20a64d2795cffa80caf2a1a7da6cf595d207fd21`。包内 `drivers/ViGEmBus_1.22.0_x64_x86_arm64.exe` 路径已在两个封装 EXE 中回读，来源和 SHA 由打包步骤固定校验。artifact 下载 ZIP 的本机副本在同目录带时间戳的文件名下。
+- 安装包未签名，安装前须核对 `SHA256SUMS.txt`。安装页选装驱动，静默参数为 `MuMuDesk-1.0.0-windows-x86_64-install.exe --silent-install vigembus=1`。完整安装、驱动安装、卸载、XInput 透传仍需在两台真实 Windows 上由用户验收，不能仅凭构建成功判定通过。
+
+## 上一包历史（不代表当前包）
 
 - 构建提交是 021587269a9cae759355892c985b7e1c839db55f，GitHub Actions run 50505142697，Windows job 成功，publish 被跳过，未创建 Release。
 - 安装包是 MuMuDesk-1.0.0-windows-x86_64-install.exe，本机下载目录为 C:/Users/Administrator/Downloads/MuMuDesk-1.0.0-Windows-x64-021587269/，大小 26836992 字节，SHA-256 eef7a5bba2d6ec671f0ad6515700fa3d00d5d2b55fa8e7c75204ea252240a15e。随包 SHA256SUMS.txt 已逐项回读一致。该包未签名，安装前须核对哈希。
