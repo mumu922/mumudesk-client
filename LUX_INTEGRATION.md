@@ -43,28 +43,23 @@
 2. 选择「加入地址簿」，取消后另一会话仍应读到空簿。再次选择并保存，检查 If-Match 和回执 ETag。在另一会话刷新地址簿，确认设备只出现一次，原窗口的候选列表已去重。测试见[账号窗口用例](flutter/test/account_password_login_test.dart)。
 3. 网络故障时手动刷新，检查候选列表显示读取失败，已登录账号和原地址簿保留。切换账号后再返回旧请求的结果，检查旧设备没有出现。远控在线状态和能否建立连接要分别验收。
 
-## 自定义 ID（未通过，服务端阻塞待 Lux）
+## 自定义 ID（Lux 隔离客户端联调已通过，生产仍待 Lux）
 
-2026-12-19 05:07:36 北京时间，在 VMnet8 的隔离 TCP 36116 复测 RustDesk Server OSS 1.1.16。用合成新旧 ID 和一次性 UUID 发送 `RegisterPk`。应答体 `82 01 02 08 06` 解码为 `RegisterPkResponse.result=6`（NOT_SUPPORT）。前后设备 ID 集合一致。隔离版 `src/rendezvous_server.rs` 的 TCP RegisterPk 分支固定返回此值。此结果不推断生产环境行为。
+历史 OSS 对照：2026-12-19 在 VMnet8 隔离 TCP 36116，RustDesk Server OSS 1.1.16 对 TCP RegisterPk 返回 82 01 02 08 06，即 result=6（NOT_SUPPORT）。这条记录只说明上游 OSS 缺接口，不代表本轮 Lux 服务结果。
 
-复核时将隔离服务的 TCP 分支与本地保存的 OSS 1.1.16 源码包逐行比对。两份 `src/rendezvous_server.rs` 第 548–556 行相同，收到任意 TCP RegisterPk 即返回 NOT_SUPPORT。原包中该源文件的 SHA-256 为 `f73608ebdf5bc35fbc77dadb4abe970df6fd63e0a6aa81e9c7bfaf07365271d4`。UDP 注册成功不能证明这个 TCP 接口支持改名。
+本轮使用用户提供的 Lux 补丁包，服务版本和补丁文件保存在本机隔离目录，未修改服务端逻辑。hbbs-lux-qa 只绑定 127.0.0.1:38116，数据库和密钥均为本轮临时身份。真实 Win11 客户端嵌入同一公钥，先完成正常心跳注册，再在 300 秒内发起改名。
 
-| 应答字节 | 按本仓库 rendezvous.proto 解读 |
-| --- | --- |
-| `82 01` | 外层字段 16，类型 2，对应 register_pk_response |
-| `02` | 内层消息长度为 2 字节 |
-| `08 06` | 字段 1 的枚举值为 6，对应 NOT_SUPPORT |
+| 用例 | 真实结果（Win11 客户端 + loopback Lux 隔离 hbbs） | 证据 |
+| --- | --- | --- |
+| 格式错误 3bad | 已真实通过（客户端输入校验范围） | 客户端本地拦截，没有伪造服务端回包。 |
+| 冲突 LuxHold19 | 已真实通过（隔离服务） | RegisterPk 回包 3，页面未保存，数据库集合不变。 |
+| initial numeric → LuxDesk19 | 已真实通过（隔离服务） | RegisterPk 回包 0，主页和数据库读回 LuxDesk19。 |
+| LuxDesk19 → LuxHome19 | 已真实通过（隔离服务） | RegisterPk 回包 0，数据库新增墓碑。 |
+| 改回已退役 LuxDesk19 | 已真实通过（隔离服务） | RegisterPk 回包 3，页面未保存。 |
+| 旧 ID 心跳和 TCP 查询 | 已真实通过（隔离服务） | 两个旧 ID 的 UDP 心跳日志为 RegisterPeer for renamed-away id ignored，TCP 退役查询回包 5a00。 |
+| 服务和客户端重启 | 已真实通过（隔离服务） | 服务端启动加载 2 个墓碑，客户端重启仍读到 LuxHome19，旧 ID 未复活。 |
 
-2026-12-15 的自建服务历史记录曾出现 OK、ID_EXISTS、INVALID_ID_FORMAT 和 UUID_MISMATCH。当时的服务版本和改动尚未确认。请 Lux 优先核对当时的 hbbs 版本与补丁，在隔离环境重现。交接包根目录的 `hbbs-id-response.json` 仅包含本轮 OSS 回包及前后比对结果。
-
-| 交接范围 | 所需动作 |
-| --- | --- |
-| Lux 提供服务 | 在隔离 hbbs 支持 [RendezvousMessage](libs/hbb_common/protos/rendezvous.proto) 的 TCP 改名。请求为 RegisterPk，含 old_id、id 和 uuid。应答为 RegisterPkResponse。必须独立验证设备所有权，不能只凭自报的 UUID 改名。如果现有部署还需签名挑战，请先回传扩展契约。无需新增账号 HTTP 改名接口。 |
-| 回执与一致性 | 支持 OK、UUID_MISMATCH、ID_EXISTS、TOO_FREQUENT、INVALID_ID_FORMAT、NOT_SUPPORT、SERVER_ERROR。服务提交后才能报 OK，保证冲突时不覆盖其他设备。核对新 ID 可寻址、旧 ID 失效、服务重启后保持和旧 ID 不会因心跳重新启用。 |
-| 客户端请求 | [change_id_shared_ 和 check_id](src/ui_interface.rs) 通过 TCP 发送 old_id、id、uuid。此请求未携带签名或设备公钥，不能当作设备所有权证明。NOT_SUPPORT 映射到 server_not_support，[错误文案](flutter/lib/utils/mumudesk_api.dart) 为「服务器不支持修改 ID」。 |
-| 客户端确认 | [Windows 请求状态](src/mumudesk/device_id.rs) 按目标 ID 区分请求，服务端返回 OK 后从本机服务最多回读 5 次，一致才返回 id_saved。[桥接入口](src/flutter_ffi.rs) 通过 mumudesk-id-status 查询。[修改窗口](flutter/lib/common/widgets/dialog.dart) 再刷新本机 ID 并核对相等后才显示「本机 ID 已更新」。此次仅核对代码路径，没有成功改名的端到端记录。 |
-| Lux 回传 | 提供隔离服务版本、成功与冲突应答码、重启结果和脱敏日志。不发送真实设备号、生产密钥、登录口令或邀请信息。 |
-
+所有结果均是本机 Win11 客户端对 loopback 隔离服务的专项联调，不代表 Win10 客户端、生产 hbbs 或异网所有权校验。生产部署、真实异网联调和回滚仍由 Lux 负责。客户端的 check_id、change_id_shared_、设备 ID 回读和保存路径未改。
 ## 注册、中转与其他缺口
 
 | 组件 | 需 Lux 确认 |
