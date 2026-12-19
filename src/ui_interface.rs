@@ -1454,7 +1454,12 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
                             }
                             Ok(Some(ipc::Data::OnlineStatus(Some((mut x, _c))))) => {
                                 if x > 0 {
-                                    x = 1
+                                    x = 1;
+                                    // A rejected registration also has a positive round-trip time.
+                                    #[cfg(all(windows, feature = "flutter"))]
+                                    if !_c && crate::mumudesk::is_windows_client() {
+                                        x = -2;
+                                    }
                                 }
                                 #[cfg(not(feature = "flutter"))]
                                 {

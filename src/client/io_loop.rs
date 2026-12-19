@@ -46,7 +46,7 @@ use hbb_common::tokio::sync::mpsc::error::TryRecvError;
 use hbb_common::{
     allow_err,
     config::{self, LocalConfig, PeerConfig, TransferSerde},
-    get_time, log,
+    log,
     protobuf::Message as _,
     rendezvous_proto::ConnType,
     timeout,
@@ -486,7 +486,9 @@ impl<T: InvokeUiSession> Remote<T> {
                 }
                 log::debug!("Exit io_loop of id={}", self.handler.get_id());
                 // Stop client audio server.
-                if let Some(s) = self.stop_voice_call_sender.take() {
+                if crate::mumudesk::is_windows_client() {
+                    self.end_mumudesk_voice_call();
+                } else if let Some(s) = self.stop_voice_call_sender.take() {
                     s.send(()).ok();
                 }
                 if kcp.is_some() {
@@ -704,6 +706,16 @@ impl<T: InvokeUiSession> Remote<T> {
         }
     }
 
+    fn end_mumudesk_voice_call(&mut self) {
+        // A late acceptance must not start the microphone after cancellation.
+        if self.voice_call_request_timestamp.take().is_some()
+            || self.stop_voice_call_sender.is_some()
+        {
+            self.stop_voice_call();
+            self.handler.on_voice_call_closed("");
+        }
+    }
+
     // Start a voice call recorder, records audio and send to remote
     fn start_voice_call(&mut self) -> Option<std::sync::mpsc::Sender<()>> {
         if self.handler.is_file_transfer()
@@ -720,7 +732,13 @@ impl<T: InvokeUiSession> Remote<T> {
             // It's better to distinguish the server side and client side.
             // But it' not necessary for now, because it's not a common case.
             // And it is immediately known when the input device is changed.
-            crate::audio_service::set_voice_call_input_device(get_default_sound_input(), false);
+            let input = get_default_sound_input();
+            if crate::mumudesk::is_windows_client()
+                && input.as_deref().map_or(true, str::is_empty)
+            {
+                return None;
+            }
+            crate::audio_service::set_voice_call_input_device(input, false);
             // Create a channel to receive error or closed message
             let (tx, rx) = std::sync::mpsc::channel();
             let (tx_audio_data, mut rx_audio_data) =
@@ -950,6 +968,14 @@ impl<T: InvokeUiSession> Remote<T> {
                         Some(message::Union::Clipboard(_))
                             | Some(message::Union::MultiClipboards(_))
                     )
+                {
+                    return true;
+                }
+                // Audio queued before a hangup must not leave after it.
+                #[cfg(all(windows, feature = "flutter"))]
+                if self.stop_voice_call_sender.is_none()
+                    && (msg.has_audio_frame() || msg.misc().has_audio_format())
+                    && crate::mumudesk::is_windows_client()
                 {
                     return true;
                 }
@@ -1515,20 +1541,37 @@ impl<T: InvokeUiSession> Remote<T> {
                 self.elevation_requested = true;
             }
             Data::NewVoiceCall => {
+                let mumu = crate::mumudesk::is_windows_client();
+                if mumu
+                    && (!self.is_connected
+                        || self.voice_call_request_timestamp.is_some()
+                        || self.stop_voice_call_sender.is_some())
+                {
+                    return true;
+                }
                 let msg = new_voice_call_request(true);
+                if let Err(err) = peer.send(&msg).await {
+                    log::debug!("Voice call request failed: {err}");
+                    if mumu {
+                        self.handler.on_voice_call_closed("");
+                        self.handler
+                            .msgbox("custom-error", "Voice call", "Connection Error", "");
+                        return true;
+                    }
+                }
                 // Save the voice call request timestamp for the further validation.
-                self.voice_call_request_timestamp = Some(
-                    NonZeroI64::new(msg.voice_call_request().req_timestamp)
-                        .unwrap_or(NonZeroI64::new(get_time()).unwrap()),
-                );
-                allow_err!(peer.send(&msg).await);
+                self.voice_call_request_timestamp =
+                    NonZeroI64::new(msg.voice_call_request().req_timestamp);
                 self.handler.on_voice_call_waiting();
             }
             Data::CloseVoiceCall => {
-                self.stop_voice_call();
+                if crate::mumudesk::is_windows_client() {
+                    self.end_mumudesk_voice_call();
+                } else {
+                    self.stop_voice_call();
+                    self.handler.on_voice_call_closed("Closed manually by the peer");
+                }
                 let msg = new_voice_call_request(false);
-                self.handler
-                    .on_voice_call_closed("Closed manually by the peer");
                 allow_err!(peer.send(&msg).await);
             }
             Data::ResetDecoder(display) => match display {
@@ -2592,6 +2635,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                 }
                                 Ok(Permission::Clipboard) => self.initial_clipboard_pending = false,
                                 Ok(Permission::File) => self.clear_file_clipboard(),
+                                Ok(Permission::Audio) => self.end_mumudesk_voice_call(),
                                 _ => {}
                             }
                         }
@@ -2882,25 +2926,40 @@ impl<T: InvokeUiSession> Remote<T> {
                         // TODO: maybe we will do a voice call from the peer in the future.
                     } else {
                         log::debug!("The remote has requested to close the voice call");
-                        if let Some(sender) = self.stop_voice_call_sender.take() {
+                        if crate::mumudesk::is_windows_client() {
+                            self.end_mumudesk_voice_call();
+                        } else if let Some(sender) = self.stop_voice_call_sender.take() {
                             allow_err!(sender.send(()));
                             self.handler.on_voice_call_closed("");
                         }
                     }
                 }
                 Some(message::Union::VoiceCallResponse(response)) => {
-                    let ts = std::mem::replace(&mut self.voice_call_request_timestamp, None);
-                    if let Some(ts) = ts {
+                    let mumu = crate::mumudesk::is_windows_client();
+                    if let Some(ts) = self.voice_call_request_timestamp.take() {
                         if response.req_timestamp != ts.get() {
-                            log::debug!("Possible encountering a voice call attack.");
+                            if mumu {
+                                self.voice_call_request_timestamp = Some(ts);
+                            }
+                            log::trace!("Ignoring stale voice call response");
+                        } else if !response.accepted {
+                            self.handler.on_voice_call_closed("");
+                        } else if !mumu {
+                            self.handler.on_voice_call_started();
+                            self.stop_voice_call_sender = self.start_voice_call();
                         } else {
-                            if response.accepted {
-                                // The peer accepted the voice call.
-                                self.handler.on_voice_call_started();
-                                self.stop_voice_call_sender = self.start_voice_call();
-                            } else {
-                                // The peer refused the voice call.
+                            self.stop_voice_call_sender = self.start_voice_call();
+                            if self.stop_voice_call_sender.is_none() {
                                 self.handler.on_voice_call_closed("");
+                                allow_err!(peer.send(&new_voice_call_request(false)).await);
+                                self.handler.msgbox(
+                                    "custom-error",
+                                    "Audio Input Device",
+                                    "Not available",
+                                    "",
+                                );
+                            } else {
+                                self.handler.on_voice_call_started();
                             }
                         }
                     }
@@ -3604,6 +3663,43 @@ mod tests {
 
     async fn arrives(far: &mut Stream) -> bool {
         matches!(hbb_common::timeout(300, far.next()).await, Ok(Some(Ok(_))))
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn mumudesk_revoking_audio_stops_voice_and_discards_queued_samples() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut remote = Remote::new(Session::<FlutterHandler>::default(), rx, tx);
+        let (a, b) = tokio::io::duplex(1024);
+        let addr = "0.0.0.0:0".parse().unwrap();
+        let framed = |io| Stream::Tcp(hbb_common::tcp::FramedStream::from(io, addr));
+        let (mut peer, mut far) = (framed(a), framed(b));
+        let (stop, stopped) = std::sync::mpsc::channel();
+        remote.is_connected = true;
+        remote.stop_voice_call_sender = Some(stop);
+        let mut misc = Misc::new();
+        misc.set_permission_info(PermissionInfo {
+            permission: Permission::Audio.into(),
+            enabled: false,
+            ..Default::default()
+        });
+        let mut revoke = Message::new();
+        revoke.set_misc(misc);
+        let mut queued = Message::new();
+        queued.set_audio_frame(AudioFrame::new());
+        let original = std::mem::replace(
+            &mut *config::APP_NAME.write().unwrap(),
+            crate::mumudesk::NAME.to_owned(),
+        );
+        remote
+            .handle_msg_from_peer(&revoke.write_to_bytes().unwrap(), &mut peer)
+            .await;
+        remote
+            .handle_msg_from_ui(Data::Message(queued), &mut peer)
+            .await;
+        *config::APP_NAME.write().unwrap() = original;
+        assert!(stopped.try_recv().is_ok());
+        assert!(!arrives(&mut far).await);
     }
 
     fn clipboard() -> Data {

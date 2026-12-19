@@ -49,6 +49,9 @@ class _ToolbarBinding extends _ChatBinding {
   final toggles = <String>[];
 
   @override
+  String mainGetAppNameSync({dynamic hint}) => 'MuMuDesk';
+
+  @override
   Future<void> sessionToggleOption(
           {required SessionID sessionId,
           required String value,
@@ -348,7 +351,8 @@ void main() {
     });
   }
 
-  test('the voice call shortcut respects the toolbar option', () async {
+  test('the voice call shortcut respects the toolbar and audio permission',
+      () async {
     final binding = _ToolbarBinding();
     platformFFI.setBindingForTesting(binding);
     registerSessionShortcutActions(session);
@@ -359,6 +363,13 @@ void main() {
     model.onTriggered(kShortcutActionToggleVoiceCall);
     await pumpEventQueue();
     expect(binding.voiceCallRequests, 1);
+    if (isWindows) {
+      binding.option = '';
+      session.ffiModel.permissions['audio'] = false;
+      model.onTriggered(kShortcutActionToggleVoiceCall);
+      await pumpEventQueue();
+      expect(binding.voiceCallRequests, 1);
+    }
   });
 
   test('fresh Chat shortcut sends through its outgoing session', () async {

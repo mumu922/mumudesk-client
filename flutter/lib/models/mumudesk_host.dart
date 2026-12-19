@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import '../consts.dart';
 
+typedef LocalServiceIssue = ({String label, String hint});
+
 /// A missing service response never implies a default permission or an empty password.
 class MuMuHostStatus {
   final String service;
@@ -10,6 +12,7 @@ class MuMuHostStatus {
   final Map<String, String> options;
   final bool? twoFactor;
   final bool? printerAdapter;
+  final bool needsDeployment;
 
   const MuMuHostStatus({
     this.service = 'unknown',
@@ -18,6 +21,7 @@ class MuMuHostStatus {
     this.options = const {},
     this.twoFactor,
     this.printerAdapter,
+    this.needsDeployment = false,
   });
 
   factory MuMuHostStatus.parse(String raw) {
@@ -31,6 +35,7 @@ class MuMuHostStatus {
         options: Map<String, String>.from(server?['options'] ?? const {}),
         twoFactor: server?['twoFactor'] as bool?,
         printerAdapter: server?['printerAdapter'] as bool?,
+        needsDeployment: server?['needsDeployment'] == true,
       );
     } catch (_) {
       return const MuMuHostStatus();
@@ -42,6 +47,28 @@ class MuMuHostStatus {
   bool get needsStart =>
       stopped || service == 'stopped' || service == 'missing';
   bool get changing => service == 'starting' || service == 'stopping';
+
+  LocalServiceIssue? connectionIssue(int status, {required bool installed}) {
+    const check = '请检查本机服务是否运行，以及各组件版本是否一致。';
+    if (stopped) return (label: '远程连接已停用', hint: '本机已停止接受远程连接请求。');
+    if (installed && service != 'running') {
+      return (
+        label: service == 'unknown' ? '服务状态未确认' : '本机服务$serviceLabel',
+        hint: check,
+      );
+    }
+    if (!responding) return (label: '被控进程未响应', hint: check);
+    if (needsDeployment) {
+      return (label: '设备尚未部署', hint: '注册服务要求先部署本机，请联系管理员。');
+    }
+    return switch (status) {
+      -3 => (label: '状态读取失败', hint: check),
+      -2 => (label: '设备注册未确认', hint: '已收到服务响应，设备注册尚未确认，请稍后再试。'),
+      < 0 => (label: '未收到服务响应', hint: '请检查网络和注册服务，客户端会自动重试。'),
+      _ => null,
+    };
+  }
+
   String get passwordLabel => switch (password) {
         'local' => '已设置本机固定密码',
         'preset' => '正在使用预设密码',

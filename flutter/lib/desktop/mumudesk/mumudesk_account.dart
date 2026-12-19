@@ -1660,8 +1660,9 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
       builder: (context, _) {
         final rawId = gFFI.serverModel.serverId.text.trim();
         final status = gFFI.serverModel.connectStatus;
+        final issue = gFFI.serverModel.localServiceIssue;
         final online = status == 1;
-        final connecting = status == 0;
+        final connecting = issue == null && status == 0;
         final statusColor = online
             ? MuMuPalette.online
             : connecting
@@ -1730,7 +1731,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                                   ? '本机在线'
                                   : connecting
                                       ? '正在连接服务'
-                                      : '本机服务未就绪',
+                                      : issue?.label ?? '本机服务未就绪',
                               style: muMuText(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,

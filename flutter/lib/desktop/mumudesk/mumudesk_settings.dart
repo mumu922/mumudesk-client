@@ -1073,14 +1073,15 @@ class _GeneralTabState extends State<_GeneralTab> {
             ? installed ? host.needsStart : host.stopped
             : mainGetBoolOptionSync(kOptionStopService);
         final status = gFFI.serverModel.connectStatus;
+        final issue = gFFI.serverModel.localServiceIssue;
         String label;
         String description;
         Color color;
-        if (isWindows && !host.responding) {
-          label = '被控进程未确认';
-          description = '请检查服务是否运行，以及本机各组件版本是否一致。';
+        if (issue != null) {
+          label = issue.label;
+          description = issue.hint;
           color = MuMuPalette.amber;
-        } else if (isWindows ? host.stopped : stopped) {
+        } else if (stopped) {
           label = '已停用远程连接';
           description = '本机已停止接受远程连接请求。';
           color = MuMuPalette.amber;

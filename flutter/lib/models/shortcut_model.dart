@@ -484,7 +484,10 @@ void registerSessionShortcutActions(
           status == VoiceCallStatus.waitingForResponse) {
         bind.sessionCloseVoiceCall(sessionId: sessionId);
       } else if (bind.mainGetBuildinOption(key: kOptionHideToolbarVoiceCall) !=
-          'Y') {
+              'Y' &&
+          !(isWindows &&
+              ffi.ffiModel.permissions['audio'] == false &&
+              appName == 'MuMuDesk')) {
         bind.sessionRequestVoiceCall(sessionId: sessionId);
       }
     });

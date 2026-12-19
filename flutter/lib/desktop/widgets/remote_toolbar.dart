@@ -2964,6 +2964,9 @@ class _ChatMenuState extends State<_ChatMenu> {
   @override
   Widget build(BuildContext context) {
     if (isWeb ||
+        (isWindows &&
+            widget.ffi.ffiModel.permissions['audio'] == false &&
+            appName == 'MuMuDesk') ||
         bind.mainGetBuildinOption(key: kOptionHideToolbarVoiceCall) == 'Y') {
       return buildTextChatButton();
     } else {

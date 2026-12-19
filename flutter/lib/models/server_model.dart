@@ -69,7 +69,15 @@ class ServerModel with ChangeNotifier {
 
   bool get showElevation => _showElevation;
 
-  int get connectStatus => _connectStatus;
+  int get connectStatus =>
+      _connectStatus == 1 && localServiceIssue != null ? -1 : _connectStatus;
+
+  bool get _muMuMain =>
+      isWindows && desktopType == DesktopType.main && appName == 'MuMuDesk';
+
+  LocalServiceIssue? get localServiceIssue => _muMuMain
+      ? _host.connectionIssue(_connectStatus, installed: bind.mainIsInstalled())
+      : null;
 
   MuMuHostStatus _host = const MuMuHostStatus();
   MuMuHostStatus get host => _host;
@@ -176,14 +184,23 @@ class ServerModel with ChangeNotifier {
     */
 
     timerCallback() async {
-      if (isWindows && desktopType == DesktopType.main && appName == 'MuMuDesk' &&
+      if (_muMuMain &&
           (_lastHostQuery == null ||
               DateTime.now().difference(_lastHostQuery!).inSeconds >= 5)) {
         unawaited(readHostStatus());
       }
-      final connectionStatus =
-          jsonDecode(await bind.mainGetConnectStatus()) as Map<String, dynamic>;
-      final statusNum = connectionStatus['status_num'] as int;
+      int statusNum;
+      try {
+        final request = bind.mainGetConnectStatus();
+        // Finish this local read before the next 500 ms poll can report recovery.
+        final raw = _muMuMain
+            ? await request.timeout(const Duration(milliseconds: 400))
+            : await request;
+        statusNum = (jsonDecode(raw) as Map<String, dynamic>)['status_num'] as int;
+      } catch (_) {
+        if (!_muMuMain) rethrow;
+        statusNum = -3;
+      }
       if (statusNum != _connectStatus) {
         _connectStatus = statusNum;
         notifyListeners();

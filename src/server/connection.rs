@@ -991,6 +991,12 @@ impl Connection<'_> {
                                 }
                             } else if &name == "audio" {
                                 conn.audio = enabled;
+                                if !enabled && crate::mumudesk::is_windows_client()
+                                    && (conn.voice_calling || conn.voice_call_request_timestamp.is_some())
+                                {
+                                    conn.close_voice_call().await;
+                                    conn.send(new_voice_call_request(false)).await;
+                                }
                                 conn.send_permission(Permission::Audio, enabled).await;
                                 if conn.authorized {
                                     if let Some(s) = conn.server.upgrade() {
@@ -1284,6 +1290,14 @@ impl Connection<'_> {
                     let latency = instant.elapsed().as_millis() as i64;
                     #[allow(unused_mut)]
                     let mut msg = value;
+
+                    #[cfg(all(windows, feature = "flutter"))]
+                    if !conn.audio_enabled()
+                        && (msg.has_audio_frame() || msg.misc().has_audio_format())
+                        && crate::mumudesk::is_windows_client()
+                    {
+                        continue;
+                    }
 
                     #[cfg(all(windows, feature = "flutter"))]
                     if matches!(&msg.union, Some(message::Union::Clipboard(_) | message::Union::MultiClipboards(_)))
@@ -2712,6 +2726,11 @@ impl Connection<'_> {
 
     fn audio_enabled(&self) -> bool {
         self.audio && !self.disable_audio
+    }
+
+    fn can_play_voice(&self) -> bool {
+        !self.disable_audio
+            && ((self.voice_calling && self.audio) || !crate::mumudesk::is_windows_client())
     }
 
     #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
@@ -4437,7 +4456,7 @@ impl Connection<'_> {
                         _ => {}
                     },
                     Some(misc::Union::AudioFormat(format)) => {
-                        if !self.disable_audio {
+                        if self.can_play_voice() {
                             // Drop the audio sender previously.
                             drop(std::mem::replace(&mut self.audio_sender, None));
                             self.audio_sender = Some(start_audio_thread());
@@ -4553,7 +4572,7 @@ impl Connection<'_> {
                     _ => {}
                 },
                 Some(message::Union::AudioFrame(frame)) => {
-                    if !self.disable_audio {
+                    if self.can_play_voice() {
                         if let Some(sender) = &self.audio_sender {
                             allow_err!(sender.send(MediaData::AudioFrame(Box::new(frame))));
                         } else {
@@ -4565,6 +4584,11 @@ impl Connection<'_> {
                 }
                 Some(message::Union::VoiceCallRequest(request)) => {
                     if request.is_connect {
+                        if crate::mumudesk::is_windows_client() && !self.audio {
+                            self.send(new_voice_call_response(request.req_timestamp, false))
+                                .await;
+                            return true;
+                        }
                         self.voice_call_request_timestamp = Some(
                             NonZeroI64::new(request.req_timestamp)
                                 .unwrap_or(NonZeroI64::new(get_time()).unwrap()),
@@ -5363,12 +5387,13 @@ impl Connection<'_> {
 
     pub async fn handle_voice_call(&mut self, accepted: bool) {
         if let Some(ts) = self.voice_call_request_timestamp.take() {
+            let input = accepted.then(crate::get_default_sound_input).flatten();
+            let accepted = accepted
+                && (!crate::mumudesk::is_windows_client()
+                    || (self.audio && input.as_deref().is_some_and(|name| !name.is_empty())));
             let msg = new_voice_call_response(ts.get(), accepted);
             if accepted {
-                crate::audio_service::set_voice_call_input_device(
-                    crate::get_default_sound_input(),
-                    false,
-                );
+                crate::audio_service::set_voice_call_input_device(input, false);
                 self.send_to_cm(Data::StartVoiceCall);
             } else {
                 self.send_to_cm(Data::CloseVoiceCall("".to_owned()));
@@ -5390,7 +5415,14 @@ impl Connection<'_> {
     }
 
     pub async fn close_voice_call(&mut self) {
-        crate::audio_service::set_voice_call_input_device(None, true);
+        let mumu = crate::mumudesk::is_windows_client();
+        if mumu {
+            self.voice_call_request_timestamp = None;
+            self.audio_sender = None;
+        }
+        if !mumu || self.voice_calling {
+            crate::audio_service::set_voice_call_input_device(None, true);
+        }
         // Notify the connection manager that the voice call has been closed.
         self.send_to_cm(Data::CloseVoiceCall("".to_owned()));
         self.voice_calling = false;
@@ -5900,16 +5932,10 @@ impl Connection<'_> {
         self.closed = true;
         #[cfg(windows)]
         self.privacy_preparation.take();
-        // If voice A,B -> C, and A,B has voice call
-        // B disconnects, C will reset the voice call input.
-        //
-        // It may be acceptable, because it's not a common case,
-        // and it's immediately known when the input device changes.
-        // C can change the input device manually in cm interface.
-        //
-        // We can add a (Vec<conn_id>, input device) to avoid this.
-        // But it's not necessary now and we have to consider two audio services(client, server).
-        crate::audio_service::set_voice_call_input_device(None, true);
+        // An unrelated session must not reset the microphone of an ongoing call.
+        if self.voice_calling || !crate::mumudesk::is_windows_client() {
+            crate::audio_service::set_voice_call_input_device(None, true);
+        }
         log::info!("#{} Connection closed: {}", self.inner.id(), reason);
         if lock
             && self.lock_after_session_end

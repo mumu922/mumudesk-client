@@ -61,4 +61,23 @@ void main() {
       expect(unattended(read(changes: change)), isNot(contains('已配置')));
     }
   });
+
+  test('An unconfirmed registration or stopped host cannot appear online', () {
+    expect(read().connectionIssue(1, installed: true), isNull);
+    expect(read().connectionIssue(-2, installed: true)?.label, '设备注册未确认');
+    expect(read().connectionIssue(-3, installed: true)?.label, '状态读取失败');
+    expect(read().connectionIssue(-1, installed: true)?.label, '未收到服务响应');
+    expect(const MuMuHostStatus().connectionIssue(1, installed: false)?.label,
+        '被控进程未响应');
+    final host = MuMuHostStatus.parse(jsonEncode({
+      'service': 'stopped',
+      'startup': 'manual',
+      'server': {
+        'needsDeployment': true,
+        'options': {kOptionStopService: ''},
+      },
+    }));
+    expect(host.connectionIssue(1, installed: true)?.label, '本机服务已停止');
+    expect(host.connectionIssue(-2, installed: false)?.label, '设备尚未部署');
+  });
 }

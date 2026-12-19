@@ -481,7 +481,8 @@ class _LocalDeviceCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                        if (!isChangeIdDisabled() && !bind.isDisableSettings())
+                        if (!isChangeIdDisabled() && !bind.isDisableSettings() &&
+                            (!isWindows || model.connectStatus == 1))
                           _GlassTextButton(
                           icon: Icons.edit_outlined,
                           label: '更改 ID',
@@ -2101,14 +2102,16 @@ class _ServiceVisual {
 }
 
 _ServiceVisual _serviceVisual(bool stopped) {
+  final issue = gFFI.serverModel.localServiceIssue;
+  if (issue != null) {
+    return _ServiceVisual(
+        issue.label, stopped ? MuMuPalette.amber : MuMuPalette.coral);
+  }
   if (stopped) {
     return const _ServiceVisual(
       '服务未运行',
       MuMuPalette.amber,
     );
-  }
-  if (isWindows && !gFFI.serverModel.host.responding) {
-    return const _ServiceVisual('服务未确认', MuMuPalette.amber);
   }
   final status = gFFI.serverModel.connectStatus;
   if (status == 1) {

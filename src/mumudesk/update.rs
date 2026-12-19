@@ -181,7 +181,11 @@ fn request(action: &str) -> ResultType<Value> {
             bail!("便携版请退出后手动打开已下载的文件");
         }
         let status: Value = serde_json::from_str(&super::host::read())?;
-        if status["server"]["idle"] != true || !crate::updater::has_no_active_conns() {
+        // The server's IPC count can lag a newly opened controller window.
+        if status["server"]["idle"] != true
+            || !crate::updater::has_no_active_conns()
+            || !crate::flutter::sessions::get_sessions().is_empty()
+        {
             bail!("仍有活动会话或服务未确认空闲，安装已延后");
         }
         crate::platform::windows::update_to_verified(
