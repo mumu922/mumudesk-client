@@ -2,6 +2,11 @@ import { createVideo } from './video.js';
 import { attachInput } from './input.js';
 
 const root = document.getElementById('remote-app');
+const sessionToken = (() => { try { return localStorage.getItem('mumudesk_console_token') || ''; } catch (_) { return ''; } })();
+if (!sessionToken) {
+  location.replace('/login?next=/remote/');
+  throw new Error('登录后才能使用远程桌面');
+}
 const h = (tag, props = {}, ...children) => {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -26,7 +31,8 @@ const toolbar = h('div', { class: 'toolbar' });
 const modeBtn = h('button', { class: 'tool', type: 'button' }, '适应窗口');
 const relativeBtn = h('button', { class: 'tool', type: 'button' }, '相对鼠标');
 const ctrlAltDel = h('button', { class: 'tool', type: 'button' }, 'Ctrl+Alt+Del');
-toolbar.append(modeBtn, relativeBtn, ctrlAltDel);
+const disconnect = h('button', { class: 'tool', type: 'button', disabled: 'true' }, '断开');
+toolbar.append(modeBtn, relativeBtn, ctrlAltDel, disconnect);
 surface.append(canvas, video, empty, keyboard, toolbar);
 
 const idInput = h('input', { id: 'device-id', inputmode: 'numeric', autocomplete: 'off', placeholder: '输入设备 ID' });
@@ -50,17 +56,20 @@ let firstFrameAt = 0;
 
 function setStatus(state, text) { status.dataset.state = state; document.getElementById('status-text').textContent = text; }
 function tell(text) { notice.textContent = text; }
-function sendMisc(message) { transport?.send?.(new TextEncoder().encode(JSON.stringify({ misc: message }))); }
+function sendMisc(message) { transport?.send?.({ misc: message }); }
 function updateRoute(value) {
   route = value || 'unknown';
   document.getElementById('route-pill').textContent = `连接方式：${route === 'direct' ? '打洞直连' : route === 'relay' ? 'WSS 中转' : '未知'}`;
-  document.getElementById('connection-info').textContent = `路径：${route === 'direct' ? '打洞直连' : route === 'relay' ? '中转' : '未知'}\n中转：${route === 'relay' ? '由网关返回实际节点' : '—'}\n目录版本：由会话票据提供`;
+  const relay = transport?.relay || '未返回';
+  const revision = transport?.directory_revision || '未返回';
+  document.getElementById('connection-info').textContent = `路径：${route === 'direct' ? '打洞直连' : route === 'relay' ? '中转' : '未知'}\n中转：${route === 'relay' ? relay : '—'}\n目录版本：${revision}`;
 }
-function clean() { input?.dispose?.(); input = null; decoder?.close?.(); decoder = null; transport?.close?.(); transport = null; surface.classList.remove('is-video'); setStatus('idle', '未连接'); }
+function clean() { input?.dispose?.(); input = null; decoder?.close?.(); decoder = null; transport?.close?.(); transport = null; disconnect.disabled = true; surface.classList.remove('is-video'); empty.hidden = false; setStatus('idle', '未连接'); updateRoute('unknown'); }
 
-modeBtn.addEventListener('click', () => { modeFit = !modeFit; modeBtn.textContent = modeFit ? '适应窗口' : '原始尺寸'; canvas.style.objectFit = modeFit ? 'contain' : 'none'; });
+modeBtn.addEventListener('click', () => { modeFit = !modeFit; modeBtn.textContent = modeFit ? '适应窗口' : '原始尺寸'; canvas.style.objectFit = modeFit ? 'contain' : 'none'; video.style.objectFit = modeFit ? 'contain' : 'none'; });
 ctrlAltDel.addEventListener('click', () => sendMisc({ $case: 'control_key', control_key: 'CtrlAltDel' }));
 relativeBtn.addEventListener('click', async () => { const on = await input?.toggleRelative?.(); relativeBtn.textContent = on ? '关闭相对鼠标' : '相对鼠标'; });
+disconnect.addEventListener('click', clean);
 
 async function connectWeb() {
   const id = idInput.value.trim();
@@ -77,9 +86,14 @@ async function connectWeb() {
     session.onFrame?.((frame) => decoder.push(frame));
     input = attachInput({ surface, keyboard, send: (m) => session.send(m), enabled: () => true, notice: tell });
     input.setDisplay({ width: canvas.width, height: canvas.height });
-    surface.classList.add('is-video'); empty.hidden = true; setStatus('connected', '已连接'); tell('已建立会话，等待真实首帧。');
+    session.onStats?.((stats) => {
+      if (Number.isFinite(stats?.latency_ms)) document.getElementById('latency').textContent = `${Math.round(stats.latency_ms)} ms`;
+      if (stats?.route) updateRoute(stats.route);
+    });
+    disconnect.disabled = false; surface.classList.add('is-video'); empty.hidden = true; setStatus('connected', '已连接'); tell('已建立会话，等待真实首帧。');
   } catch (error) { clean(); setStatus('error', '连接失败'); tell(`连接失败：${error?.message || error}`); }
   finally { connect.disabled = false; }
 }
 connect.addEventListener('click', connectWeb);
 window.addEventListener('pagehide', clean);
+
