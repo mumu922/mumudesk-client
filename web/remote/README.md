@@ -1,6 +1,6 @@
 # MuMuDesk Web 远控组件
 
-`index.html` 是登录控制台之外的独立远控页面，入口为 `/remote/`。页面只显示真实的连接、路由和首帧状态，不含模拟会话。控制台或部署层必须注入 `window.MUMUDESK_WEB_CONNECT(deviceId)`，该函数返回已完成一次性票据和协议编解码适配的会话对象，至少提供：
+`index.html` 是登录控制台之外的独立远控页面，入口为 `/remote/`。页面只显示真实的连接、路由和首帧状态，不含模拟会话。控制台或部署层必须注入 `window.MUMUDESK_WEB_CONNECT(deviceId, { password })`，该函数返回已完成一次性票据和协议编解码适配的会话对象，至少提供：
 
 ```js
 {
