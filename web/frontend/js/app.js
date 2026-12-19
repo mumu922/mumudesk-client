@@ -880,6 +880,7 @@ function buildSidebar(shell) {
   const user = session.user || {};
   const items = [
     { path: '/', label: '我的设备', icon: 'monitor', active: current === '/' || current === '/devices' },
+    { path: '/remote/', label: '远程桌面', icon: 'monitor', external: true, active: false },
     { path: '/connections', label: '连接记录', icon: 'clock', active: current === '/connections' },
     { path: '/ab', label: '地址簿', icon: 'book', active: current === '/ab' },
     { path: '/relays', label: '共享中转', icon: 'globe', active: current === '/relays' },
@@ -891,7 +892,7 @@ function buildSidebar(shell) {
   const nav = h('nav', { class: 'nav' }, items.map((item) => h('a', {
     class: `nav-item ${item.active ? 'active' : ''}`,
     href: item.path,
-    onclick: (e) => {
+    onclick: item.external ? undefined : (e) => {
       e.preventDefault();
       shell.classList.remove('nav-open');
       if (normalizePath(location.pathname) !== item.path) navigate(item.path);
