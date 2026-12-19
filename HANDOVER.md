@@ -1,6 +1,6 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 北京时间 04:26。当前工作树正在准备产品 1.1.0，基线 203131085be21a163c4686f4c1945d30cd90d6f4，正式发布尚未执行。以下是本轮唯一有效状态。文末旧表保留为历史证据，不能覆盖本节判断。
+更新于 2026-12-20 北京时间 05:08。产品 1.1.0 已按提交 0bfeabdd7334a478eee58658b7dfef663bce3376 正式构建并公开发布。以下是本轮唯一有效状态。文末旧表保留为历史证据，不能覆盖本节判断。
 
 ## 1. 本轮产品状态
 
@@ -13,13 +13,15 @@
 | 手柄 | 已真实通过（SDL3 组件） | SDL3 虚拟输入读到四轴、五档扳机、4104 按键值和双马达停止回执。没有实体手柄和第二台真机，不能写成原生透传通过。ViGEmBus 状态现在读取 Windows 服务，界面区分缺失/停止/运行/未知。 |
 | 安装组件 | 已真实通过（本机包组件校验） | SDL3、ViGEmBus、USB/IP、OpenSSH 组件下载并校验，随包目录和许可证说明已写入。未在本机安装驱动。 |
 | 客户端更新 | 已真实通过（代码与隔离条件专项） | GitHub Release 严格匹配 vX.Y.Z、文件名、清单和 digest，下载显示字节进度并二次校验。活动会话延后安装。没有在宿主安装或真实升级。 |
-| 原生编译 | 已真实通过（Win11 Rust 1.75 离线编译） | cargo test --lib --no-run --offline --locked --features flutter,hwcodec,vram 成功，19 条既有 warning，无 error。Flutter analyze 129 条既有 info，无 error/warning。 |
+| 原生编译 | 已真实通过（独立 Win11 Rust 1.75 副本） | 独立副本 cargo test --lib --no-run --offline --locked --features flutter,hwcodec,vram 成功，19 条既有 warning，无 error。当前工作树直接重跑因缺少离线 hwcodec Git 子模块而未执行，不覆盖此前成功证据。Flutter analyze 129 条既有 info，无 error/warning。 |
 | 真实双端核心 | 未通过（条件缺失） | 已通过的会话 652 不重测。当前没有朋友真机的日志、截图和实体手柄，不能把真机帧率、鼠标反馈、语音、权限、无人值守或硬件透传写成通过。 |
 
 ## 2. 正式包与 Release
 
 - 版本目标为 1.1.0，源码提交号须以正式构建前的推送 SHA 为准。
-- 正式安装包和便携包尚未生成。用户已授权公开 Release v1.1.0，流程是先推送源码，再用 mumudesk-windows.yml 手动打包 publish=false，本机核对 EXE 版本属性、包内依赖和 SHA256SUMS.txt，最后创建 v1.1.0 Release 并上传安装包、便携包、校验清单、许可证和说明。
+- 正式安装包和便携包已生成并公开发布。GitHub Release [v1.1.0](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.0) 关联提交 `0bfeabdd7334a478eee58658b7dfef663bce3376`，正式打包 Run `50536261918`，构建使用 `publish=false`，随后人工上传并公开 Release 资产。
+- `MuMuDesk-1.1.0-windows-x86_64-install.exe` 和 `MuMuDesk-1.1.0-windows-x86_64-portable.exe` 均为 61,993,472 字节，FileVersion/ProductVersion 均为 `1.1.0`，SHA-256 均为 `0f567efcde4ab8846fece5f56def6c9b3ec74652882f0ec6111a92145f060c18`。匿名回读 Release 的 `SHA256SUMS.txt` 与本机计算一致。
+- 两个包均回读到包内 ViGEmBus 1.22.0、SDL3、USB/IP 和 OpenSSH 组件字符串。安装包未签名，安装前应核对清单。真实驱动安装、卸载和 XInput 双机透传仍未验收。
 - 工作流不再由 tag push 自动触发，避免重复构建。华为上海不写死，由生产账号服务运行时目录下发。构建包不会从中转发送。
 - 录像跳过，HDR 仅预览。未连接生产账号、中转或真实邮件。
 
