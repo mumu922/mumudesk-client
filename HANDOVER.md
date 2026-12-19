@@ -1,8 +1,10 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-19 北京时间。Windows x64，产品 1.0.0，核心 1.5.5。当前产品源码对应 `4996ab353`。
+更新于 2026-12-19 北京时间。Windows x64，产品 1.0.0，核心 1.5.5。当前产品源码对应 `4996ab353`。本轮文档补充到 2026-12-19 17:23 北京时间。
 
 **本机真实授权会话 652 已验证首帧、持续绘制、双向文本和图片、会话内双向文件复制及键鼠。统一验收未通过，未制作或发布正式安装版和便携版。**
+
+**本轮中转复测仍未建立新桌面会话。** 首次新建隔离服务时，主控日志出现 `Key mismatch(0)`，根因为主控临时库与新 hbbs 公钥不一致，已停止该进程并重编临时 Flutter 原生库。随后使用与 Win10 来宾当前客户端匹配的隔离公钥启动 hbbs/hbbr，主控不再出现 `Key mismatch`，但来宾窗口真实显示“服务未确认”，隔离 hbbs 数据库没有新的在线心跳，主控实际结果为 `Remote desktop is offline(0)`。因此没有授权弹窗、首帧、路径、帧数或双方日志可记为通过。该段只记录失败根因和现场状态，不覆盖会话 652。
 
 提交 `725fc1470` 的标题把专项验证写成了补齐双端核心验收，表述有误。[旧交接存档](https://github.com/mumu922/mumudesk-client/blob/725fc147023baa087b90c79c662fd23b7d030f3f/HANDOVER.md) 的交付、构建状态和任务顺序已失效。仅下表给出当前判定。历史失败用于复现，独立验证程序的结果见末尾专项索引。[验收单](WINDOWS_ACCEPTANCE.md) 保留操作步骤，[功能表](WINDOWS_FEATURES.md) 只表示源码入口。
 
@@ -118,7 +120,7 @@
 
 ## 自定义 ID 单独交 Lux
 
-**未通过（服务端阻塞）**。隔离 RustDesk Server OSS 1.1.16 在 TCP 36116 收到含合成新旧 ID 和测试 UUID 的 RegisterPk，回包 `82 01 02 08 06`，即 RegisterPkResponse.result=6（NOT_SUPPORT）。数据库 ID 集合未变。本地服务源码的 TCP RegisterPk 分支固定返回该值。
+**未通过（客户端联调条件缺失，服务端不改）**。隔离 RustDesk Server OSS 1.1.16 在 TCP 36116 收到含合成新旧 ID 和测试 UUID 的 RegisterPk，回包 `82 01 02 08 06`，即 RegisterPkResponse.result=6（NOT_SUPPORT）。数据库 ID 集合未变。本地服务源码的 TCP RegisterPk 分支固定返回该值。用户说明 Lux 的隔离 hbbs 已另行完成 20/20 与重启 6/6，但本机当前没有 `workspace/mumudesk-hbbs/` 或可连接的 Lux 测试入口，无法把该外部结果冒充客户端真实改名、冲突、格式、旧 ID 退役和重启持久性的证据。收到隔离地址、公钥和测试客户端入口后再做这一项，禁止连接生产。
 
 - Lux 需要提供支持 TCP RegisterPk 改名的兼容 hbbs，校验设备归属、ID 格式、冲突和限频，成功后使旧 ID 失效并让新 ID 可重新注册。需提供隔离服务版本与脱敏回执。不要求提供生产密钥或更改生产配置。
 - 客户端已有 [check_id 与 change_id_shared_](src/ui_interface.rs) 和 [服务回读](src/mumudesk/device_id.rs)。NOT_SUPPORT 映射为 server_not_support，只有本地服务回读目标 ID 后才确认保存。详见 [Lux 联调单](LUX_INTEGRATION.md)。源码已准备，未确认 Lux 收件或部署。
