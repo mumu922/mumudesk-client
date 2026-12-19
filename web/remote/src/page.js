@@ -57,7 +57,7 @@ let firstFrameAt = 0;
 
 function setStatus(state, text) { status.dataset.state = state; document.getElementById('status-text').textContent = text; }
 function tell(text) { notice.textContent = text; }
-function sendMisc(message) { transport?.send?.({ misc: message }); }
+function sendMisc(message) { transport?.send?.({ misc: { union: message } }); }
 function updateRoute(value) {
   route = value || 'unknown';
   document.getElementById('route-pill').textContent = `连接方式：${route === 'direct' ? '打洞直连' : route === 'relay' ? 'WSS 中转' : '未知'}`;
@@ -68,7 +68,7 @@ function updateRoute(value) {
 function clean() { input?.dispose?.(); input = null; decoder?.close?.(); decoder = null; transport?.close?.(); transport = null; disconnect.disabled = true; surface.classList.remove('is-video'); empty.hidden = false; setStatus('idle', '未连接'); updateRoute('unknown'); }
 
 modeBtn.addEventListener('click', () => { modeFit = !modeFit; modeBtn.textContent = modeFit ? '适应窗口' : '原始尺寸'; canvas.style.objectFit = modeFit ? 'contain' : 'none'; video.style.objectFit = modeFit ? 'contain' : 'none'; });
-ctrlAltDel.addEventListener('click', () => sendMisc({ $case: 'control_key', control_key: 'CtrlAltDel' }));
+ctrlAltDel.addEventListener('click', () => sendMisc({ $case: 'control_key', control_key: 100 }));
 relativeBtn.addEventListener('click', async () => { const on = await input?.toggleRelative?.(); relativeBtn.textContent = on ? '关闭相对鼠标' : '相对鼠标'; });
 disconnect.addEventListener('click', clean);
 

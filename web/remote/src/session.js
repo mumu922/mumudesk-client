@@ -13,11 +13,6 @@ import { attachInput } from './input.js';
 const DEFAULT_TICKET_PATH = '/api/web/sessions';
 const TICKET_TIMEOUT_MS = 15000;
 
-function requestId() {
-  if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
-
 async function jsonFetch(path, body, { fetchImpl = globalThis.fetch, token = '', timeout = TICKET_TIMEOUT_MS } = {}) {
   if (typeof fetchImpl !== 'function') throw new Error('浏览器不支持 fetch');
   if (Object.prototype.hasOwnProperty.call(body || {}, 'password')) throw new Error('禁止向网关发送明文设备密码');
@@ -46,6 +41,9 @@ async function jsonFetch(path, body, { fetchImpl = globalThis.fetch, token = '',
 
 function wsUrl(value) {
   const url = new URL(value, globalThis.location?.href || 'https://desk.521015.xyz/');
+  // The API returns a relative HTTPS path in the usual deployment. Map that
+  // same-origin URL to WSS while still rejecting an explicitly supplied WS URL.
+  if (!/^[a-z][a-z\d+.-]*:/i.test(String(value)) && url.protocol === 'https:') url.protocol = 'wss:';
   if (url.protocol !== 'wss:') throw new Error('信令地址必须使用 WSS');
   return url.toString();
 }
@@ -89,7 +87,6 @@ export class WebRemoteSession {
     this.onState = onState;
     this.onStats = onStats;
     this.onNotice = onNotice;
-    this.requestId = requestId();
     this.state = 'idle';
     this.route = 'unknown';
     this.ws = null;
@@ -134,8 +131,12 @@ export class WebRemoteSession {
     let message;
     try { message = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (_) { this.fail('WSS 信令格式错误'); return; }
     try {
-      if (typeof message?.payload === 'string') message = { ...message, ...JSON.parse(message.payload) };
-      else if (message?.payload && typeof message.payload === 'object') message = { ...message, ...message.payload };
+      if (typeof message?.payload === 'string') {
+        const payload = JSON.parse(message.payload);
+        message = { ...payload, ...message, payload };
+      } else if (message?.payload && typeof message.payload === 'object') {
+        message = { ...message.payload, ...message };
+      }
       if (message.type === 'error') throw new Error(message.message || '网关拒绝会话');
       if (message.type === 'answer') {
         await this.transport?.setAnswer(message.sdp);
@@ -201,9 +202,13 @@ export class WebRemoteSession {
   _message(bytes) {
     let message;
     try { message = this.decodeMessage(bytes); } catch (error) { this.fail(`协议消息解析失败：${error?.message || error}`); return; }
-    const frame = message?.video_frame || message?.videoFrame;
+    const frame = message?.video_frame || message?.videoFrame ||
+      (message?.union?.$case === 'video_frame' ? message.union.video_frame : null);
     if (frame) this.video?.push(frame);
     if (message?.route) this.onStats(message.route);
+    if (message?.union?.$case === 'misc' && message.union.misc?.union?.$case === 'video_received') {
+      this.onStats({ videoReceived: true, route: this.route });
+    }
   }
 
   sendMessage(message) {

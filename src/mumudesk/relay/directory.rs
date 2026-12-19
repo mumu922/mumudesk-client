@@ -10,6 +10,9 @@ use hbb_common::{
 };
 use reqwest::header::{ETAG, IF_NONE_MATCH};
 use serde_derive::{Deserialize, Serialize};
+use serde_json::Value;
+use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
+use serde::Deserializer as _;
 use std::{
     collections::HashSet,
     fs,
@@ -120,9 +123,132 @@ fn label(value: &str) -> bool {
         })
 }
 
+/// RFC 8785 JSON canonicalization for the closed directory payload.  The
+/// service only emits integers, strings, booleans, arrays and objects.  We
+/// reject floating point values instead of risking a different shortest-number
+/// representation between runtimes.
+fn canonical_json(value: &Value, out: &mut String) -> ResultType<()> {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
+        Value::Number(number) => {
+            ensure!(number.is_u64() || number.is_i64(), "non-integer number");
+            let value = number
+                .as_u64()
+                .or_else(|| number.as_i64().and_then(|v| u64::try_from(v).ok()))
+                .ok_or_else(|| anyhow!("invalid number"))?;
+            ensure!(value <= 9_007_199_254_740_991, "unsafe number");
+            out.push_str(&number.to_string());
+        }
+        Value::String(value) => out.push_str(&serde_json::to_string(value)?),
+        Value::Array(values) => {
+            out.push('[');
+            for (index, value) in values.iter().enumerate() {
+                if index != 0 {
+                    out.push(',');
+                }
+                canonical_json(value, out)?;
+            }
+            out.push(']');
+        }
+        Value::Object(values) => {
+            out.push('{');
+            // JCS sorts member names lexicographically by UTF-16 code units.
+            // Directory field names are ASCII today, while this also keeps the
+            // implementation correct if a future payload adds a non-ASCII key.
+            let mut keys = values.keys().collect::<Vec<_>>();
+            keys.sort_by(|a, b| {
+                a.encode_utf16()
+                    .cmp(b.encode_utf16())
+                    .then_with(|| a.cmp(b))
+            });
+            for (index, key) in keys.iter().enumerate() {
+                if index != 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(key)?);
+                out.push(':');
+                canonical_json(values.get(*key).ok_or_else(|| anyhow!("missing key"))?, out)?;
+            }
+            out.push('}');
+        }
+    }
+    Ok(())
+}
+
+fn canonical_payload(snapshot: &Snapshot) -> ResultType<Vec<u8>> {
+    let value = serde_json::to_value(snapshot)?;
+    let mut output = String::new();
+    canonical_json(&value, &mut output)?;
+    Ok(output.into_bytes())
+}
+
+struct NoDuplicateKeys;
+
+impl<'de> DeserializeSeed<'de> for NoDuplicateKeys {
+    type Value = ();
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for NoDuplicateKeys {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+
+    fn visit_map<M>(self, mut map: M) -> Result<Self::Value, M::Error>
+    where
+        M: MapAccess<'de>,
+    {
+        let mut keys = HashSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if !keys.insert(key) {
+                return Err(serde::de::Error::custom("duplicate JSON object key"));
+            }
+            map.next_value_seed(NoDuplicateKeys)?;
+        }
+        Ok(())
+    }
+
+    fn visit_seq<S>(self, mut sequence: S) -> Result<Self::Value, S::Error>
+    where
+        S: SeqAccess<'de>,
+    {
+        while sequence.next_element_seed(NoDuplicateKeys)?.is_some() {}
+        Ok(())
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> where E: serde::de::Error { Ok(()) }
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> where E: serde::de::Error { Ok(()) }
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> where E: serde::de::Error { Ok(()) }
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> where E: serde::de::Error { Ok(()) }
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> where E: serde::de::Error { Ok(()) }
+    fn visit_borrowed_str<E>(self, _: &'de str) -> Result<Self::Value, E> where E: serde::de::Error { Ok(()) }
+    fn visit_string<E>(self, _: String) -> Result<Self::Value, E> where E: serde::de::Error { Ok(()) }
+    fn visit_bytes<E>(self, _: &[u8]) -> Result<Self::Value, E> where E: serde::de::Error { Ok(()) }
+    fn visit_byte_buf<E>(self, _: Vec<u8>) -> Result<Self::Value, E> where E: serde::de::Error { Ok(()) }
+    fn visit_none<E>(self) -> Result<Self::Value, E> where E: serde::de::Error { Ok(()) }
+    fn visit_unit<E>(self) -> Result<Self::Value, E> where E: serde::de::Error { Ok(()) }
+}
+
+fn reject_duplicate_keys(raw: &[u8]) -> ResultType<()> {
+    let mut deserializer = serde_json::Deserializer::from_slice(raw);
+    deserializer.deserialize_any(NoDuplicateKeys)?;
+    deserializer.end()?;
+    Ok(())
+}
+
 impl Verified {
     fn parse(raw: Vec<u8>, etag: Option<String>, keys: &str, at: u64) -> ResultType<Self> {
         ensure!(raw.len() <= MAX_BYTES, "oversize");
+        reject_duplicate_keys(&raw)?;
         let mut snapshot: Snapshot = serde_json::from_slice(&raw)?;
         let s = &mut snapshot;
         ensure!(
@@ -145,13 +271,15 @@ impl Verified {
             .ok_or_else(|| anyhow!("unknown key"))?
             .1;
         ensure!(
-            s.algorithm == "Ed25519" && root != PUBLIC_KEY && root == s.public_key,
+            s.algorithm == "Ed25519"
+                && root == s.public_key
+                && (keys != KEYS || root == PUBLIC_KEY),
             "unknown key"
         );
         let sig = Signature::from_bytes(&STANDARD.decode(&s.signature)?)
             .map_err(|_| anyhow!("signature"))?;
         ensure!(
-            verify_detached(&sig, &serde_json::to_vec(s)?, &key(root)?),
+            verify_detached(&sig, &canonical_payload(s)?, &key(root)?),
             "signature"
         );
         let pinned = crate::check_port(SERVER, RENDEZVOUS_PORT);
@@ -453,7 +581,9 @@ mod tests {
                     "shared":false, "weight":70})] } else {vec![]},
                 "revision":revision, "schema":2
             });
-            let sig = sign::sign_detached(data.to_string().as_bytes(), &sk);
+            let mut canonical = String::new();
+            canonical_json(&data, &mut canonical).unwrap();
+            let sig = sign::sign_detached(canonical.as_bytes(), &sk);
             data["signature"] = json!(STANDARD.encode(sig.to_bytes()));
             data["key_id"] = json!("test");
             data["algorithm"] = json!("Ed25519");
