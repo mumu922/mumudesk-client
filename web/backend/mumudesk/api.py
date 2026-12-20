@@ -131,6 +131,8 @@ class Api:
         ]
         from .relays import RelayRegistry
         self.routes.extend(RelayRegistry(self).routes())
+        from .contributor import ContributorRegistry
+        self.routes.extend(ContributorRegistry(self).routes())
         from .connections import ConnectionHistory
         self.routes.extend(ConnectionHistory(self).routes())
 

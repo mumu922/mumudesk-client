@@ -120,6 +120,29 @@ CREATE TABLE IF NOT EXISTS relay_nodes (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_relay_endpoint ON relay_nodes(endpoint)
   WHERE status != 'withdrawn';
 
+CREATE TABLE IF NOT EXISTS contributor_nodes (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  node_id TEXT NOT NULL UNIQUE,
+  device_uuid TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 0,
+  effective TEXT NOT NULL DEFAULT 'stopped',
+  upload_limit_mbps INTEGER NOT NULL DEFAULT 0,
+  monthly_limit_bytes INTEGER NOT NULL DEFAULT 0,
+  cpu_limit_percent INTEGER NOT NULL DEFAULT 0,
+  schedule TEXT NOT NULL DEFAULT '{}',
+  revision INTEGER NOT NULL DEFAULT 0,
+  today_bytes INTEGER NOT NULL DEFAULT 0,
+  month_bytes INTEGER NOT NULL DEFAULT 0,
+  today_points INTEGER NOT NULL DEFAULT 0,
+  month_points INTEGER NOT NULL DEFAULT 0,
+  active_users INTEGER NOT NULL DEFAULT 0,
+  last_heartbeat INTEGER,
+  online_until INTEGER,
+  last_error TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS invite_codes (
   code TEXT PRIMARY KEY COLLATE NOCASE,
   owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,

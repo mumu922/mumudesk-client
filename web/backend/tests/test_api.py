@@ -743,6 +743,40 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(call("DELETE", path, token=owner)[0], 200)
         self.assertEqual(call("GET", path, token=owner)[1]["records"], [])
 
+    def test_15_local_contributor_state_requires_real_receipts(self):
+        call = self.srv.call
+        admin = self.login_admin()
+        credentials = {"email": "contributor-local@qq.com", "password": secrets.token_urlsafe(16)}
+        self.assertEqual(call("POST", "/api/admin/users", credentials, admin)[0], 201)
+        owner = call("POST", "/api/login", {"username": credentials["email"],
+                                               "password": credentials["password"]})[1]["access_token"]
+        status, before, _ = call("GET", "/api/contributor/me", token=owner)
+        self.assertEqual(status, 200)
+        self.assertEqual(before["effective"], "stopped")
+        self.assertEqual(before["source"], "local-isolated")
+        status, queued, _ = call("PUT", "/api/contributor/me", {
+            "enabled": True, "upload_limit_mbps": 1,
+            "monthly_limit_bytes": 1000, "cpu_limit_percent": 20,
+            "schedule": {"timezone": "Asia/Shanghai", "windows": []},
+            "revision": before["revision"], "request_id": "local-contrib-1",
+        }, owner)
+        self.assertEqual(status, 202)
+        self.assertEqual(queued["effective"], "starting")
+        status, starting, _ = call("GET", "/api/contributor/me", token=owner)
+        self.assertEqual(status, 200)
+        self.assertEqual(starting["effective"], "starting")
+        status, online, _ = call("POST", "/api/contributor/self-test", {}, owner)
+        self.assertEqual(status, 200)
+        self.assertEqual(online["effective"], "online")
+        self.assertIsNotNone(online["online_until"])
+        status, conflict, _ = call("PUT", "/api/contributor/me", {
+            "enabled": True, "revision": before["revision"]}, owner)
+        self.assertEqual(status, 409)
+        status, stopped, _ = call("POST", "/api/contributor/stop", {}, owner)
+        self.assertEqual(status, 200)
+        self.assertEqual(stopped["effective"], "stopped")
+        self.assertFalse(stopped["enabled"])
+
 
 class PasswordAndTurnstileTest(unittest.TestCase):
     def test_hash_roundtrip(self):

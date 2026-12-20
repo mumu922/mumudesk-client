@@ -47,7 +47,8 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
 
   bool get _loggedIn => MuMuDeskCredential.currentLogin != null;
   bool get _live => _source == 'live';
-  bool get _canEdit => _live && !_busy && _loggedIn;
+  bool get _isolated => _source == 'local-isolated';
+  bool get _canEdit => (_live || _isolated) && !_busy && _loggedIn;
 
   @override
   void initState() {
@@ -130,7 +131,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
       }
       if (!mounted) return;
       setState(() {
-        _source = 'live';
+        _source = body['source']?.toString() == 'local-isolated'
+            ? 'local-isolated'
+            : 'live';
         _error = null;
         _revision = body['revision'] is int ? body['revision'] as int : null;
         _enabled = body['enabled'] == true;
@@ -302,7 +305,13 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
           }));
       final body = _json(response);
       if (response.statusCode == 202) {
-        if (mounted) setState(() { _enabled = enabled; _effective = 'starting'; _source = 'live'; });
+        if (mounted) setState(() {
+          _enabled = enabled;
+          _effective = 'starting';
+          _source = body?['source']?.toString() == 'local-isolated'
+              ? 'local-isolated'
+              : 'live';
+        });
         await bind.mainSetLocalOption(key: _enabledKey, value: enabled ? 'Y' : 'N');
         await bind.mainSetLocalOption(key: _uploadKey, value: '$upload');
         await bind.mainSetLocalOption(key: _monthlyKey, value: '$monthly');
@@ -316,7 +325,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
       }
       if (!mounted) return;
       setState(() {
-        _source = 'live';
+        _source = body?['source']?.toString() == 'local-isolated'
+            ? 'local-isolated'
+            : 'live';
         _enabled = body['enabled'] == true;
         _effective = body['effective']?.toString() ?? body['status']?.toString() ?? 'unknown';
         _revision = body['revision'] is int ? body['revision'] as int : _revision;
@@ -341,7 +352,14 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
       final response = await http.post((await _server()).resolve('/api/contributor/self-test'), headers: _headers, body: jsonEncode({'request_id': 'desktop-${DateTime.now().microsecondsSinceEpoch}'}));
       final body = _json(response);
       if (response.statusCode != 200 || body == null) throw const FormatException('自测未收到服务端回执');
-      if (mounted) setState(() { _error = null; _source = 'live'; });
+      if (mounted) setState(() {
+        _error = null;
+        _source = body?['source']?.toString() == 'local-isolated'
+            ? 'local-isolated'
+            : 'live';
+        _effective = body?['effective']?.toString() ?? body?['status']?.toString() ?? _effective;
+        _revision = body?['revision'] is int ? body!['revision'] as int : _revision;
+      });
       showToast('自测回执已收到，只有目录发布后才会显示在线');
     } catch (e) {
       if (mounted) setState(() { _source = 'unknown'; _error = e.toString().replaceFirst('FormatException: ', ''); });
@@ -377,7 +395,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
           const SizedBox(width: 8),
           Text(_statusLabel(), style: muMuText(fontSize: 13, fontWeight: FontWeight.w700)),
           const SizedBox(width: 10),
-          Text(_source == 'live' ? '服务端回执' : '状态未知', style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
+          Text(_live ? 'Lux 服务端回执' : _isolated ? '本地隔离回执' : '状态未知', style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
           const Spacer(),
           if (_busy) const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)),
         ]),
@@ -402,7 +420,12 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
           ElevatedButton(onPressed: _canEdit ? () => _save(enabled: _enabled) : null, child: const Text('保存限制')),
         ]),
         const SizedBox(height: 5),
-        Text(_live ? '积分、在线状态和心跳只采用 Lux 回执。接口未部署时不显示虚构的在线或收益。' : '当前为未知状态，接口未部署或未登录，保存和自测已禁用。', style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted, height: 1.4)),
+        Text(_live
+            ? '积分、在线状态和心跳只采用 Lux 回执。'
+            : _isolated
+                ? '本地隔离回执，仅用于客户端状态机验证，不代表生产节点或积分。'
+                : '当前为未知状态，接口未部署或未登录，保存和自测已禁用。',
+            style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted, height: 1.4)),
       ],
     );
   }

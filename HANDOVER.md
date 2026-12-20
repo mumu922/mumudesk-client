@@ -1,6 +1,6 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 01:52 UTC。远端 main 基线为 3802e64fc，当前交付提交为 cfb324803。**统一真机验收未完成，未发布正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。
+更新于 2026-12-20 01:56 UTC。远端 main 基线为 3802e64fc，当前交付提交为 b3cbeddfc。**统一真机验收未完成，未发布正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。
 
 **给 Lux**　[第 1 项 · 服务器目录与分组同步](#服务器目录与分组同步)　[第 2 项 · Web 远控选型](#web-远控选型)　[四项确认单](#lux-确认单)
 
@@ -20,9 +20,9 @@
 | 1A 目录更新与实际路线 | 未通过 | 带 ETag 的条件请求实得 200，每次签发时间、签名和 ETag 均改变。未取得 304，未实测加机后 300 秒自动出现和切入指定节点。需 Lux 配可变测试目录和两台真机 |
 | 1B 分组 | 已真实通过（本地仓库后端、Chrome、两次独立登录） | 测试 A 空读 v0，B 抢先写 v4，A 过时写 HTTP 409，保留草稿并确认重试，B 回读 v5 仍含两方分组与原设备。公网无令牌只读 401。生产双机同步未验 |
 | 1C 设备管理 | 未通过 | 公网只对一次性未登记 ID 读到 unknown 且 hbbs_enforced=false。冻结、封禁、操作回执及管理页仅模拟。Lux 说明定制 hbbs 尚未切换，不能宣称已强制 |
-| 自动验证与依赖 A | 已真实通过（Windows no-default Rust 库编译与协议专项） | 本机 Rust 1.89 + LLVM 23.1.7 + vcpkg x64-windows-static 下 `cargo check --lib --no-default-features` 成功，生成 69 条既有警告。Web 后端回归 18 项、浏览器组件 21 项。`cargo check --features flutter` 未通过，根因是仓库未生成 `src/bridge_generated.rs` 且当前 FRB 绑定缺失，不能写成 Flutter 构建通过。无真人桌面、真实中转或系统输入。此前成功回读的 GitHub Dependabot 快照为 `state=open` 0 条，2026-12-20 01:33 UTC 的匿名复核返回 401，不能把历史 0 条当作本次复核。推送前 29 条逐条路径见依赖文档，未使用 dismiss 或 ignore。glib 0.18.5 的同版本安全修复 fork 已进入主分支，但 Flutter 生成桥和完整发布构建仍缺 |
+| 自动验证与依赖 A | 已真实通过（Windows no-default Rust 库编译与协议专项） | 本机 Rust 1.89 + LLVM 23.1.7 + vcpkg x64-windows-static 下 `cargo check --lib --no-default-features` 成功，生成 69 条既有警告。Web 后端回归 19 项、浏览器组件 21 项。`cargo check --features flutter` 未通过，根因是仓库未生成 `src/bridge_generated.rs` 且当前 FRB 绑定缺失，不能写成 Flutter 构建通过。无真人桌面、真实中转或系统输入。此前成功回读的 GitHub Dependabot 快照为 `state=open` 0 条，2026-12-20 01:33 UTC 的匿名复核返回 401，不能把历史 0 条当作本次复核。推送前 29 条逐条路径见依赖文档，未使用 dismiss 或 ignore。glib 0.18.5 的同版本安全修复 fork 已进入主分支，但 Flutter 生成桥和完整发布构建仍缺 |
 | 2 Web 远控 | 未通过（本地模块专项完成） | `web/remote` 已有 WSS/WebRTC、视频、输入、文件和页面壳，Node 组件测试 21/21 通过。没有 Lux 网关票据、协议互通、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
-| 3 贡献节点与积分 | 未通过（客户端组件专项） | `docs/MuMuDesk-Contributor-API.md` 和 `docs/MuMuDesk-Contributor-UI.md` 已交 Lux，定义配置、注册、30 秒心跳、两分钟摘除、双向取小计量、积分账本与 202/409/unknown 状态。Windows 设置页 `MuMuContributorCard` 已有开关、上行/流量/CPU 限制、可用时段、30 秒状态轮询和服务端回执门禁，未知/接口未部署不显示在线或积分。真实节点、扣分入账和 A/B/C 验收尚未实施 |
+| 3 贡献节点与积分 | 未通过（本地隔离状态机专项） | `MuMuContributorCard` 已有开关、上行/流量/CPU 限制、可用时段、30 秒轮询和回执门禁。新增本地隔离后端 `/api/contributor/me`、`self-test`、`heartbeat`、`stop`，覆盖 starting→online→stopped、revision 409 和未知状态，`python -m unittest discover -s web/backend/tests -q` 19/19。该响应标记 `source=local-isolated`，不代表 Lux 接口、真实节点、积分扣发或 A/B/C 真机验收，仍未通过 |
 | 4 邀请码 | 未通过（页面与本地后端专项） | Web 账户页和管理员邀请码页已实现，仓库后端 18 项回归覆盖生成、停用、注册使用和设备管理回执门禁。没有 Lux 生产/隔离回执、延迟奖励、邀请树分成或真机截图，不能写成真实可用 |
 | 5 管理员页面 | 未通过（页面与本地后端专项） | 用户、设备、目录和邀请码页面已实现，隔离本地后端新增设备动作/历史回归，管理员设备动作只在收到 `applied` 回执且读回匹配后才显示生效。没有 Lux 设备管理接口的真实回执、hbbs 强制结果或截图 |
 | 6 分组同步前端 | 已真实通过（本地仓库后端与组件范围） | Windows 分组卡和 Web 地址簿调用两条 POST，空读、保序和 409 冲突在本地仓库后端与 Flutter 模型测试通过。没有两台真机同账号截图 |
@@ -70,7 +70,7 @@
 | --- | --- | --- |
 | 1 目录、分组、设备 | 已实现签名目录、分组冲突及管理员页面，兼容旧只读列表。Lux 报告已上线。公开目录验签、分组本地双账号和未登记设备状态均有专项证据 | 缺管理员真实回执字段核对、定制 hbbs 强制冻结和两台授权真机。公开目录当前仅下发 QClaw |
 | 2 Web 远控 | 已实现独立 `/remote/` 页面壳、Lux 一次性票据/WSS 会话编排、WebRTC 路由、H.264 优先 WebCodecs、键鼠和文件组件。`node --test web/remote/test/*.mjs` 17/17 | 仅组件专项。WSS 中继代码已按契约接入，但缺 Lux 网关注入、protobuf 编解码互通、真实授权首帧、直连/中转数据平面实测、帧率/延迟/码率、移动端和连续真机截图 |
-| 3 贡献节点 | 客户端组件已推进到开关、限制、时段和状态轮询 | Lux 接口未联调，真实节点和积分账本仍未验收 |
+| 3 贡献节点 | 客户端组件与本地隔离状态机已推进 | 本地接口仅用于回归 starting/online/stopped 和 409 门禁。Lux 接口未联调，真实节点、双向计量、积分账本和 A/B/C 真机验收仍缺 |
 | 4 邀请码 | Web 账户/管理员页面和本地后端专项已存在 | 延迟奖励、邀请树、分成和真机截图缺失 |
 | 5 管理员页面 | 用户、设备、目录和邀请码页面已存在 | Lux 管理接口真实回执与 hbbs 强制结果缺失 |
 | 6 体验与安全 | 现有多屏、音频、隐私、审计、崩溃、更新和账号安全路径保留 | 各项真机截图与服务端回执缺失 |
