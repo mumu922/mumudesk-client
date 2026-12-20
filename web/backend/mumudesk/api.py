@@ -1315,23 +1315,21 @@ class Api:
                     "applied_at": db.now_ts(), "hbbs_enforced": False,
                 })
             if action == "disconnect":
-                new_revision = revision + 1
-                conn.execute(
-                    "UPDATE devices SET last_seen = NULL, conns = 0, revision = ?, updated_at = ?"
-                    " WHERE device_ref = ?",
-                    (new_revision, db.now_ts(), device_ref),
-                )
                 self._record_device_event(
                     conn, device_ref, action, device_id=row["id"], source_ip=row["source_ip"],
-                    result="local_sessions_cleared",
+                    result="queued;id_server_not_connected",
                 )
                 conn.commit()
+                # This local console has no live ID-server/session control
+                # channel. Do not clear last_seen or claim that any session
+                # ended. The UI must keep the state pending/unknown until an
+                # applied service receipt is returned.
                 return json_response({
                     "device_ref": device_ref, "action": action, "request_id": request_id,
-                    "state": "applied", "revision": new_revision,
-                    "applied_at": db.now_ts(), "sessions_ended": True,
-                    "hbbs_enforced": False,
-                })
+                    "state": "queued", "revision": revision,
+                    "sessions_ended": None, "hbbs_enforced": False,
+                    "result": "id_server_not_connected",
+                }, 202)
             # Unbinding requires the ID server to remove the account association. Keep the
             # local row unchanged and report a queued operation until that service exists.
             return json_response({

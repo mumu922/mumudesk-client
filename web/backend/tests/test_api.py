@@ -679,10 +679,10 @@ class ApiFlowTest(unittest.TestCase):
         status, reply, _ = self.srv.call(
             "POST", f"/api/admin/devices/{row['device_ref']}/actions", disconnect, admin
         )
-        self.assertEqual(status, 200)
-        self.assertTrue(reply["sessions_ended"])
+        self.assertEqual(status, 202)
+        self.assertIsNone(reply["sessions_ended"])
         status, data, _ = self.srv.call("GET", "/api/admin/devices", token=admin)
-        self.assertFalse(next(item for item in data["devices"] if item["device_ref"] == row["device_ref"])["online"])
+        self.assertTrue(next(item for item in data["devices"] if item["device_ref"] == row["device_ref"])["online"])
 
         queued = {"action": "unbind", "revision": reply["revision"],
                   "reason": "隔离测试解绑", "request_id": "test-unbind-1"}
