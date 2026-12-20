@@ -260,3 +260,26 @@ test('closes the Lux session with an idempotent DELETE after usage reporting', a
   assert.deepEqual(close, { path: '/api/web/sessions/close-1', method: 'DELETE', body: null });
 });
 
+test('reports real Web usage seconds only after a decoded first frame', async () => {
+  const requests = [];
+  const fetchImpl = async (path, options) => {
+    requests.push({ path, method: options.method, body: options.body ? JSON.parse(options.body) : null });
+    if (path === '/api/account/usage-heartbeat') return { ok: true, status: 200, text: async () => '{}' };
+    if (options.method === 'DELETE') return { ok: true, status: 204, text: async () => '' };
+    if (path === '/api/relay/authorize') return { ok: true, status: 200, text: async () => JSON.stringify({ direct_only: true }) };
+    return { ok: true, status: 201, text: async () => JSON.stringify({ session_id: 'usage-1', signal_ticket: 'once', signal_url: 'wss://desk.example/signal' }) };
+  };
+  const session = new WebRemoteSession({
+    deviceId: 'peer-usage', token: 'token', fetchImpl,
+    encodeMessage: () => Uint8Array.of(1), decodeMessage: () => ({}),
+  });
+  await session.start({});
+  session._startedAt = (performance.now?.() || Date.now()) - 2500;
+  session._firstFrame = true;
+  session.close();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const usage = requests.find((request) => request.path === '/api/account/usage-heartbeat');
+  assert.equal(usage.body.session_id, 'usage-1');
+  assert.ok(usage.body.active_seconds >= 1);
+});
+

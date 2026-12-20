@@ -15,6 +15,7 @@ import { attachInput } from './input.js';
 const DEFAULT_TICKET_PATH = '/api/web/sessions';
 const DEFAULT_RELAY_AUTH_PATH = '/api/relay/authorize';
 const DEFAULT_USAGE_PATH = '/api/relay/sessions';
+const DEFAULT_ACCOUNT_USAGE_PATH = '/api/account/usage-heartbeat';
 const TICKET_TIMEOUT_MS = 15000;
 
 async function jsonFetch(path, body, { fetchImpl = globalThis.fetch, token = '', timeout = TICKET_TIMEOUT_MS, requireSession = true } = {}) {
@@ -141,6 +142,7 @@ export class WebRemoteSession {
     ticketPath = DEFAULT_TICKET_PATH,
     relayAuthorizePath = DEFAULT_RELAY_AUTH_PATH,
     usagePath = DEFAULT_USAGE_PATH,
+    accountUsagePath = DEFAULT_ACCOUNT_USAGE_PATH,
     loginMethod = 'request-approval',
     requestedCaps = [],
     clientCodecs = [],
@@ -164,6 +166,7 @@ export class WebRemoteSession {
     this.ticketPath = ticketPath;
     this.relayAuthorizePath = relayAuthorizePath;
     this.usagePath = usagePath;
+    this.accountUsagePath = accountUsagePath;
     this.loginMethod = loginMethod;
     this.requestedCaps = requestedCaps;
     this.clientCodecs = clientCodecs;
@@ -474,11 +477,35 @@ export class WebRemoteSession {
     } finally { clearTimeout(timer); }
   }
 
+  async _reportAccountUsage() {
+    if (!this._firstFrame || !this.ticket?.session_id || typeof this.fetchImpl !== 'function') return;
+    const started = Number(this._startedAt);
+    const elapsedMs = Number.isFinite(started) && started > 0
+      ? Math.max(1, (performance.now?.() || Date.now()) - started)
+      : 0;
+    const activeSeconds = Math.max(1, Math.floor(elapsedMs / 1000));
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), TICKET_TIMEOUT_MS);
+      try {
+        const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+        if (this.token) headers.Authorization = `Bearer ${this.token}`;
+        const response = await this.fetchImpl(this.accountUsagePath, {
+          method: 'POST', headers,
+          body: JSON.stringify({ session_id: this.ticket.session_id, active_seconds: activeSeconds, observed_at: Math.floor(Date.now() / 1000) }),
+          signal: controller.signal,
+        });
+        if (!response?.ok) this.onNotice(`使用时长回执未确认（HTTP ${response?.status ?? '未知'}）`);
+      } finally { clearTimeout(timer); }
+    } catch (error) { this.onNotice(`使用时长回执未确认：${error?.message || error}`); }
+  }
+
   fail(reason) { if (!this._closed) { this.setState('failed', reason); this.onNotice(reason); this.close(); } }
 
   close() {
     if (this._closed) return;
     void this._reportUsage();
+    void this._reportAccountUsage();
     void this._closeGatewaySession();
     this._closed = true;
     this.input?.dispose?.();
