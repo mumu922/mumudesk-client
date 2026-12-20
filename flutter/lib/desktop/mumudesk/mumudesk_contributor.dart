@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart' show bind, showToast;
@@ -440,6 +441,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
   Future<Map<String, dynamic>> _probe() async {
     final raw = _endpoint.text.trim();
     if (raw.isEmpty) {
+      if (_isolated) return _loopbackProbe();
       throw const FormatException('未收到服务端 endpoint，不能开始自测');
     }
     final uri = Uri.parse(raw.contains('://') ? raw : 'tcp://$raw');
@@ -457,6 +459,46 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
       'measured_kbps': null,
       'probe_scope': (host == '127.0.0.1' || host == '::1' || host == 'localhost') ? 'loopback' : 'real',
     };
+  }
+
+  Future<Map<String, dynamic>> _loopbackProbe() async {
+    final payload = Uint8List(64 * 1024);
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final received = Completer<int>();
+    unawaited(() async {
+      try {
+        final peer = await server.first;
+        var count = 0;
+        await for (final chunk in peer) {
+          count += chunk.length;
+          if (count >= payload.length) {
+            if (!received.isCompleted) received.complete(count);
+            await peer.close();
+            break;
+          }
+        }
+      } catch (error) {
+        if (!received.isCompleted) received.completeError(error);
+      }
+    }());
+    final started = DateTime.now().microsecondsSinceEpoch;
+    final client = await Socket.connect(InternetAddress.loopbackIPv4, server.port,
+        timeout: const Duration(seconds: 3));
+    try {
+      client.add(payload);
+      await client.flush();
+      final count = await received.future.timeout(const Duration(seconds: 3));
+      final elapsed = (DateTime.now().microsecondsSinceEpoch - started) / 1000.0;
+      final seconds = elapsed / 1000.0;
+      return {
+        'rtt_ms': double.parse(elapsed.toStringAsFixed(2)),
+        'measured_kbps': double.parse((count * 8.0 / seconds / 1000.0).toStringAsFixed(2)),
+        'probe_scope': 'loopback',
+      };
+    } finally {
+      await client.close();
+      await server.close();
+    }
   }
 
   String _statusLabel() => switch (_effective) {
