@@ -73,7 +73,11 @@ jobs:
         run: |
           $root = 'C:\vcpkg'
           if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force }
-          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git $root
+          # Versioned ports such as amd-amf and ffnvcodec are checked out from
+          # historical trees. A partial shallow clone makes vcpkg perform an
+          # implicit promisor fetch during install, which is fragile on the
+          # hosted runner. Keep the registry objects locally instead.
+          git clone --no-tags https://github.com/microsoft/vcpkg.git $root
           git -C $root checkout 9e593bb18ea69cc5095e012465dcd675a822ed0d
           Push-Location $root
           & .\bootstrap-vcpkg.bat -disableMetrics
