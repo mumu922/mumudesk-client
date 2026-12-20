@@ -683,6 +683,10 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(reply["state"], "applied")
         self.assertFalse(reply["hbbs_enforced"])
         self.assertGreater(reply["revision"], row["revision"])
+        legacy_status, _, _ = self.srv.call(
+            "POST", f"/api/admin/devices/{row['device_ref']}/actions", action, admin
+        )
+        self.assertEqual(legacy_status, 404)
 
         status, data, _ = self.srv.call("GET", "/api/admin/devices", token=admin)
         frozen = next(item for item in data["devices"] if item["device_ref"] == row["device_ref"])
