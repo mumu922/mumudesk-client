@@ -106,10 +106,10 @@ jobs:
       - name: Compile Flutter Windows Debug application
         shell: pwsh
         run: |
-          Push-Location $env:MUMUDESK_SOURCE
+          Push-Location (Join-Path $env:MUMUDESK_SOURCE 'flutter')
           flutter build windows --debug
           if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows compile failed' }
-          $exe = Get-ChildItem flutter\build\windows\x64\runner\Debug -Filter MuMuDesk.exe -Recurse | Select-Object -First 1
+          $exe = Get-ChildItem build\windows\x64\runner\Debug -Filter MuMuDesk.exe -Recurse | Select-Object -First 1
           if (!$exe) { throw 'MuMuDesk.exe was not produced' }
           "Flutter Windows Debug output: $($exe.FullName)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           Pop-Location
