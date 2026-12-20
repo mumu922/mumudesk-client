@@ -24,6 +24,7 @@
 | 被控断开状态 | **已真实通过（本机 CM 状态专项范围）**。只有完成身份认证的连接计入被控数，服务断开后显示断开或状态未知，不继续显示旧的正在被控。 | `src/ipc.rs`、`src/tray.rs`、`mumudesk_cm_disconnect_test.dart` |
 | 游戏设置错误 | **已真实通过（本机错误映射专项范围）**。会话关闭或重连时不再直接显示 `Bad state`，改为会话已关闭或正在重连。策略错误仍保留原始错误。 | `mumudesk_game_feedback_test.dart`，4/4 |
 | Flutter 针对性测试 | **已真实通过（本机 Flutter 测试范围）**。游戏、设置、贡献节点、账号心跳和被控断开共 17 项通过。 | `flutter test` 输出，17 passed |
+| Web 组件测试 | **已真实通过（本机 JavaScript 组件范围）**。剪贴板、文件、键鼠、WebRTC/WSS、身份链、H.264、会话重试和 zstd 共 48 项通过。测试使用 Node 的 `--test-force-exit` 结束测试进程，避免测试替身留下的定时器阻塞退出。 | `node --test --test-force-exit --test-timeout=5000 test/*.test.mjs`，48 passed |
 | 后端与管理员接口回归 | **已真实通过（本机隔离接口范围）**。后端 22/22，管理员设备动作 3/3。 | `python -B -m unittest discover -s web/backend/tests -v`，`node --test web/tests/admin-directory.test.mjs` |
 
 ## 未通过
