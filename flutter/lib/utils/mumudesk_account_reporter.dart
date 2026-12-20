@@ -15,6 +15,7 @@ class MuMuDeskAccountReporter {
   bool _inFlight = false;
   String? _lastSysinfoId;
   DateTime? _retrySysinfoAfter;
+  String? _lastWebInvitationSession;
 
   MuMuDeskAccountReporter(this.onUnauthorized);
 
@@ -30,6 +31,7 @@ class MuMuDeskAccountReporter {
     _timer = null;
     _lastSysinfoId = null;
     _retrySysinfoAfter = null;
+    _lastWebInvitationSession = null;
   }
 
   bool _isCurrent(String token) =>
@@ -111,6 +113,8 @@ class MuMuDeskAccountReporter {
         final body = jsonDecode(decode_http_response(response));
         if (body is! Map || body['error'] != null) {
           debugPrint('MuMuDesk heartbeat: 服务器未确认心跳');
+        } else {
+          await _deliverWebInvitation(body, id);
         }
       }
     } catch (error) {
@@ -121,5 +125,22 @@ class MuMuDeskAccountReporter {
         _timer = Timer(const Duration(seconds: 15), () => unawaited(_report()));
       }
     }
+  }
+
+  Future<void> _deliverWebInvitation(dynamic body, String id) async {
+    if (body is! Map) return;
+    final raw = body['web_invitation'];
+    if (raw is! Map) return;
+    final invitation = Map<String, dynamic>.from(raw);
+    if (invitation['peer_id'] != id) return;
+    final session = invitation['session_id'];
+    if (session is! String || session.isEmpty || session == _lastWebInvitationSession) {
+      return;
+    }
+    // Keep the one-shot session from being delivered again on every heartbeat
+    // after the IPC handoff returns. The service performs the final validation.
+    await bind.mainSetCommon(
+        key: 'mumudesk-web-invitation', value: jsonEncode(invitation));
+    _lastWebInvitationSession = session;
   }
 }

@@ -112,6 +112,19 @@ lazy_static::lazy_static! {
     // Now we use this [`CLIENT_SERVER`] to do following operations:
     // - record local audio, and send to remote
     pub static ref CLIENT_SERVER: ServerPtr = new();
+    /// The host server created by the rendezvous mediator.  The Windows GUI
+    /// process delivers authenticated Web invitations over IPC, so the IPC
+    /// handler needs the same connection manager instead of the local client
+    /// service server above.
+    pub static ref HOST_SERVER: RwLock<Option<ServerPtr>> = RwLock::new(None);
+}
+
+pub fn set_host_server(server: ServerPtr) {
+    *HOST_SERVER.write().unwrap() = Some(server);
+}
+
+pub fn host_server() -> Option<ServerPtr> {
+    HOST_SERVER.read().unwrap().clone()
 }
 
 pub struct Server {

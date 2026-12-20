@@ -1046,6 +1046,30 @@ async fn handle(data: Data, stream: &mut Connection) {
                 allow_err!(stream.send(&Data::Config((name, value))).await);
             }
             Some(value) => {
+                #[cfg(all(windows, feature = "flutter"))]
+                if name == "mumudesk-web-invitation" && crate::mumudesk::is_windows_client() {
+                    let Some(server) = crate::server::host_server() else {
+                        log::warn!("Rejected Web invitation: host server is not ready");
+                        return;
+                    };
+                    let invitation = match serde_json::from_str::<
+                        crate::mumudesk::web_agent::Invitation,
+                    >(&value)
+                    {
+                        Ok(invitation) => invitation,
+                        Err(err) => {
+                            log::warn!("Rejected malformed Web invitation: {err}");
+                            return;
+                        }
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = crate::mumudesk::web_agent::accept(server, invitation).await
+                        {
+                            log::warn!("Web invitation session failed: {err}");
+                        }
+                    });
+                    return;
+                }
                 let mut updated = true;
                 if name == "id" {
                     // An empty id would wipe the local id and unconfirm the key (cf. #15626).

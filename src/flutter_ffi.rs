@@ -2954,6 +2954,13 @@ pub fn main_set_common(_key: String, _value: String) {
         crate::mumudesk::history::clear(&_value);
         return;
     }
+    #[cfg(windows)]
+    if _key == "mumudesk-web-invitation" && crate::mumudesk::is_windows_client() {
+        if let Err(err) = crate::ipc::set_config(&_key, _value) {
+            log::warn!("Failed to deliver Web invitation to the host service: {err}");
+        }
+        return;
+    }
     #[cfg(target_os = "windows")]
     if _key == "install-printer" && crate::platform::is_win_10_or_greater() {
         std::thread::spawn(move || {

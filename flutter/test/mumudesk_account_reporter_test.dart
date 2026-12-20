@@ -16,6 +16,7 @@ class _Binding extends Fake implements RustdeskImpl {
   int sysinfoStatus = 200;
   int heartbeatStatus = 200;
   Completer<void>? pendingSysinfo;
+  final invitations = <Map<String, dynamic>>[];
 
   @override
   String mainGetLocalOption({required String key, dynamic hint}) {
@@ -42,6 +43,14 @@ class _Binding extends Fake implements RustdeskImpl {
   Future<String> mainGetCommon({required String key, dynamic hint}) async {
     expectSync(key, 'mumudesk-account-sysinfo');
     return '{"hostname":"test-device","os":"Windows"}';
+  }
+
+  @override
+  Future<void> mainSetCommon(
+      {required String key, required String value, dynamic hint}) async {
+    if (key == 'mumudesk-web-invitation') {
+      invitations.add(jsonDecode(value) as Map<String, dynamic>);
+    }
   }
 
   @override
@@ -170,6 +179,26 @@ void main() {
     expect(unauthorized, 1);
     await tester.pump(const Duration(seconds: 15));
     expect(binding.requests, hasLength(3));
+  }, skip: !isWindows);
+
+  testWidgets('delivers each authenticated Web invitation once', (tester) async {
+    binding.heartbeatBody = jsonEncode({
+      'web_invitation': {
+        'session_id': 'web-1',
+        'peer_id': 'MuMu01',
+        'peer_addr': '198.51.100.20:443',
+        'signal_ticket': 'signal-once',
+        'relay_ticket': 'relay-once',
+        'direct_only': false,
+      },
+    });
+    reporter.start();
+    await tester.pump();
+    expect(binding.invitations, hasLength(1));
+    await tester.pump(const Duration(seconds: 15));
+    expect(binding.invitations, hasLength(1));
+    expect(binding.invitations.single['session_id'], 'web-1');
+    reporter.stop();
   }, skip: !isWindows);
 
   testWidgets('HTTP 401 stops reports and clears account through its callback',
