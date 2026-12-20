@@ -2,6 +2,8 @@
 
 本记录保留推送前 29 条告警的逐条路径。GitHub 在本轮重扫后当前真实开放 0 条。A 组和可升级链已由扫描关闭的编号不再写成“待处理”，但仍保留历史尝试与证据。Cargo 锁解析不能单独作为修复证据，最终以扫描和 Windows 编译为准。
 
+本机补齐 LLVM 23.1.7、vcpkg x64-windows-static（opus、libvpx、libyuv、aom）及 Rust 1.89 rustfmt 后，`cargo check --lib --no-default-features` 成功。该命令覆盖根锁中的 users/glib fork 和 B/C 依赖解析，但没有生成 Flutter bridge，因此不能替代完整 Flutter Windows 构建。`cargo check --lib --features flutter` 的实际失败是仓库缺失 `src/bridge_generated.rs`，并伴随 FRB `EventToUI: IntoIntoDart` 绑定错误。目录两个 Rust 单元测试均单独通过，整组测试另有一个与本轮无关的 Windows 临时目录权限清理失败。以下“待编译”均指完整 Flutter/发布构建证据仍缺，不表示扫描告警仍开放。
+
 | 编号 | 依赖与文件 | 已尝试路径 | 当前结论与卡点 |
 | ---: | --- | --- | --- |
 | #7 | `time 0.1.45`，根 `Cargo.lock` | 移除仅由 macOS `fruitbasket` 引入的旧链，Carbon 常量改为本地 `GURL` | 候选锁已移除。需要 Rust 1.89 Windows 编译和 macOS 条件编译检查 |

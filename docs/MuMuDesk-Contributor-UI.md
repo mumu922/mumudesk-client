@@ -1,6 +1,6 @@
 # MuMuDesk 贡献节点与积分 UI 设计交接
 
-状态：接口契约仍待 Lux 真机联调。Windows 设置页已实现 `MuMuContributorCard`，实际调用 `/api/contributor/me`、`/api/contributor/self-test`，缺接口时显示“状态未知”并禁用写入。任何本地演示仍必须显示“本地模拟 · 未连接真实服务”。
+状态：接口契约仍待 Lux 真机联调。Windows 设置页已实现 `MuMuContributorCard`，调用 `/api/contributor/me`、`/api/contributor/self-test`，提供开关、上行/流量/CPU 限制、可用时段编辑和 30 秒状态轮询。缺接口时显示“状态未知”并禁用写入。任何本地演示仍必须显示“本地模拟 · 未连接真实服务”。
 
 ## 现有插入点
 

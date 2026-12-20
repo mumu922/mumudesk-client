@@ -225,6 +225,7 @@ exclude = ["vdi/host"]
 # This allows building and running on systems without libxdo installed (e.g., Wayland-only)
 [patch.crates-io]
 users = { path = "libs/users_fork" }
+glib = { path = "libs/glib_fork" }
 # Only the library APIs are used by our git build dependencies. Keep the exact
 # upstream releases without bindgen's CLI/logger or shadow-rs's libgit2 backend.
 bindgen = { path = "libs/build-deps/bindgen" }
@@ -309,4 +310,3 @@ debug = 1
 # enum check aborts on them (release builds never had the check).
 [profile.dev.package.sciter-rs]
 debug-assertions = false
-glib = { path = "libs/glib_fork" }

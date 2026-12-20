@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -36,6 +37,10 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
   int? _monthPoints;
   int? _activeUsers;
   DateTime? _heartbeat;
+  Timer? _statusTimer;
+  Set<int> _weekdays = {1, 2, 3, 4, 5};
+  TimeOfDay _startTime = const TimeOfDay(hour: 9, minute: 0);
+  TimeOfDay _endTime = const TimeOfDay(hour: 22, minute: 0);
   late final TextEditingController _upload;
   late final TextEditingController _monthly;
   late final TextEditingController _cpu;
@@ -61,10 +66,16 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
             ? '0'
             : bind.mainGetLocalOption(key: _cpuKey));
     unawaited(_refresh());
+    // The service owns the heartbeat. Poll its signed status so a missed
+    // heartbeat or directory removal is visible to the user.
+    _statusTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!_busy) unawaited(_refresh());
+    });
   }
 
   @override
   void dispose() {
+    _statusTimer?.cancel();
     _upload.dispose();
     _monthly.dispose();
     _cpu.dispose();
@@ -121,6 +132,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         _todayPoints = body['today_points'] is int ? body['today_points'] as int : null;
         _monthPoints = body['month_points'] is int ? body['month_points'] as int : null;
         _activeUsers = body['active_users'] is int ? body['active_users'] as int : null;
+        _readSchedule(body['schedule']);
         final heartbeat = body['last_heartbeat_at'];
         _heartbeat = heartbeat is int
             ? DateTime.fromMillisecondsSinceEpoch(heartbeat * 1000)
@@ -147,6 +159,112 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
     return value;
   }
 
+  String _time(TimeOfDay value) =>
+      '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
+
+  String get _scheduleLabel {
+    if (_weekdays.length == 7) return '每天 ${_time(_startTime)}–${_time(_endTime)}';
+    if (_weekdays.length == 5 && _weekdays.containsAll({1, 2, 3, 4, 5})) {
+      return '工作日 ${_time(_startTime)}–${_time(_endTime)}';
+    }
+    const labels = ['一', '二', '三', '四', '五', '六', '日'];
+    final days = _weekdays.toList()..sort();
+    return '${days.map((d) => labels[d - 1]).join('、')} ${_time(_startTime)}–${_time(_endTime)}';
+  }
+
+  Map<String, dynamic> get _schedule => {
+        'timezone': 'Asia/Shanghai',
+        'windows': [
+          {
+            'weekdays': (_weekdays.toList()..sort()),
+            'start': _time(_startTime),
+            'end': _time(_endTime),
+          }
+        ],
+      };
+
+  void _readSchedule(dynamic value) {
+    if (value is! Map) return;
+    final windows = value['windows'];
+    if (windows is! List || windows.isEmpty || windows.first is! Map) return;
+    final window = Map<String, dynamic>.from(windows.first as Map);
+    final days = (window['weekdays'] as List?)
+        ?.whereType<num>()
+        .map((v) => v.toInt())
+        .where((v) => v >= 1 && v <= 7)
+        .toSet();
+    TimeOfDay parse(dynamic raw, TimeOfDay fallback) {
+      final parts = raw?.toString().split(':') ?? const <String>[];
+      if (parts.length != 2) return fallback;
+      final hour = int.tryParse(parts[0]);
+      final minute = int.tryParse(parts[1]);
+      if (hour == null || minute == null || hour > 23 || minute > 59) return fallback;
+      return TimeOfDay(hour: hour, minute: minute);
+    }
+    if (days != null && days.isNotEmpty) _weekdays = days;
+    _startTime = parse(window['start'], _startTime);
+    _endTime = parse(window['end'], _endTime);
+  }
+
+  Future<void> _editSchedule() async {
+    if (!_canEdit) return;
+    final days = Set<int>.from(_weekdays);
+    var start = _startTime;
+    var end = _endTime;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('可用时段'),
+          content: SizedBox(
+            width: 360,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Wrap(spacing: 4, children: [
+                for (var day = 1; day <= 7; day++)
+                  FilterChip(
+                    label: Text(['一', '二', '三', '四', '五', '六', '日'][day - 1]),
+                    selected: days.contains(day),
+                    onSelected: (on) => setDialogState(() => on ? days.add(day) : days.remove(day)),
+                  ),
+              ]),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(child: OutlinedButton.icon(
+                  icon: const Icon(Icons.schedule, size: 16),
+                  label: Text('开始 ${_time(start)}'),
+                  onPressed: () async {
+                    final picked = await showTimePicker(context: context, initialTime: start);
+                    if (picked != null) setDialogState(() => start = picked);
+                  },
+                )),
+                const SizedBox(width: 8),
+                Expanded(child: OutlinedButton.icon(
+                  icon: const Icon(Icons.schedule, size: 16),
+                  label: Text('结束 ${_time(end)}'),
+                  onPressed: () async {
+                    final picked = await showTimePicker(context: context, initialTime: end);
+                    if (picked != null) setDialogState(() => end = picked);
+                  },
+                )),
+              ]),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+            FilledButton(onPressed: days.isEmpty ? null : () => Navigator.pop(context, true), child: const Text('应用')),
+          ],
+        ),
+      ),
+    );
+    if (accepted == true && mounted) {
+      setState(() {
+        _weekdays = days;
+        _startTime = start;
+        _endTime = end;
+      });
+    }
+  }
+
   Future<void> _save({required bool enabled}) async {
     if (!_canEdit) {
       showToast(_loggedIn ? '贡献接口未连接，当前状态未知' : '请先登录账号');
@@ -165,6 +283,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
             'upload_limit_mbps': upload,
             'monthly_limit_bytes': monthly,
             'cpu_limit_percent': cpu,
+            'schedule': _schedule,
             'revision': _revision,
             'request_id': 'desktop-${DateTime.now().microsecondsSinceEpoch}',
           }));
@@ -255,6 +374,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         _limitRow('上行带宽上限（Mbps，0=服务端上限）', _upload),
         _limitRow('每月流量上限（字节，0=服务端上限）', _monthly),
         _limitRow('CPU 上限（百分比，0=服务端上限）', _cpu),
+        _scheduleRow(),
         const SizedBox(height: 8),
         Wrap(spacing: 8, children: [
           OutlinedButton.icon(onPressed: _canEdit ? _selfTest : null, icon: const Icon(Icons.speed_rounded, size: 16), label: const Text('开始自测')),
@@ -271,6 +391,16 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         child: Row(children: [
           Expanded(child: Text(label, style: muMuText(fontSize: 12.5))),
           SizedBox(width: 130, child: TextField(controller: controller, enabled: _live && !_busy, keyboardType: TextInputType.number, decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()))),
+        ]),
+      );
+
+  Widget _scheduleRow() => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          Expanded(child: Text('可用时段（北京时间）', style: muMuText(fontSize: 12.5))),
+          Text(_scheduleLabel, style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
+          const SizedBox(width: 8),
+          OutlinedButton(onPressed: _canEdit ? _editSchedule : null, child: const Text('设置')),
         ]),
       );
 }

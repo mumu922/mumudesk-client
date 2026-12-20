@@ -1,6 +1,6 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 UTC 00:16。远端 `main` 基线为 `8655f3f418479c1fe606a3624791da7c6d3b006b`，本轮工作树在其上追加依赖 fork、构建验证和交接修订，尚未推送。**统一真机验收未完成，未发布正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。
+更新于 2026-12-20 UTC 00:55。远端 `main` 基线为 `3802e64fc`，本轮工作树在其上追加 Cargo patch、依赖构建验证和交接修订，尚未推送。**统一真机验收未完成，未发布正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。
 
 **给 Lux**　[第 1 项 · 服务器目录与分组同步](#服务器目录与分组同步)　[第 2 项 · Web 远控选型](#web-远控选型)　[四项确认单](#lux-确认单)
 
@@ -20,10 +20,19 @@
 | 1A 目录更新与实际路线 | 未通过 | 带 ETag 的条件请求实得 200，每次签发时间、签名和 ETag 均改变。未取得 304，未实测加机后 300 秒自动出现和切入指定节点。需 Lux 配可变测试目录和两台真机 |
 | 1B 分组 | 已真实通过（本地仓库后端、Chrome、两次独立登录） | 测试 A 空读 v0，B 抢先写 v4，A 过时写 HTTP 409，保留草稿并确认重试，B 回读 v5 仍含两方分组与原设备。公网无令牌只读 401。生产双机同步未验 |
 | 1C 设备管理 | 未通过 | 公网只对一次性未登记 ID 读到 unknown 且 hbbs_enforced=false。冻结、封禁、操作回执及管理页仅模拟。Lux 说明定制 hbbs 尚未切换，不能宣称已强制 |
-| 自动验证与依赖 A | 已真实通过（Win11 原生库编译、同机合成协议专项） | 第 1 项和 A 组同批受测。两条本地协议路径读回合成帧、消息与文件，Web 后端回归 17 项、浏览器组件 15 项。无真人桌面、真实中转或系统输入。GitHub API 于 2026-12-20 UTC 回读 `state=open` 为 0 条。推送前 29 条均已由扫描关闭，未使用 dismiss 或 ignore。glib 0.18.5 的同版本安全修复 fork 已进入主分支，但 Windows 编译证据仍缺，不能把扫描清零写成构建通过 |
+| 自动验证与依赖 A | 已真实通过（Windows no-default Rust 库编译与协议专项） | 本机 Rust 1.89 + LLVM 23.1.7 + vcpkg x64-windows-static 下 `cargo check --lib --no-default-features` 成功，生成 69 条既有警告。Web 后端回归 17 项、浏览器组件 15 项。`cargo check --features flutter` 未通过，根因是仓库未生成 `src/bridge_generated.rs` 且当前 FRB 绑定缺失，不能写成 Flutter 构建通过。无真人桌面、真实中转或系统输入。GitHub API 于 2026-12-20 UTC 回读 `state=open` 为 0 条。推送前 29 条均已由扫描关闭，未使用 dismiss 或 ignore。glib 0.18.5 的同版本安全修复 fork 已进入主分支，但 Flutter 生成桥和完整发布构建仍缺 |
 | 2 Web 远控 | 未通过（本地模块专项完成） | `web/remote` 已有 WSS/WebRTC、视频、输入、文件和页面壳，Node 组件测试 15/15 通过。没有 Lux 网关票据、协议互通、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
-| 3 贡献节点与积分 | 未通过（接口与 UI 契约草案） | `docs/MuMuDesk-Contributor-API.md` 和 `docs/MuMuDesk-Contributor-UI.md` 已交 Lux，定义配置、注册、30 秒心跳、两分钟摘除、双向取小计量、积分账本与 202/409/unknown 状态。Windows 设置页已加入 `MuMuContributorCard`，只在 Lux 回执为 live 时允许保存和自测，未知/接口未部署不显示在线或积分。真实节点、扣分入账和 A/B/C 验收尚未实施 |
-| 4–6 | 未通过 | 仅保留接口和数据结构草案，未实施或验收。后端归 Lux |
+| 3 贡献节点与积分 | 未通过（客户端组件专项） | `docs/MuMuDesk-Contributor-API.md` 和 `docs/MuMuDesk-Contributor-UI.md` 已交 Lux，定义配置、注册、30 秒心跳、两分钟摘除、双向取小计量、积分账本与 202/409/unknown 状态。Windows 设置页 `MuMuContributorCard` 已有开关、上行/流量/CPU 限制、可用时段、30 秒状态轮询和服务端回执门禁，未知/接口未部署不显示在线或积分。真实节点、扣分入账和 A/B/C 验收尚未实施 |
+| 4 邀请码 | 未通过（页面与本地后端专项） | Web 账户页和管理员邀请码页已实现，仓库后端 17 项回归覆盖生成、停用和注册使用。没有 Lux 生产/隔离回执、延迟奖励、邀请树分成或真机截图，不能写成真实可用 |
+| 5 管理员页面 | 未通过（页面与本地后端专项） | 用户、设备、目录和邀请码页面已实现，管理员设备动作只在收到 `applied` 回执后才显示生效。没有 Lux 设备管理接口的真实回执、hbbs 强制结果或截图 |
+| 6 分组同步前端 | 已真实通过（本地仓库后端与组件范围） | Windows 分组卡和 Web 地址簿调用两条 POST，空读、保序和 409 冲突在本地仓库后端与 Flutter 模型测试通过。没有两台真机同账号截图 |
+| 7 多显示器 | 未通过 | 现有连接工具栏保留多屏切换路径，缺两台正常电脑逐屏截图和切换回执 |
+| 8 远程音频 | 未通过 | 现有音频请求/应答和撤权路径有 Rust/Flutter 回归，缺真机播放、禁音、撤权后无继续传输的录音或截图证据 |
+| 9 黑屏隐私 | 未通过 | 现有隐私屏开关和撤权保护已保留，缺真机黑屏、恢复、权限撤销后状态和截图 |
+| 10 连接审计 | 未通过 | 连接历史与拟定访问审计接口已有代码/契约，缺 Lux 回执、双方时长对账和被控端审计截图 |
+| 11 崩溃日志上传 | 未通过 | 客户端保留脱敏预览后上传入口，缺用户确认、脱敏包哈希、`report_id` 回执和隔离服务截图 |
+| 12 更新通道 | 未通过（本机更新专项） | Release stable/beta 选择与下载校验代码存在，本机只完成临时签名差量检查，未执行安装重启和通道切换截图 |
+| 13 账号安全 | 未通过 | 2FA、登录设备和安全事件路径已存在，缺隔离账号服务回执、撤销设备、异地提醒及两步验证真机截图 |
 
 
 ## 本轮桌面和浏览器专项证据
@@ -50,7 +59,7 @@
 - 目录签名读取器已按 Lux 的扁平响应实现。签名只覆盖 `schema/revision/config_revision/issued_at/expires_at/nodes` 的 RFC 8785 规范化 JSON，顶层额外字段和重复 JSON 键拒绝，验签后才补 IPv4 的默认 21117 端口。已安装 Rust 1.89 并尝试本机 `cargo check --locked --lib --features flutter,hwcodec,vram`。依赖 Git 仓库下载受 GitHub 间歇性连接失败影响，尚未得到通过或失败的编译结论；下一步用本机重试和 Windows Actions 取证。
 - Dependabot A 组已合入并有 Win11 Rust 1.75 库构建专项证据。B/C 候选仅在独立目录完成 Cargo 锁解析、依赖区间核对和部分在线 `cargo tree`。没有 Windows 编译结果，故未合入。当前 Dependabot 开放告警为 0 条。`users 0.11.0` 与 `glib 0.18.5` 均通过仓库内兼容 fork 进入扫描关闭状态。glib fork 保留 GTK3 版本，只移植上游 VariantStrIter 内存安全修复，不能冒充 GTK4 迁移；仍需 Windows 编译证据。
 - 推送前 29 条告警逐条处理记录见 [`docs/MuMuDesk-Dependabot-20261220-followup.md`](docs/MuMuDesk-Dependabot-20261220-followup.md)。已将 B/C 可安全解析的版本更新和 Rust 1.89 Windows 工作流放入待编译工作树，并以 `libs/users_fork` 作为维护 fork 的兼容路径。`glib 0.18.5` 仍明确保留为 GTK4 迁移卡点。扫描与 Windows 编译完成前不记为修复。
-- 本轮没有生产登录、生产中转、真实邮件、GitHub Actions 功能验收或正式打包。Windows Rust 1.89 本机重试已安装工具链并开始拉取依赖，但在 `core-foundation-rs` Git 依赖下载时因 GitHub 连接重置退出，未得到编译通过结论。推送后的 `MuMuDesk Rust compile` Actions 运行 `50559040368` 以 `startup_failure` 结束且无 job，不能当作编译证据。
+- 本轮没有生产登录、生产中转、真实邮件、GitHub Actions 功能验收或正式打包。为复现 Windows 编译，本机安装 LLVM 23.1.7 和用户目录 vcpkg，补齐 opus、libvpx、libyuv、aom。`cargo check --lib --no-default-features` 已成功，实际命令和工具链如上。带 Flutter 的检查仍因缺失生成桥失败，错误为 `E0583 src\\bridge_generated.rs` 及 `EventToUI: IntoIntoDart`，不能把它写成完整 Windows/Flutter 构建通过。之前的 `MuMuDesk Rust compile` Actions 运行 `50559040368` 以 `startup_failure` 结束且无 job，仍不能当作编译证据。
 
 ## 下一阶段交接给 Lux
 
@@ -489,3 +498,4 @@ Lux 仍需负责生产部署、所有权校验的服务端版本和真实异网�
 | AOM `debug/lib/pkgconfig/aom.pc` | aom/portfile.cmake 64 | Debug 去除独立数学库，实际只有 -L 和 -laom，无 -lm。 |
 | FFmpeg `lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Release 去掉重复的 Cygwin -libpath。实际为规范的 Windows 路径 -libpath:C:/vcpkg/installed/x64-windows-static/lib，没有 pkgconfig/../../lib 分量。 |
 | FFmpeg `debug/lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Debug 去掉重复的调试库路径，实际为 -libpath:C:/vcpkg/installed/x64-windows-static/debug/lib，没有 pkgconfig/../../lib 分量。 |
+
