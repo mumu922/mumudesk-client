@@ -1407,6 +1407,19 @@ class _NetworkTabState extends State<_NetworkTab> {
   final _usingPublicServer = bind.mainIsUsingPublicServer();
   bool _locked = bind.mainIsInstalled();
 
+  Future<int?> _readContributorActiveCount(String nodeId) async {
+    if (nodeId.isEmpty) return null;
+    try {
+      final raw = await bind.mainGetConnectStatus();
+      final value = jsonDecode(raw);
+      if (value is! Map || value['video_conn_count'] is! num) return null;
+      final count = (value['video_conn_count'] as num).toInt();
+      return count >= 0 ? count : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _unlock() async {
     void unlocked() {
       if (mounted) setState(() => _locked = false);
@@ -1469,7 +1482,7 @@ class _NetworkTabState extends State<_NetworkTab> {
       child: _tabBody(context, [
         if (isWindows && appName == 'MuMuDesk') ...[
           MuMuDirectoryCard(gFFI.serverModel.relayDirectory),
-          const MuMuContributorCard(),
+          MuMuContributorCard(readActiveCount: _readContributorActiveCount),
         ],
         if (!bind.isIncomingOnly())
           MuMuSettingsCard(
