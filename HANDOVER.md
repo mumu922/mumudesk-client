@@ -60,6 +60,7 @@
 - Dependabot A 组已合入并有 Win11 Rust 1.75 库构建专项证据。B/C 候选仅在独立目录完成 Cargo 锁解析、依赖区间核对和部分在线 `cargo tree`。没有 Windows 编译结果，故未合入。当前 Dependabot 开放告警为 0 条。`users 0.11.0` 与 `glib 0.18.5` 均通过仓库内兼容 fork 进入扫描关闭状态。glib fork 保留 GTK3 版本，只移植上游 VariantStrIter 内存安全修复，不能冒充 GTK4 迁移；仍需 Windows 编译证据。
 - 推送前 29 条告警逐条处理记录见 [`docs/MuMuDesk-Dependabot-20261220-followup.md`](docs/MuMuDesk-Dependabot-20261220-followup.md)。已将 B/C 可安全解析的版本更新和 Rust 1.89 Windows 工作流放入待编译工作树，并以 `libs/users_fork` 作为维护 fork 的兼容路径。`glib 0.18.5` 仍明确保留为 GTK4 迁移卡点。扫描与 Windows 编译完成前不记为修复。
 - 本轮没有生产登录、生产中转、真实邮件、GitHub Actions 功能验收或正式打包。为复现 Windows 编译，本机安装 LLVM 23.1.7 和用户目录 vcpkg，补齐 opus、libvpx、libyuv、aom。`cargo check --lib --no-default-features` 已成功，实际命令和工具链如上。带 Flutter 的检查仍因缺失生成桥失败，错误为 `E0583 src\\bridge_generated.rs` 及 `EventToUI: IntoIntoDart`，不能把它写成完整 Windows/Flutter 构建通过。之前的 `MuMuDesk Rust compile` Actions 运行 `50559040368` 以 `startup_failure` 结束且无 job，仍不能当作编译证据。
+- 可复核的命令输出、工具链、目录两个测试和 Web/后端组件结果见 [`docs/MuMuDesk-Windows-compile-20261220.md`](docs/MuMuDesk-Windows-compile-20261220.md)。
 
 ## 下一阶段交接给 Lux
 
