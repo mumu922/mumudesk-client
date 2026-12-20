@@ -1,13 +1,13 @@
 # Dependabot 逐条后续处理
 
-本记录保留推送前 29 条告警的逐条路径。GitHub 在本轮重扫后当前真实开放 1 条（#12，glib 0.18.5）。A 组和可升级链已由扫描关闭的编号不再写成“待处理”，但仍保留历史尝试与证据。Cargo 锁解析不能单独作为修复证据，最终以扫描和 Windows 编译为准。
+本记录保留推送前 29 条告警的逐条路径。GitHub 在本轮重扫后当前真实开放 0 条。A 组和可升级链已由扫描关闭的编号不再写成“待处理”，但仍保留历史尝试与证据。Cargo 锁解析不能单独作为修复证据，最终以扫描和 Windows 编译为准。
 
 | 编号 | 依赖与文件 | 已尝试路径 | 当前结论与卡点 |
 | ---: | --- | --- | --- |
 | #7 | `time 0.1.45`，根 `Cargo.lock` | 移除仅由 macOS `fruitbasket` 引入的旧链，Carbon 常量改为本地 `GURL` | 候选锁已移除。需要 Rust 1.89 Windows 编译和 macOS 条件编译检查 |
 | #9 | `users 0.11.0`，根 `Cargo.lock` | 核对 `uzers 0.12.2` API，直接改两个依赖会触及 hbb_common 子模块。改为 `libs/users_fork`，保留 users API 并用 crates.io patch 指向维护 fork 快照 | 已由本轮重扫关闭；仍待 Windows 编译作为构建证据 |
 | #11 | `idna 0.5.0`，根 `Cargo.lock` | 将 `url` 解析到 2.5.6，带入 `idna 1.1.0` 和 ICU 依赖 | 待 URL 调用点编译与测试 |
-| #12 | `glib 0.18.5`，根 `Cargo.lock` | 尝试 glib 0.20 失败于 GTK3 `gtk 0.18` 类型/ABI 约束。随后从 crates.io 0.18.5 建 `libs/glib_fork`，只移植上游 GHSA-wrw7-89jp-8q8g 的 `&p` → `&mut p` 修复，版本和 GTK3 API 保持不变 | 待 Windows 编译和 Dependabot 重扫。当前仍是唯一开放告警。若扫描不接受同版本 fork，保留该 fork 并把 GTK4 迁移列为后续大项，不伪造清零 |
+| #12 | `glib 0.18.5`，根 `Cargo.lock` | 尝试 glib 0.20 失败于 GTK3 `gtk 0.18` 类型/ABI 约束。随后从 crates.io 0.18.5 建 `libs/glib_fork`，只移植上游 GHSA-wrw7-89jp-8q8g 的 `&p` → `&mut p` 修复，版本和 GTK3 API 保持不变 | 本轮重扫已关闭该告警。仍待 Windows 编译作为构建证据；若后续扫描重新按版本范围报告，保留该 fork 并把 GTK4 迁移列为后续大项，不伪造构建通过 |
 | #13 | `openssl 0.10.68`，根 `Cargo.lock` | 与同包告警合并升级到 0.10.80 | 待 Rust 1.89 Windows 编译 |
 | #14 | `openssl 0.10.68`，根 `Cargo.lock` | 同上，使用 0.10.80 统一满足门槛 | 待编译与重扫 |
 | #15 | `users 0.11.0`，根 `Cargo.lock` | 与 #9 同一维护 fork 路径，保留 Linux API imports | 已由本轮重扫关闭；仍待 Windows 编译作为构建证据 |
@@ -38,5 +38,5 @@
 
 - 不使用 `dismiss`、`ignore` 或修改 Dependabot 规则来降低数量。
 - 只有 GitHub 新扫描明确关闭对应告警，且 Windows 编译通过，才把该编号记为修复。
-- 推送回执只作为扫描触发证据。GitHub API 于 2026-12-20 UTC 回读 `state=open` 为 1 条（#12 glib，中危）。其余 28 条已被扫描关闭，未使用 dismiss 或 ignore。
-- #12 当前仍开放。仓库已加入同版本兼容 fork 并移植上游安全修复，待 Windows 编译和重扫确认。若扫描仍按版本范围报告，单独建立 GTK4 迁移任务，不和 Windows 核心连接改动混合。
+- 推送回执只作为扫描触发证据。GitHub API 于 2026-12-20 UTC 回读 `state=open` 为 0 条，推送前 29 条均已被扫描关闭，未使用 dismiss 或 ignore。
+- #12 本轮重扫已关闭。仓库保留同版本兼容 fork 和上游安全修复说明，Windows 编译仍是独立证据，若后续扫描重新报告则单独建立 GTK4 迁移任务。

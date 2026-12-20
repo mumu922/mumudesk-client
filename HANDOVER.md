@@ -20,7 +20,7 @@
 | 1A 目录更新与实际路线 | 未通过 | 带 ETag 的条件请求实得 200，每次签发时间、签名和 ETag 均改变。未取得 304，未实测加机后 300 秒自动出现和切入指定节点。需 Lux 配可变测试目录和两台真机 |
 | 1B 分组 | 已真实通过（本地仓库后端、Chrome、两次独立登录） | 测试 A 空读 v0，B 抢先写 v4，A 过时写 HTTP 409，保留草稿并确认重试，B 回读 v5 仍含两方分组与原设备。公网无令牌只读 401。生产双机同步未验 |
 | 1C 设备管理 | 未通过 | 公网只对一次性未登记 ID 读到 unknown 且 hbbs_enforced=false。冻结、封禁、操作回执及管理页仅模拟。Lux 说明定制 hbbs 尚未切换，不能宣称已强制 |
-| 自动验证与依赖 A | 已真实通过（Win11 原生库编译、同机合成协议专项） | 第 1 项和 A 组同批受测。两条本地协议路径读回合成帧、消息与文件，Web 后端回归 17 项、浏览器组件 15 项。无真人桌面、真实中转或系统输入。GitHub API 于 2026-12-20 UTC 回读 `state=open` 为 1 条中危告警（#12 glib 0.18.5）。其余 28 条已由重扫关闭。#12 已加入同版本安全修复 fork，仍待 Windows 编译和再次扫描，不写成清零 |
+| 自动验证与依赖 A | 已真实通过（Win11 原生库编译、同机合成协议专项） | 第 1 项和 A 组同批受测。两条本地协议路径读回合成帧、消息与文件，Web 后端回归 17 项、浏览器组件 15 项。无真人桌面、真实中转或系统输入。GitHub API 于 2026-12-20 UTC 回读 `state=open` 为 0 条。推送前 29 条均已由扫描关闭，未使用 dismiss 或 ignore。glib 0.18.5 的同版本安全修复 fork 已进入主分支，但 Windows 编译证据仍缺，不能把扫描清零写成构建通过 |
 | 2 Web 远控 | 未通过（本地模块专项完成） | `web/remote` 已有 WSS/WebRTC、视频、输入、文件和页面壳，Node 组件测试 15/15 通过。没有 Lux 网关票据、协议互通、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
 | 3 贡献节点与积分 | 未通过（接口与 UI 契约草案） | `docs/MuMuDesk-Contributor-API.md` 和 `docs/MuMuDesk-Contributor-UI.md` 已交 Lux，定义配置、注册、30 秒心跳、两分钟摘除、双向取小计量、积分账本与 202/409/unknown 状态。Windows 设置页已加入 `MuMuContributorCard`，只在 Lux 回执为 live 时允许保存和自测，未知/接口未部署不显示在线或积分。真实节点、扣分入账和 A/B/C 验收尚未实施 |
 | 4–6 | 未通过 | 仅保留接口和数据结构草案，未实施或验收。后端归 Lux |
@@ -48,7 +48,7 @@
 ## 本轮新增限制与依赖结论
 
 - 目录签名读取器已按 Lux 的扁平响应实现。签名只覆盖 `schema/revision/config_revision/issued_at/expires_at/nodes` 的 RFC 8785 规范化 JSON，顶层额外字段和重复 JSON 键拒绝，验签后才补 IPv4 的默认 21117 端口。已安装 Rust 1.89 并尝试本机 `cargo check --locked --lib --features flutter,hwcodec,vram`。依赖 Git 仓库下载受 GitHub 间歇性连接失败影响，尚未得到通过或失败的编译结论；下一步用本机重试和 Windows Actions 取证。
-- Dependabot A 组已合入并有 Win11 Rust 1.75 库构建专项证据。B/C 候选仅在独立目录完成 Cargo 锁解析、依赖区间核对和部分在线 `cargo tree`。没有 Windows 编译结果，故未合入。当前唯一开放告警是 `glib 0.18.5`（#12）。`users 0.11.0` 已由 `libs/users_fork` 兼容维护 fork 处理并在重扫中关闭。glib fork 保留 GTK3 版本，移植上游 VariantStrIter 内存安全修复，不能冒充 GTK4 迁移。
+- Dependabot A 组已合入并有 Win11 Rust 1.75 库构建专项证据。B/C 候选仅在独立目录完成 Cargo 锁解析、依赖区间核对和部分在线 `cargo tree`。没有 Windows 编译结果，故未合入。当前 Dependabot 开放告警为 0 条。`users 0.11.0` 与 `glib 0.18.5` 均通过仓库内兼容 fork 进入扫描关闭状态。glib fork 保留 GTK3 版本，只移植上游 VariantStrIter 内存安全修复，不能冒充 GTK4 迁移；仍需 Windows 编译证据。
 - 推送前 29 条告警逐条处理记录见 [`docs/MuMuDesk-Dependabot-20261220-followup.md`](docs/MuMuDesk-Dependabot-20261220-followup.md)。已将 B/C 可安全解析的版本更新和 Rust 1.89 Windows 工作流放入待编译工作树，并以 `libs/users_fork` 作为维护 fork 的兼容路径。`glib 0.18.5` 仍明确保留为 GTK4 迁移卡点。扫描与 Windows 编译完成前不记为修复。
 - 本轮没有生产登录、生产中转、真实邮件、GitHub Actions 功能验收或正式打包。Windows Rust 1.89 本机重试已安装工具链并开始拉取依赖，但在 `core-foundation-rs` Git 依赖下载时因 GitHub 连接重置退出，未得到编译通过结论。推送后的 `MuMuDesk Rust compile` Actions 运行 `50559040368` 以 `startup_failure` 结束且无 job，不能当作编译证据。
 
