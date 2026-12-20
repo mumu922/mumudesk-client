@@ -1,6 +1,6 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 15:35 UTC。本轮代码提交为 924dd5783ef5db4875c9c134958f9a39bbc00e06，已推送 main。没有发布正式包，没有使用 GitHub Actions 做功能验收，没有连接生产中转转发数据，也没有发送真实邮件。录像跳过，HDR 仅保留预览能力。
+更新于 2026-12-20 18:08 UTC。本轮代码提交为 20c146356，已提交但尚未推送。没有发布正式包，没有使用 GitHub Actions 做功能验收，没有连接生产中转转发数据，也没有发送真实邮件。录像跳过，HDR 仅保留预览能力。
 
 ## 结论口径
 
@@ -25,16 +25,21 @@
 | Web 文件窗口 | **已真实通过（Chrome 内存模拟范围）**。二次授权、目录、双向分块、覆盖确认、进度、取消、撤权清理。合成文件未落盘，不能算真机文件通过。 | Downloads/MuMuDesk-20261220-local/web-file-panel/ |
 | Rust Windows 编译 | **已真实通过（本机 Windows Debug 编译范围）**。Rust 全特性、虚拟显示 DLL、Flutter Windows Debug 均退出 0，MSBuild 0 warning/0 error。输出 EXE/DLL 在 flutter/build/windows/x64/runner/Debug/，不是发布包。 | Downloads/MuMuDesk-20261220-local/windows-live/，2c33d602291097bb5e953af4bb1780ff7b18e521 对应构建日志已在提交前按当前代码执行 |
 | 后端回归 | **已真实通过（本地 SQLite/回环 HTTP/邮件替身范围）**。20/20。 | python -B -m unittest discover -s web/backend/tests -v |
+| 控制台完整浏览器回归 | **已真实通过（本机隔离后端 + Chrome CDP 端到端范围）**。40/40，包含注册登录、设备在线/离线卡片、在线 Web 远控入口、地址簿增删与分组冲突、账户邀请码显示/复制/重置入口、管理员用户/设备/邀请码、停用/删除和 390px 移动端无横向滚动。 | Downloads/MuMuDesk-20261220-local/console-e2e-final4/，截图 29 张 |
+| 控制台静态导出 | **已真实通过（本机导出与校验范围）**。导出 35 个静态文件并生成 SHA256SUMS，包含紫猫 Logo、控制台与独立 `/remote/` 树。 | Downloads/MuMuDesk-20261220-local/console-final-20261221020745/ |
+| 紫猫视觉与远控入口 | **已真实通过（本机浏览器截图范围）**。首页在线卡片显示“远控”并跳 `/remote/?device=<ID>`，离线卡片显示置灰“离线”；账户资料卡已从旧绿色改为紫粉渐变，远控页与控制台共用 `/assets/icon.svg`。 | console-e2e-final4/06-dashboard-devices.png、13-account-desktop.png |
 
 ## 未通过
 
 | 项目 | 现象、根因、下一步 |
 | --- | --- |
-| 生产 /remote/ | **未通过**。生产当前 /remote/ 仍返回账号控制台首页，/remote/index.html、remote.css、src/page.js 曾回 404。仓库已提供独立紫猫页面和导出脚本，但 Lux 尚未把静态树挂到生产路由。下一步是 Lux 部署导出目录并回读 MIME、CSP、模块资源。 |
-| 生产 Web WSS/首帧 | **未通过**。生产账号 POST /api/web/sessions 曾返回 201，WSS signal 已取得 HTTP 101、open→ready 回执，但没有 Windows 被控端配对、设备签名身份证明、首帧、键鼠或剪贴板证据。根因有两项已定位。①生产票据/ready 尚未提供 hbbs 签发的 signed_id_pk。② Windows src/mumudesk/web_agent.rs 只有传输实现，没有可信邀请入口。下一步必须由 Lux 提供同一 session 的 Windows 邀请和签名身份证明，再取真实浏览器截图。不能跳过身份校验或拿合成票据冒充。 |
+| 生产控制台本轮静态树 | **未通过（生产部署范围）**。本次源码已补齐并推送准备，但生产回读的 `js/app.js`、`css/mumu.css`、`assets/icon.svg` 哈希仍不同于本轮导出，`/remote/` 虽已返回独立 HTML，尚未包含本轮统一 Logo、`/points` 路由和全部新页面。根因是本次提交尚未由 Lux 部署到生产静态目录。下一步部署 `console-final-20261221020745` 或等价导出后，回读全部资源哈希、CSP 和路由。 |
+| 生产 /remote/ 与首帧 | **未通过（生产真实会话范围）**。生产 `/remote/` 已回读 200 且标题正确，账号 POST `/api/web/sessions` 曾返回 201，WSS signal 已取得 HTTP 101、open→ready。仍没有 Windows 被控端可信邀请、hbbs `signed_id_pk`、真实授权首帧、键鼠或剪贴板截图。根因是 Windows `src/mumudesk/web_agent.rs` 只有传输实现，尚未接入受信邀请入口，生产票据也没有提供可验证的第二张邀请。下一步由 Lux 明确邀请消息、来源地址证明和 relay ticket 契约，再取真实浏览器截图，不能用本机模拟替代。 |
 | Windows 被控网关代理 | **未通过**。代理模块已有一次性票据、WebRTC/WSS 加密桥、普通授权和策略检查的实现及 3 条 Rust 单元测试，但没有从已登录 Windows 客户端取得可信邀请并调用 accept 的入口。另需确认按需获取独立 relay ticket 和多会话 selected_sid。下一步由 Lux 明确邀请消息契约，客户端接入口后再实测。 |
 | 贡献节点与积分 | **未通过（生产接口状态范围）**。GET /api/contributor/me 为 enabled=false,status=stopped，真实 heartbeat 返回 409“贡献节点未启用”。客户端已阻止用历史人数、默认 0 或官方地址伪造 active_count/endpoint。缺真实自有节点、A/B/C 数据面和积分流水。 |
-| 邀请码 | **未通过（客户端接口接入 + 本地页面专项范围）**。账户卡读取服务端邀请码、复制、重置和时长进度，未生成假码。缺生产延迟奖励到账、分成流水和真机截图。 |
+| 邀请码 | **未通过（生产接口回执范围）**。本机页面已读取服务端个人码、复制/分享/重置，管理员页面已真实调用生成、停用、删除并有本机截图。缺生产账户的延迟奖励到账、分成流水、邀请树和禁用回执。 |
+| 地址簿密码 | **未通过（网页能力范围）**。网页真实支持 ID、备注、分组、删除和远控入口，但密码不会进入网页。密码必须通过 Windows 加密密码库同步，网页端没有明文密码编辑框，这是有意的安全边界。 |
+| 贡献节点/积分新页面 | **未通过（生产回执范围）**。`/contributor`、`/points` 和管理员积分/公告页已接生产契约，遇到接口错误会显式报错，不显示假余额。当前没有 production 贡献节点自有 endpoint、heartbeat 200、A/B/C 记账或生产积分流水截图。 |
 | 管理员页面完整验收 | **未通过（生产 API 回执范围以外）**。设备列表已兼容 status/hbbs_registered/hbbs_enforced，动作使用 /ban 等正确路径并核对回读。生产前端设备管理页尚未部署，缺在线设备真实 freeze/ban 后被控端拒绝截图。 |
 | 目录动态更新与选优 | **未通过（生产真机范围）**。验签、缓存、过期/降版拒绝和 QClaw 兜底已有本机测试。缺管理员加节点后不重启、5 分钟内出现、测速选优、故障切换的两台正常电脑证据。 |
 | 双机核心功能 | **本机测不了（真实条件缺失）**。缺两台授权的正常 Windows 电脑和可持续的同一真实授权会话，无法如实判定首帧、鼠标延迟、30/60 FPS、文件落盘、剪贴板不回写、语音、多屏、打印、USB/IP、手柄、端口映射、权限撤销、无人值守、开机自启和断线重连。 |
@@ -47,6 +52,9 @@
 - 文件窗口使用独立第二张 file-transfer 会话，按 Windows 端协议等待第二次普通“接受”，不复用桌面会话的 FileAction。
 - peer.js 已修复空密码错误摘要，并在多 Windows 会话时回传当前 selected_sid。设备签名、目标 ID、DTLS 指纹、中继 kx_version 和端到端挑战均严格校验。
 - web/tools/export_frontend.py 可导出 35 个静态文件、许可证和 SHA256SUMS。示例命令：python -B web/tools/export_frontend.py C:\\path\\new-output。该导出目录只交 Lux 部署，不包含测试、私密配置或生产令牌。本轮导出回读目录为 C:\\Users\\Administrator\\Downloads\\MuMuDesk-20261220-local\\web-export-final-20261220233944，HTTP 静态资源和登录跳转已检查。
+- `web/frontend/js/app.js` 已接入在线/离线设备远控入口、`/contributor`、`/points`、个人邀请码、管理员邀请码分配/重置和公告页。管理员设备动作仍要求真实目标、动作、`hbbs_enforced` 和同设备回读同时满足才显示生效。
+- 地址簿网页编辑明确只保存 ID/备注/分组，密码继续由 Windows 加密密码库处理，避免把设备密码送入浏览器或明文存储。
+- 本轮导出目录为 `C:\\Users\\Administrator\\Downloads\\MuMuDesk-20261220-local\\console-final-20261221020745`，不是生产部署目录。
 
 ## Dependabot 与构建
 
@@ -56,7 +64,7 @@
 
 ## 给 Lux 的阻塞清单
 
-1. 将导出静态树部署到生产 /remote/，保留同源 WSS、CSP connect-src 'self' 与 media-src 'self' blob:。
+1. 将 `console-final-20261221020745` 的控制台与 `/remote/` 静态树部署到生产，保留同源 WSS、CSP `connect-src 'self'` 与 `media-src 'self' blob:`，并回读新 Logo、`/contributor`、`/points` 和设备卡片远控链接。
 2. 让 POST /api/web/sessions 或配对后的 ready 提供 hbbs 签发的目标 signed_id_pk，并提供 Windows 被控端可验证的第二张邀请票据。设备密码不得发送给网关。
 3. 明确 Windows 被控代理的受信邀请入口、来源地址证明、独立 relay ticket 获取和多会话 selected_sid 约定。
 4. 准备两台授权正常 Windows 电脑进行真实浏览器首帧、键鼠、剪贴板、文件和断线重连验收。
