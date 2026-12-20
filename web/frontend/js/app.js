@@ -365,6 +365,24 @@ function navigate(path, { replace = false } = {}) {
   render();
 }
 
+// Only the local remote desktop and its device ID may survive a login redirect.
+function remoteTarget(path) {
+  if (!/^\/remote\/?(?:\?|$)/.test(path)) return '';
+  const id = new URL(path, location.origin).searchParams.get('device_id')?.trim();
+  return id ? '/remote/?device_id=' + encodeURIComponent(id) : '/remote/';
+}
+
+function loginTarget() {
+  const next = remoteTarget(location.pathname + location.search);
+  return next ? '/login?next=' + encodeURIComponent(next) : '/login';
+}
+
+function afterLogin(replace = false) {
+  const next = remoteTarget(new URLSearchParams(location.search).get('next'));
+  if (next) location.replace(next);
+  else navigate('/', { replace });
+}
+
 window.addEventListener('popstate', () => render());
 
 /* ------------------------------------------------------------------ auth helpers & pages */
@@ -476,7 +494,7 @@ async function renderLogin(root) {
       setToken(resp.access_token);
       session.user = await api('POST', '/api/currentUser', { id: '', uuid: '' }, { skipUnauthorized: true });
       toast('登录成功');
-      navigate('/');
+      afterLogin();
     } catch (err) {
       setError(errText(err));
       busy = false;
@@ -2237,9 +2255,10 @@ async function renderAdmin(root) {
   }
 
   async function loadDevicesTab(gen) {
-    const data = await api('GET', '/api/admin/devices?schema=2');
+    const data = await api('GET', '/api/admin/devices');
     if (gen !== paneGen) return;
-    if (data?.schema === 2 || data?.devices?.some?.(d => d?.device_ref != null)) {
+    if (data?.schema === 2 || data?.hbbs_enforced != null || data?.devices?.some?.(d =>
+        d?.device_ref != null || d?.status != null || d?.hbbs_registered != null || d?.hbbs_enforced != null)) {
       directoryTools(gen).devices(data, state);
       return;
     }
@@ -2647,11 +2666,49 @@ async function renderRelays(root) {
 
 /* ------------------------------------------------------------------ routing */
 
+// Some deployments serve the console's history fallback at /remote/.
+// Mount the standalone entry point without accepting another SPA fallback.
+async function renderRemote(root, { seq }) {
+  const response = await fetch('/remote/index.html', { cache: 'no-store', redirect: 'error' });
+  if (!response.ok || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
+    throw new Error('远程桌面入口不可用，请检查 /remote/index.html 的部署和文件类型。');
+  }
+  const entry = new DOMParser().parseFromString(await response.text(), 'text/html');
+  const mount = entry.querySelector('main#remote-app');
+  if (!mount || entry.getElementById('app')) throw new Error('远程桌面入口返回了其他页面，请检查 /remote/ 路由。');
+  if (seq !== renderSeq) return;
+
+  const styles = document.querySelectorAll('link[rel="stylesheet"][href^="/css/"]');
+  const css = h('link', { rel: 'stylesheet', href: '/remote/remote.css' });
+  addCleanup(() => {
+    css.remove();
+    styles.forEach(link => { link.disabled = false; });
+  });
+  await new Promise((resolve, reject) => {
+    css.onerror = () => reject(new Error('远程桌面样式加载失败，请检查 /remote/remote.css。'));
+    css.onload = () => css.sheet?.cssRules.length ? resolve() : css.onerror();
+    document.head.append(css);
+  });
+  if (seq !== renderSeq) return;
+  document.title = entry.title;
+  const remote = document.importNode(mount, true);
+  root.replaceChildren(remote);
+  try {
+    const { mountRemote } = await import('/remote/src/page.js');
+    if (seq !== renderSeq) return;
+    addCleanup(mountRemote(remote));
+  } catch (err) {
+    throw new Error('远程桌面模块加载失败，请检查 /remote/src/page.js 及其依赖。', { cause: err });
+  }
+  styles.forEach(link => { link.disabled = true; });
+}
+
 const ROUTES = {
   '/login': { render: renderLogin, public: true },
   '/register': { render: renderRegister, public: true },
   '/': { render: renderDevices },
   '/devices': { render: renderDevices },
+  '/remote': { render: renderRemote },
   '/connections': { render: renderConnections },
   '/relays': { render: renderRelays },
   '/ab': { render: renderAddressBook },
@@ -2670,11 +2727,11 @@ async function render() {
     return;
   }
   if (!session.user && !route.public) {
-    navigate('/login', { replace: true });
+    navigate(loginTarget(), { replace: true });
     return;
   }
   if (session.user && route.public) {
-    navigate('/', { replace: true });
+    afterLogin(true);
     return;
   }
   if (route.admin && !(session.user && session.user.is_admin)) {
@@ -2721,7 +2778,7 @@ onUnauthorized(() => {
   session.user = null;
   if (normalizePath(location.pathname) !== '/login') {
     toast('登录状态已失效，请重新登录', 'error');
-    navigate('/login', { replace: true });
+    navigate(loginTarget(), { replace: true });
   }
 });
 

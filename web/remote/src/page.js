@@ -1,206 +1,376 @@
+import { api, clearToken, session as account } from '/js/api.js';
 import { createVideo } from './video.js';
 import { attachInput } from './input.js';
-import { createFiles } from './files.js';
 import { createClipboard } from './clipboard.js';
+import { createFilePanel } from './file-panel.js';
 import { createWebGatewayConnect } from './gateway.js';
+import { decompress } from './zstd.js';
 
-const root = document.getElementById('remote-app');
-const sessionToken = (() => { try { return localStorage.getItem('mumudesk_console_token') || ''; } catch (_) { return ''; } })();
-if (!sessionToken) {
-  location.replace('/login?next=/remote/');
-  throw new Error('登录后才能使用远程桌面');
-}
-const h = (tag, props = {}, ...children) => {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (value == null) continue;
-    if (key === 'class') el.className = value;
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2).toLowerCase(), value);
-    else el.setAttribute(key, String(value));
-  }
-  children.flat().forEach((child) => el.append(child instanceof Node ? child : document.createTextNode(String(child))));
-  return el;
+const states = {
+  'requesting-ticket': '正在申请连接',
+  signaling: '等待被控端接入',
+  'transport-open': '验证设备身份',
+  approval: '等待授权',
+  authorized: '等待首帧',
 };
+const defaultInfo = '密码仅用于本次端到端验证。';
+const clipInfo = '授权后可双向传送文本。';
 
-const shell = h('div', { class: 'remote-shell' });
-const top = h('header', { class: 'remote-top' }, h('span', { class: 'cat' }, '🐾'), h('div', { class: 'brand' }, '沐木远控', h('small', {}, 'Web 远程桌面')),
-  h('span', { class: 'top-spacer' }), h('span', { class: 'route-pill', id: 'route-pill' }, '连接方式：未连接'));
-const surface = h('section', { class: 'surface-wrap', tabindex: '0', 'aria-label': '远程桌面画布' });
-const canvas = h('canvas', { width: '1280', height: '720' });
-const video = h('video', { playsinline: '', muted: '' });
-const empty = h('div', { class: 'surface-empty', id: 'surface-empty' }, h('strong', {}, '输入设备 ID 开始连接'), h('span', {}, '浏览器端优先走 WebRTC，失败时由 WSS 网关兜底。当前没有伪造连接状态。'));
-const keyboard = h('input', { type: 'text', tabindex: '0', 'aria-label': '远程键盘输入', style: 'position:absolute;opacity:0;pointer-events:none;' });
-const toolbar = h('div', { class: 'toolbar' });
-const modeBtn = h('button', { class: 'tool', type: 'button' }, '适应窗口');
-const relativeBtn = h('button', { class: 'tool', type: 'button' }, '相对鼠标');
-const ctrlAltDel = h('button', { class: 'tool', type: 'button' }, 'Ctrl+Alt+Del');
-const fileButton = h('button', { class: 'tool', type: 'button' }, '发送文件');
-const pasteButton = h('button', { class: 'tool', type: 'button' }, '粘贴到远端');
-const copyRemoteButton = h('button', { class: 'tool', type: 'button', disabled: 'true' }, '复制远端文本');
-const disconnect = h('button', { class: 'tool', type: 'button', disabled: 'true' }, '断开');
-const fileInput = h('input', { type: 'file', hidden: 'true', 'aria-label': '选择要发送的文件' });
-toolbar.append(modeBtn, relativeBtn, ctrlAltDel, fileButton, pasteButton, copyRemoteButton, disconnect);
-surface.append(canvas, video, empty, keyboard, toolbar);
-surface.append(fileInput);
-
-const idInput = h('input', { id: 'device-id', inputmode: 'numeric', autocomplete: 'off', placeholder: '输入设备 ID' });
-const passwordInput = h('input', { id: 'device-password', type: 'password', autocomplete: 'off', placeholder: '设备密码（仅本次使用）' });
-const connect = h('button', { class: 'primary', type: 'button' }, '连接');
-const reconnect = h('button', { class: 'secondary', type: 'button', disabled: 'true' }, '重连');
-const status = h('div', { class: 'status', 'data-state': 'idle' }, h('span', { class: 'status-dot' }), h('span', { id: 'status-text' }, '未连接'));
-const notice = h('div', { class: 'notice', id: 'notice' }, '登录后才能使用远程桌面。请由控制台注入一次性票据。');
-const metrics = h('div', { class: 'metric' }, h('div', {}, h('b', { id: 'fps' }, '—'), h('span', {}, 'FPS')), h('div', {}, h('b', { id: 'latency' }, '—'), h('span', {}, '延迟')));
-const connectCard = h('section', { class: 'card' }, h('h2', {}, '连接设备'), h('div', { class: 'field' }, idInput), h('div', { class: 'field', style: 'margin-top:8px' }, passwordInput, connect, reconnect), h('p', {}, '设备密码只在浏览器内存中参与一次性鉴权，连接后立即清除。'), status, notice, metrics);
-const infoCard = h('section', { class: 'card' }, h('h2', {}, '连接信息'), h('p', { id: 'connection-info' }, '路径：—\n中转：—\n目录版本：—'));
-const side = h('aside', { class: 'side' }, connectCard, infoCard);
-shell.append(top, h('div', { class: 'remote-main' }, surface, side));
-root.replaceChildren(shell);
-
-const initialDeviceId = new URLSearchParams(location.search).get('device_id')?.trim() || '';
-if (initialDeviceId) idInput.value = initialDeviceId;
-
-let transport = null;
-let decoder = null;
-let input = null;
-let modeFit = true;
-let route = 'unknown';
-let frameCount = 0;
-let firstFrameAt = 0;
-let files = null;
-let clipboard = null;
-let removeMessageListener = null;
-let remoteClipboardText = '';
-let authorized = false;
-let lastDeviceId = '';
-
-function setStatus(state, text) { status.dataset.state = state; document.getElementById('status-text').textContent = text; }
-function tell(text) { notice.textContent = text; }
-function sendMisc(message) { transport?.send?.({ misc: { union: message } }); }
-function sendControlKey(controlKey) {
-  transport?.send?.({ union: { $case: 'key_event', key_event: {
-    down: true, press: false, control_key: controlKey, modifiers: [], mode: 0,
-  } } });
-}
-function updateRoute(value) {
-  route = value || 'unknown';
-  document.getElementById('route-pill').textContent = `连接方式：${route === 'direct' ? '打洞直连' : route === 'relay' ? 'WSS 中转' : '未知'}`;
-  const relay = transport?.relay || '未返回';
-  const revision = transport?.directory_revision || '未返回';
-  document.getElementById('connection-info').textContent = `路径：${route === 'direct' ? '打洞直连' : route === 'relay' ? '中转' : '未知'}\n中转：${route === 'relay' ? relay : '—'}\n目录版本：${revision}`;
-}
-function markAuthorized() {
-  if (authorized) return;
-  authorized = true;
-  input?.setEnabled?.(true);
-  surface.classList.add('is-video'); empty.hidden = true;
-  disconnect.disabled = false; setStatus('connected', '已连接'); tell('已收到真实首帧，远端会话已授权。');
-  Promise.resolve(files?.readDir?.('/')).catch((error) => tell(`读取远端文件夹失败：${error?.message || error}`));
-}
-function clean() {
-  removeMessageListener?.(); removeMessageListener = null;
-  files?.close?.(); files = null;
-  clipboard?.close?.(); clipboard = null;
-  remoteClipboardText = ''; copyRemoteButton.disabled = true;
-  authorized = false;
-  input?.dispose?.(); input = null; decoder?.close?.(); decoder = null; transport?.close?.(); transport = null;
-  disconnect.disabled = true; surface.classList.remove('is-video'); empty.hidden = false; setStatus('idle', '未连接'); updateRoute('unknown');
-  reconnect.disabled = !lastDeviceId;
+function login(device) {
+  const next = '/remote/' + (device ? '?device_id=' + encodeURIComponent(device) : '');
+  location.replace('/login?next=' + encodeURIComponent(next));
 }
 
-modeBtn.addEventListener('click', () => {
-  modeFit = !modeFit;
-  modeBtn.textContent = modeFit ? '适应窗口' : '原始尺寸';
-  canvas.style.objectFit = modeFit ? 'contain' : 'none'; video.style.objectFit = modeFit ? 'contain' : 'none';
-  input?.setDisplay?.({ width: canvas.width, height: canvas.height, fit: modeFit });
-});
-ctrlAltDel.addEventListener('click', () => sendControlKey(100));
-relativeBtn.addEventListener('click', async () => { const on = await input?.toggleRelative?.(); relativeBtn.textContent = on ? '关闭相对鼠标' : '相对鼠标'; });
-disconnect.addEventListener('click', clean);
-reconnect.addEventListener('click', () => { if (lastDeviceId) { idInput.value = lastDeviceId; void connectWeb(); } });
-fileButton.addEventListener('click', () => fileInput.click());
-fileInput.addEventListener('change', async () => {
-  const file = fileInput.files?.[0];
-  fileInput.value = '';
-  if (!file || !files) return;
-  try { await files.upload(file, { path: '/', name: file.name }); tell(`已发送文件请求：${file.name}，等待被控端确认。`); }
-  catch (error) { tell(`文件发送失败：${error?.message || error}`); }
-});
-pasteButton.addEventListener('click', async () => {
-  if (!clipboard) return tell('尚未连接，不能读取本机剪贴板');
-  try { await clipboard.readTextAndSend(); tell('本机文本已发送到远端'); }
-  catch (error) { tell(`读取剪贴板失败：${error?.message || error}`); }
-});
-copyRemoteButton.addEventListener('click', async () => {
-  if (!remoteClipboardText || !navigator.clipboard?.writeText) return tell('浏览器不允许写入剪贴板');
-  try { await navigator.clipboard.writeText(remoteClipboardText); tell('远端文本已复制到本机剪贴板'); }
-  catch (error) { tell(`复制远端文本失败：${error?.message || error}`); }
-});
-
-async function connectWeb() {
-  const id = idInput.value.trim();
-  if (!id) { tell('请输入设备 ID'); idInput.focus(); return; }
-  const adapter = typeof globalThis.MUMUDESK_WEB_CONNECT === 'function'
-    ? globalThis.MUMUDESK_WEB_CONNECT
-    : (() => {
-      const codec = globalThis.MUMUDESK_WEB_PROTOBUF;
-      if (!codec) return null;
-      try {
-        return createWebGatewayConnect({ codec, token: sessionToken });
-      } catch (error) {
-        tell(error?.message || String(error));
-        return null;
+export function mountRemote(root) {
+  const find = selector => root.querySelector(selector);
+  const byId = id => find('#' + id);
+  const text = (id, value) => { byId(id).textContent = value; };
+  const tell = value => text('notice', value);
+  const pressed = (id, value) => byId(id).setAttribute('aria-pressed', String(value));
+  const surface = find('.surface-wrap'), canvas = find('canvas'), video = find('video');
+  const keyboard = byId('remote-keyboard'), id = byId('device-id'), password = byId('device-password');
+  const empty = find('.surface-empty');
+  const display = byId('display'), quality = byId('quality');
+  const signal = new AbortController();
+  id.value = new URLSearchParams(location.search).get('device_id')?.trim() || '';
+  let active, lastDevice = '', ready = false, closing;
+  const fit = () => byId('view-mode').value === 'fit';
+  function status(state, title, detail) {
+    find('.status').dataset.state = state;
+    text('status-text', title);
+    if (state === 'connected') return;
+    text('empty-title', state === 'idle' ? '准备连接你的设备' : title);
+    text('empty-detail', detail || '输入对方的设备 ID，等待对方接受连接。');
+  }
+  const gateway = createWebGatewayConnect({
+    token: account.token,
+    fetchImpl: async (url, options) => {
+      const result = await fetch(url, options);
+      if (result.status === 401 && !signal.signal.aborted) {
+        clearToken();
+        login(id.value.trim());
       }
-    })();
-  if (typeof adapter !== 'function') { setStatus('error', '未配置网关'); tell('页面壳已就绪，但尚未注入一次性票据网关或 protobuf 编解码器。不会伪造连接状态。'); return; }
-  lastDeviceId = id;
-  clean(); setStatus('connecting', '正在连接…'); tell('正在申请一次性票据，请等待被控端授权。'); connect.disabled = true; reconnect.disabled = true;
-  try {
-    const session = await adapter(id, { password: passwordInput.value });
-    if (!session || typeof session.send !== 'function') throw new Error('网关未返回有效会话');
-    transport = session;
-    updateRoute(session.route);
-    clipboard = createClipboard({
-      send: (message) => session.send(message),
-      notice: tell,
-      onText: (text) => { remoteClipboardText = text; copyRemoteButton.disabled = false; tell('收到远端文本，点击“复制远端文本”写入本机剪贴板。'); },
-    });
-    files = createFiles({
-      send: (message) => session.send(message),
-      buffered: () => Number(session.buffered?.() || 0),
-      notice: tell,
-      onProgress: ({ sent, total, direction }) => tell(`${direction === 'upload' ? '发送' : '接收'}文件 ${sent}/${total} 字节`),
-      onComplete: ({ direction, size }) => tell(`${direction === 'upload' ? '发送' : '接收'}文件完成，共 ${size} 字节。`),
-      onConfirm: ({ path }) => globalThis.confirm?.(`允许覆盖远端文件？\n${path}`) === true,
-    });
-    removeMessageListener = session.addMessageListener?.((message) => {
-      try {
-        clipboard?.receive(message); files?.receive(message);
-      }
-      catch (error) { tell(`远端数据处理失败：${error?.message || error}`); }
-    }) || null;
-    decoder = await createVideo({ canvas, video, send: (m) => session.send(m), paint: ({ width, height, renderer, presented }) => {
-      frameCount++; if (!firstFrameAt) firstFrameAt = performance.now();
-      document.getElementById('fps').textContent = Math.round(frameCount / Math.max(1, (performance.now() - firstFrameAt) / 1000));
-      input?.setDisplay?.({ width, height, fit: modeFit });
-      if (presented === 1) markAuthorized();
-      if (renderer === 'video') surface.classList.add('is-video');
-    }, notice: tell, fail: (e) => tell(`视频解码失败：${e}`) });
-    input = attachInput({ surface, keyboard, send: (m) => session.send(m), enabled: () => authorized, notice: tell,
-      onRelativeChange: (on) => { relativeBtn.textContent = on ? '关闭相对鼠标' : '相对鼠标'; } });
-    input.setDisplay({ width: canvas.width, height: canvas.height, fit: modeFit });
-    session.onFrame?.((frame) => {
-      decoder.push(frame);
-    });
-    session.onStats?.((stats) => {
-      if (Number.isFinite(stats?.latency_ms)) document.getElementById('latency').textContent = `${Math.round(stats.latency_ms)} ms`;
-      if (stats?.route) updateRoute(stats.route);
-    });
-    if (session.deferredStart === true && typeof session.start === 'function') {
-      await session.start({ canvas, video, surface, keyboard });
+      return result;
+    },
+  });
+  const files = createFilePanel({
+    openSession: () => {
+      if (!active?.painted || !active.permissions[4]) throw Error('未获得文件权限');
+      return gateway(active.id, { fileTransfer: true, notice: tell });
+    },
+    notice: tell,
+  });
+  root.append(files.element);
+
+  function controls() {
+    const ctx = active?.painted ? active : null;
+    const permissions = ctx?.permissions;
+    id.disabled = password.disabled = byId('connect').disabled = !ready || !!active;
+    byId('disconnect').disabled = !active;
+    byId('reconnect').disabled = !ready || !!active || !lastDevice;
+    byId('file').disabled = !permissions?.[4];
+    byId('paste').disabled = !permissions?.[2];
+    byId('copy').disabled = !permissions?.[2] || ctx.remoteText == null;
+    byId('relative').disabled = byId('keyboard').disabled = !permissions?.[0];
+    byId('cad').disabled = !permissions?.[0] || !ctx?.peer?.sas_enabled;
+    // Windows sends a negative snapshot for restart/privacy and explicit updates on changes.
+    byId('restart').disabled = !ctx || permissions[5] === false;
+    byId('privacy').disabled = !ctx?.peer?.features?.privacy_mode || permissions[8] === false;
+    byId('game').disabled = !ctx?.peer?.features?.game_feedback;
+    quality.disabled = !ctx;
+    display.disabled = !ctx || display.options.length < 2;
+    text('permission', !ctx ? '—' : permissions[0] ? '已允许' : permissions[0] === false ? '未允许' : '待确认');
+    ctx?.input.setEnabled(!!permissions[0]);
+  }
+  function finish(reason = '') {
+    const ctx = active;
+    active = null;
+    files.close();
+    if (ctx) {
+      clearInterval(ctx.timer);
+      clearTimeout(ctx.deadline);
+      ctx.input?.dispose();
+      ctx.decoder?.close();
+      ctx.clipboard?.close();
+      ctx.remoteText = null;
+      if (ctx.session) closing = ctx.session.close();
     }
-    disconnect.disabled = false; setStatus('connecting', '等待真实首帧…'); tell('传输通道已建立，等待被控端授权和真实首帧。');
-  } catch (error) { clean(); setStatus('error', '连接失败'); tell(`连接失败：${error?.message || error}`); reconnect.disabled = false; }
-  finally { passwordInput.value = ''; connect.disabled = false; }
+    password.value = '';
+    surface.classList.remove('is-video');
+    canvas.width = 1280;
+    canvas.height = 720;
+    empty.hidden = false;
+    display.replaceChildren(new Option('显示器'));
+    quality.value = '3';
+    for (const key of ['game', 'relative', 'privacy']) pressed(key, false);
+    for (const key of ['fps', 'latency', 'rate', 'format', 'revision', 'relay']) text(key, '—');
+    text('route-pill', '线路待确认');
+    text('clip-status', clipInfo);
+    byId('policy').hidden = true;
+    controls();
+    status(reason ? 'error' : 'idle', reason ? '连接已结束' : '未连接', reason);
+    tell(reason || defaultInfo);
+  }
+  function send(message) {
+    if (!active?.painted) return;
+    try { active.session.send(message); }
+    catch (error) { tell(error.message); }
+  }
+  function changeQuality(game) {
+    const ctx = active;
+    if (!ctx?.painted) return;
+    const target = game ? 30 : 20;
+    const level = Number(quality.value);
+    if (!ctx.peer.features?.game_feedback) {
+      send({ misc: { option: { image_quality: level, custom_fps: target } } });
+      tell('已请求调整画质，对方版本不提供画质回执。');
+      return;
+    }
+    ctx.request = { id: ++ctx.seq, game };
+    send({ misc: { game_request: { id: ctx.seq, video: { quality: level, fps: target, lock_fps: false } } } });
+    tell('已请求调整画质和帧率上限，等待对方确认。');
+  }
+  function applyPermissions(ctx, { permission, enabled }) {
+    if (!enabled && permission === 0) ctx.input.setEnabled(false);
+    ctx.permissions[permission] = enabled;
+    if (permission === 2 && !enabled) {
+      ctx.remoteText = null;
+      text('clip-status', '对方未允许剪贴板。');
+    } else if (permission === 2) text('clip-status', '可手动发送文本，收到文本后可复制到本机。');
+    if (permission === 4 && !enabled) files.close();
+    controls();
+  }
+  function receive(ctx, message) {
+    const u = message.union, misc = u?.misc?.union;
+    if (misc?.permission_info) applyPermissions(ctx, misc.permission_info);
+    const peer = u?.login_response?.union?.peer_info;
+    if (peer) {
+      ctx.peer = peer;
+      display.replaceChildren(...peer.displays.map((d, i) => new Option('屏幕 ' + (i + 1), i)));
+      display.value = String(peer.current_display);
+      ctx.monitor = peer.displays[peer.current_display];
+      if (!display.options.length) display.add(new Option('显示器'));
+      controls();
+    }
+    if (misc?.switch_display) {
+      ctx.monitor = misc.switch_display;
+      display.value = String(ctx.monitor.display);
+      ctx.input.setDisplay({ ...ctx.monitor, fit: fit() });
+    }
+    if (ctx.permissions[2] && (u?.clipboard || u?.multi_clipboards)) ctx.clipboard.receive(message);
+    const result = misc?.game_result;
+    if (result && ctx.request?.id === result.id) {
+      if (result.status === 1) {
+        pressed('game', ctx.request.game);
+        tell('对方确认帧率上限 ' + result.fps + ' FPS，当前编码目标 ' + result.encoder_target + ' FPS。');
+      } else tell('对方未应用画质请求，状态码 ' + result.status + '。');
+      ctx.request = null;
+    }
+    const privacy = misc?.back_notification?.union?.privacy_mode_state;
+    if (privacy !== undefined) {
+      if ([4, 8, 9].includes(privacy)) pressed('privacy', privacy === 4);
+      tell(({ 2: '隐私屏正在被其他会话使用', 3: '对方不支持隐私屏', 4: '对方已确认开启隐私屏',
+        5: '对方未允许开启隐私屏', 8: '对方已确认关闭隐私屏', 9: '对方已关闭隐私屏' })[privacy]
+        || '隐私屏状态未确认，回执码 ' + privacy);
+    }
+  }
+  function stats(value) {
+    if (value.direct_only) {
+      text('policy', '当前仅允许直连，不使用中转。');
+      byId('policy').hidden = false;
+    }
+    if ('latency_ms' in value) {
+      text('latency', Number.isFinite(value.latency_ms) ? Math.round(value.latency_ms) : '—');
+    }
+    if (value.route) {
+      text('route-pill', value.route === 'direct' ? 'WebRTC 直连' :
+        value.route === 'relay' ? value.transport === 'websocket-relay' ? 'WSS 中转' : 'WebRTC 中转' : '线路待确认');
+      text('relay', value.route === 'relay' ? value.relay || '网关未返回节点' : '—');
+    }
+    if (value.directory_revision != null) text('revision', value.directory_revision);
+  }
+
+  function paint(ctx, { width, height, renderer, codec }) {
+    surface.classList.toggle('is-video', renderer === 'video');
+    ctx.input.setDisplay({ ...ctx.monitor, width, height, fit: fit() });
+    const format = width + ' × ' + height + '  ' + codec.toUpperCase();
+    if (ctx.format !== format) text('format', ctx.format = format);
+    ctx.frames++;
+    if (ctx.painted) return;
+    clearTimeout(ctx.deadline);
+    ctx.painted = true;
+    ctx.session.markPresented();
+    empty.hidden = true;
+    status('connected', '已连接');
+    tell('点击远程画面使用键鼠。');
+    controls();
+    let last = performance.now();
+    ctx.timer = setInterval(() => {
+      const now = performance.now(), elapsed = now - last;
+      text('fps', (ctx.frames * 1000 / elapsed).toFixed(1));
+      text('rate', Math.round(ctx.bytes * 8 / elapsed));
+      ctx.frames = ctx.bytes = 0;
+      last = now;
+    }, 1000);
+  }
+
+  async function connect() {
+    const target = id.value.trim();
+    if (!target || active || !ready) return;
+    lastDevice = target;
+    const ctx = active = { id: target, frames: 0, bytes: 0, seq: 0, permissions: {} };
+    let secret = password.value;
+    password.value = '';
+    controls();
+    status('connecting', '正在准备连接', '正在检查浏览器的视频解码能力。');
+    const notice = value => { if (active === ctx || !active && lastDevice === ctx.id) tell(value); };
+    const fail = reason => { if (active === ctx) finish(reason); };
+    try {
+      const decoder = await createVideo({
+        canvas, video, notice, send,
+        paint: frame => { if (active === ctx) paint(ctx, frame); },
+        fail: reason => fail('视频解码失败 · ' + reason),
+      });
+      if (active !== ctx) return decoder.close();
+      ctx.decoder = decoder;
+      await closing;
+      if (active !== ctx) return;
+      const session = await gateway(target, { password: secret, decoding: decoder.decoding, notice });
+      secret = '';
+      if (active !== ctx) return session.close();
+      ctx.session = session;
+      ctx.input = attachInput({
+        surface, keyboard, notice,
+        enabled: () => ctx.painted && ctx.permissions[0],
+        onRelativeChange: on => pressed('relative', on),
+        send: message => {
+          try { session.send(message); } catch (error) { if (active === ctx) notice(error.message); }
+        },
+      });
+      ctx.input.setEnabled(false);
+      ctx.clipboard = createClipboard({
+        send: message => {
+          if (active !== ctx || !ctx.painted || !ctx.permissions[2]) throw Error('剪贴板权限不可用');
+          session.send(message);
+        },
+        decompress, notice,
+        onText: value => {
+          ctx.remoteText = value;
+          text('clip-status', '收到对方文本，点击“复制到本机”写入剪贴板。');
+          controls();
+        },
+      });
+      session.onState(({ state, detail }) => {
+        if (active !== ctx) return;
+        if (state === 'failed' || state === 'closed') return finish(detail || '连接已断开');
+        if (state === 'authorized') {
+          ctx.deadline = setTimeout(() => fail('对方已授权，20 秒内未收到可绘制的首帧。'), 20000);
+        }
+        if (states[state] && !ctx.painted) {
+          status('connecting', states[state], detail || '正在通过同源网关协商连接。');
+          text('revision', session.directory_revision ?? '—');
+          if (detail) tell(detail);
+        }
+      });
+      session.addMessageListener(message => { if (active === ctx) receive(ctx, message); });
+      session.onFrame(frame => {
+        if (active !== ctx) return;
+        for (const f of frame.union?.[frame.union.$case]?.frames || []) ctx.bytes += f.data?.byteLength || 0;
+        decoder.push(frame);
+      });
+      session.onStats(value => { if (active === ctx) stats(value); });
+      await session.start({});
+    } catch (error) { fail(error.message || '连接失败'); }
+    finally { secret = ''; }
+  }
+
+  byId('connection').onsubmit = event => { event.preventDefault(); void connect(); };
+  byId('disconnect').onclick = () => finish();
+  byId('reconnect').onclick = () => { id.value = lastDevice; void connect(); };
+  byId('view-mode').onchange = () => {
+    surface.classList.toggle('native', !fit());
+    active?.input?.setDisplay({ fit: fit() });
+  };
+  byId('fullscreen').onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await find('.viewer').requestFullscreen();
+    } catch { tell('当前浏览器未允许全屏显示。'); }
+  };
+  document.addEventListener('fullscreenchange', () => {
+    text('fullscreen', document.fullscreenElement ? '退出全屏' : '全屏');
+  }, { signal: signal.signal });
+  byId('keyboard').onclick = () => keyboard.focus({ preventScroll: true });
+  byId('relative').onclick = () => active.input.toggleRelative();
+  byId('cad').onclick = () => send({ key_event: { down: true, control_key: 100 } });
+  byId('file').onclick = () => files.open();
+  byId('game').onclick = () => changeQuality(byId('game').getAttribute('aria-pressed') !== 'true');
+  quality.onchange = () => changeQuality(byId('game').getAttribute('aria-pressed') === 'true');
+  display.onchange = () => {
+    const index = Number(display.value);
+    display.value = String(active.monitor?.display ?? active.peer.current_display);
+    send({ misc: { switch_display: { display: index } } });
+    send({ misc: { capture_displays: { set: [index] } } });
+  };
+  byId('privacy').onclick = () => {
+    const on = byId('privacy').getAttribute('aria-pressed') !== 'true';
+    if (on && !confirm('开启隐私屏会遮住对方的本地画面，并可能断开其他会话。确定开启？')) return;
+    send({ misc: { toggle_privacy_mode: { on } } });
+    tell('等待隐私屏状态回执。');
+  };
+  byId('restart').onclick = () => {
+    if (!confirm('重启设备 ' + active.id + ' 将中断连接，未保存的内容可能丢失。确定重启？')) return;
+    send({ misc: { restart_remote_device: true } });
+    tell('已请求重启，等待对方设备响应。');
+  };
+  byId('paste').onclick = async () => {
+    const ctx = active;
+    try {
+      await ctx.clipboard.readTextAndSend();
+      if (ctx === active) text('clip-status', '文本已发出，对方写入结果未知。');
+    } catch (error) { if (active === ctx) text('clip-status', error.message); }
+  };
+  byId('copy').onclick = async () => {
+    const ctx = active;
+    try {
+      if (!navigator.clipboard?.writeText) throw Error('浏览器未允许写入剪贴板。');
+      await navigator.clipboard.writeText(ctx.remoteText);
+      if (ctx === active) text('clip-status', '已复制到本机剪贴板。');
+    } catch (error) { if (ctx === active) text('clip-status', error.message); }
+  };
+
+  const dispose = () => {
+    signal.abort();
+    finish();
+    files.element.remove();
+  };
+  window.addEventListener('pagehide', () => finish(), { signal: signal.signal });
+  window.addEventListener('storage', event => {
+    if ((event.key == null || event.key === 'mumudesk_console_token') && event.newValue !== account.token) {
+      dispose();
+      location.reload();
+    }
+  }, { signal: signal.signal });
+  async function verify() {
+    if (!account.token) return login(id.value);
+    try {
+      account.user ??= await api('POST', '/api/currentUser', { id: '', uuid: '' }, { skipUnauthorized: true });
+      if (signal.signal.aborted) return;
+      if (!account.user || typeof account.user !== 'object') throw Error('控制台未返回有效的登录信息。');
+      ready = true;
+      finish();
+    } catch (error) {
+      if (signal.signal.aborted) return;
+      if (error.status === 401 || error.status === 400) {
+        clearToken();
+        return login(id.value);
+      }
+      status('error', '暂时无法验证登录', error.message);
+      tell('请检查网络后刷新页面。');
+    }
+  }
+  void verify();
+  return dispose;
 }
-connect.addEventListener('click', connectWeb);
-window.addEventListener('pagehide', clean);
+
+if (!document.getElementById('app')) mountRemote(document.getElementById('remote-app'));

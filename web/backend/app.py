@@ -60,6 +60,7 @@ CSP = (
     "connect-src 'self' https://challenges.cloudflare.com; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: https:; "
+    "media-src 'self' blob:; "
     "font-src 'self' data:; "
     "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )

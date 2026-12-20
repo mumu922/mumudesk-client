@@ -14,6 +14,8 @@ mod device_policy;
 pub(crate) mod relay;
 #[cfg(all(windows, feature = "flutter"))]
 pub(crate) mod update;
+#[cfg(all(windows, feature = "flutter"))]
+pub(crate) mod web_agent;
 
 pub const NAME: &str = "MuMuDesk";
 pub const SERVER: &str = "124.220.192.148";

@@ -99,17 +99,31 @@ jobs:
         shell: pwsh
         run: |
           Push-Location $env:MUMUDESK_SOURCE
-          cargo build --locked --lib --features flutter --target x86_64-pc-windows-msvc
+          # flutter/windows/CMakeLists.txt installs from target/debug, not
+          # target/<triple>/debug. Use the runner's native MSVC target.
+          cargo build --locked --lib --features flutter
           if ($LASTEXITCODE -ne 0) { throw 'Rust Windows library compile failed' }
+          if (!(Test-Path -LiteralPath 'target\debug\librustdesk.dll' -PathType Leaf)) {
+            throw 'Missing CMake install input: target\debug\librustdesk.dll'
+          }
           Pop-Location
 
       - name: Compile Flutter Windows Debug application
         shell: pwsh
         run: |
           Push-Location (Join-Path $env:MUMUDESK_SOURCE 'flutter')
-          flutter build windows --debug
-          if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows compile failed' }
-          $exe = Get-ChildItem build\windows\x64\runner\Debug -Filter MuMuDesk.exe -Recurse | Select-Object -First 1
-          if (!$exe) { throw 'MuMuDesk.exe was not produced' }
-          "Flutter Windows Debug output: $($exe.FullName)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $log = Join-Path $env:RUNNER_TEMP 'flutter-windows.log'
+          flutter build windows --debug --no-pub --verbose *> $log
+          if ($LASTEXITCODE -ne 0) {
+            Select-String -Path $log -Pattern 'CMake Error|cannot find|error |Error:' -Context 1,4 | Select-Object -Last 25
+            Get-Content -LiteralPath $log -Tail 40
+            throw 'Flutter Windows compile failed'
+          }
+          $out = 'build\windows\x64\runner\Debug'
+          $exe = Get-FileHash -LiteralPath "$out\MuMuDesk.exe"
+          $dll = Get-FileHash -LiteralPath "$out\librustdesk.dll"
+          if ($dll.Hash -ne (Get-FileHash -LiteralPath '..\target\debug\librustdesk.dll').Hash) {
+            throw 'CMake did not install the freshly built Rust DLL'
+          }
+          "Windows Debug SHA-256: MuMuDesk.exe $($exe.Hash), librustdesk.dll $($dll.Hash)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           Pop-Location

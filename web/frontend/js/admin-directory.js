@@ -10,10 +10,40 @@ const actions = {
 };
 const labels = { active: '正常', frozen: '冻结策略', banned: '封禁策略' };
 const policies = { freeze: 'frozen', ban: 'banned', unfreeze: 'active', unban: 'active' };
-const devicesUrl = '/api/admin/devices?schema=2';
+const devicesUrl = '/api/admin/devices';
 const relayUrl = '/api/admin/relays';
 const validRef = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 const version = value => Number.isSafeInteger(value) && value >= 0;
+
+function deviceRows(data) {
+  if (!Array.isArray(data?.devices)) throw new Error('无法读取设备列表。');
+  const seen = new Set();
+  return data.devices.map(row => {
+    const id = row?.id;
+    // The local schema uses an opaque reference and a versioned policy. A
+    // malformed versioned record must never fall back to the ID-only contract.
+    const strict = data.schema === 2 || (row?.status == null && row?.policy != null);
+    const ref = strict ? row?.device_ref : row?.device_ref ?? id;
+    if (!validRef(ref) || seen.has(ref) || !id || (strict && (!version(row.revision) ||
+        !Object.hasOwn(labels, row.policy) || !row.uuid || ![true, false, null].includes(row.online)))) {
+      throw new Error('设备管理数据不完整，不能执行管理操作。');
+    }
+    seen.add(ref);
+    const policy = strict ? row.policy : row.status === 'normal' ? 'active' :
+      ['frozen', 'banned'].includes(row.status) ? row.status : null;
+    const account = row.email || row.username || (row.email === null && row.username === null ? '未绑定' : '未知');
+    return { ...row, strict, policy, account, device_ref: ref, online: typeof row.online === 'boolean' ? row.online : null };
+  });
+}
+
+function matchesTarget(result, device, action, requestId) {
+  if (!result || !(result.device_ref || result.id || result.device_id)) return false;
+  if ((result.id != null && result.id !== device.id) || (result.device_id != null && result.device_id !== device.id) ||
+      (result.uuid != null && device.uuid && result.uuid !== device.uuid)) return false;
+  const fields = { device_ref: device.device_ref, action, request_id: requestId };
+  return Object.entries(fields).every(([key, value]) =>
+    (!device.strict && !Object.hasOwn(result, key)) || result[key] === value);
+}
 
 function validEndpoint(endpoint) {
   const match = /^((?:\d{1,3}\.){3}\d{1,3})(?::(\d{4,5}))?$/.exec(endpoint);
@@ -80,32 +110,39 @@ export function adminDirectory({ h, icon, openModal, toast, errText, formatId, f
     reason.maxLength = 160;
     const requestId = crypto.randomUUID();
     formDialog(title, formatId(device.id) + ' · ' + help, [
-      item('设备 UUID', device.uuid), item('绑定账号', device.email || device.username || '未绑定'),
+      item('设备 UUID', device.uuid), item('绑定账号', device.account),
       h('label', {}, '原因（写入管理员审计）', reason),
     ], async () => {
       const text = reason.value.trim();
       if (!text) throw new Error('请填写操作原因');
-      const { status, data: result } = await api('POST', '/api/admin/devices/' + encodeURIComponent(device.device_ref) + '/' + action,
+      const { status, data: result } = await api('POST', devicesUrl + '/' + encodeURIComponent(device.device_ref) + '/' + action,
         { revision: device.revision, reason: text, request_id: requestId }, { withStatus: true });
       if (status === 202) return { text: '操作已排队，尚未确认生效。' };
-      if (result?.device_ref !== device.device_ref || result?.action !== action || result?.request_id !== requestId) {
+      if (!matchesTarget(result, device, action, requestId)) {
         throw new Error('设备操作回执不匹配，请刷新核对。');
       }
-      if (result.state === 'failed') throw new Error('服务端未执行该操作，请核对设备状态。');
-      if (Object.hasOwn(policies, action) && result.hbbs_enforced !== true) {
+      if (result.state === 'failed' || result.ok === false || result.error) throw new Error('服务端未执行该操作，请核对设备状态。');
+      if (Object.hasOwn(policies, action) && result.hbbs_enforced === false) {
         return { text: '尚未确认生效，ID 服务器尚未强制执行。' };
       }
-      if (status !== 200 || result.state !== 'applied' || !result.applied_at || !version(result.revision) ||
+      const expected = policies[action] === 'active' ? 'normal' : policies[action];
+      const confirmed = device.strict
+        ? result.state === 'applied' && result.applied_at && version(result.revision) && result.revision > device.revision
+        : (!Object.hasOwn(result, 'state') || result.state === 'applied') &&
+          (expected ? result.status === expected : action === 'force-offline' || result.unbound === true || result.state === 'applied');
+      if (status !== 200 || !confirmed ||
           (action === 'force-offline' && result.sessions_ended !== true) ||
-          result.revision <= device.revision || (action !== 'unbind' && result.hbbs_enforced !== true)) {
+          (action !== 'unbind' && result.hbbs_enforced !== true)) {
         return { text: '尚未确认生效，请稍后刷新设备状态。' };
       }
       if (!live()) return {};
       const data = await api('GET', devicesUrl);
-      const row = data?.devices?.find(d => d.device_ref === device.device_ref);
-      const ok = row && row.uuid === device.uuid && row.revision === result.revision &&
-        (action === 'force-offline' ? row.online === false :
-          action === 'unbind' ? row.username === null && row.email === null && row.policy === device.policy :
+      const row = deviceRows(data).find(d => d.device_ref === device.device_ref);
+      const ok = row && row.id === device.id && (!device.uuid || row.uuid === device.uuid) &&
+        row.strict === device.strict && (!device.strict || row.revision === result.revision) &&
+        (action === 'force-offline' ? row.online === false &&
+            (row.strict || (row.hbbs_registered === false && row.hbbs_enforced === true)) :
+          action === 'unbind' ? row.username === null && row.email === null && row.user_id == null && row.policy === device.policy :
           row.policy === policies[action] && row.hbbs_enforced === true);
       return { ok, text: ok ? title + '已生效' : '设备回读与操作回执不一致，请核对。' };
     }, !['unfreeze', 'unban'].includes(action));
@@ -113,25 +150,23 @@ export function adminDirectory({ h, icon, openModal, toast, errText, formatId, f
 
   async function history(device) {
     try {
-      const result = await api('GET', '/api/admin/devices/' + encodeURIComponent(device.device_ref) + '/history');
+      const result = Array.isArray(device.events) ? device :
+        await api('GET', devicesUrl + '/' + encodeURIComponent(device.device_ref) + '/history');
       if (!live()) return;
       if (!Array.isArray(result?.events)) throw new Error('无法读取注册和改名记录');
       openModal({ title: '注册与改名记录', subtitle: device.uuid, icon: 'clock', maxWidth: 560,
         body: h('div', { class: 'mm-stack' }, result.events.length ? result.events.map(e =>
           h('div', { class: 'mm-history' },
             chip(({ register: '注册', rename: '改名' })[e.event] || '其他'),
-            h('strong', {}, [e.old_id, e.id].filter(Boolean).map(formatId).join(' → ')),
-            note([fullTime(e.at), e.source_ip, e.result].filter(v => v != null).join(' · ')),
+            h('strong', {}, [e.old_id, e.id].filter(Boolean).map(formatId).join(' → ') ||
+              (typeof e.detail === 'string' ? e.detail : e.event)),
+            note([fullTime(e.at ?? e.created_at), e.actor, e.source_ip, e.result].filter(v => v != null).join(' · ')),
           )) : note('没有相关记录')) });
     } catch (e) { if (live()) toast(errText(e), 'error'); }
   }
 
   function devices(data, state) {
-    const rows = data?.devices;
-    if (!Array.isArray(rows) || rows.some(d => !validRef(d?.device_ref) || !version(d.revision) ||
-        !Object.hasOwn(labels, d.policy) || !d.id || !d.uuid || ![true, false, null].includes(d.online))) {
-      throw new Error('设备管理数据不完整，不能执行管理操作。');
-    }
+    const rows = deviceRows(data);
     const search = box('搜索 ID、UUID、账号或来源 IP', 'search', state.deviceSearch);
     const list = h('div', { class: 'mm-stack' });
     function paint() {
@@ -140,18 +175,22 @@ export function adminDirectory({ h, icon, openModal, toast, errText, formatId, f
       const selected = rows.filter(d => [d.hostname, d.id, d.uuid, d.email, d.username, d.source_ip]
         .some(v => String(v || '').toLowerCase().includes(query)));
       list.replaceChildren(...selected.map(d => {
-        const verbs = d.policy === 'banned' ? ['unban'] : [d.policy === 'frozen' ? 'unfreeze' : 'freeze', 'ban'];
-        if (d.email || d.username) verbs.push('unbind');
-        if (d.online !== false) verbs.push('force-offline');
+        const verbs = !d.policy ? [] : d.policy === 'banned' ? ['unban'] : [d.policy === 'frozen' ? 'unfreeze' : 'freeze', 'ban'];
+        if (d.policy && (d.email || d.username)) verbs.push('unbind');
+        if (d.policy && (d.strict ? d.online !== false : d.online === true || d.hbbs_registered === true)) verbs.push('force-offline');
         return h('article', { class: 'mm-device' },
           h('div', { class: 'mm-line' }, h('span', { class: 'mm-symbol' }, icon('monitor', 19)),
             h('strong', { class: 'mm-grow' }, d.hostname || '未命名设备'),
             chip(d.online === null ? '在线状态未知' : d.online ? '在线' : '离线', d.online ? 'ok' : ''),
-            chip(labels[d.policy], d.policy !== 'active' ? 'warn' : ''),
-            d.policy !== 'active' ? chip(d.hbbs_enforced === true ? 'ID 服务器已执行' :
+            chip(labels[d.policy] || '策略未知', d.policy !== 'active' ? 'warn' : ''),
+            d.policy && d.policy !== 'active' ? chip(d.hbbs_enforced === true ? 'ID 服务器已执行' :
               d.hbbs_enforced === false ? 'ID 服务器尚未强制执行' : '强制执行状态未知', 'warn') : null),
-          h('div', { class: 'mm-fields' }, item('设备 ID', formatId(d.id)), item('绑定账号', d.email || d.username || '未绑定'),
-            item('来源 IP', d.source_ip), item('UUID', d.uuid), item('最近心跳', fullTime(d.last_seen))),
+          h('div', { class: 'mm-fields' }, item('设备 ID', formatId(d.id)), item('绑定账号', d.account),
+            item('来源 IP', d.source_ip), item('UUID', d.uuid), item('最近心跳', fullTime(d.last_seen)),
+            item('ID 服务器注册', d.hbbs_registered === true ? '已注册' : d.hbbs_registered === false ? '未注册' : '未知'),
+            d.policy === 'active' ? item('ID 服务器策略', d.hbbs_enforced === true ? '已执行' :
+              d.hbbs_enforced === false ? '尚未执行' : '未知') : null,
+            d.cpu ? item('CPU', d.cpu) : null, d.memory ? item('内存', d.memory) : null),
           h('div', { class: 'mm-line' }, button('注册与改名记录', () => history(d)),
             h('span', { class: 'mm-grow' }), ...verbs.map(v =>
               button(actions[v][0], () => deviceAction(d, v), v === 'ban' ? 'danger' : 'outline'))));
@@ -159,7 +198,7 @@ export function adminDirectory({ h, icon, openModal, toast, errText, formatId, f
       if (!selected.length) list.append(note(query ? '没有匹配的设备' : '暂无登记设备'));
     }
     search.addEventListener('input', paint);
-    pane.replaceChildren(heading('设备管理', '共 ' + rows.length + ' 台 · 在线状态来自 ID 服务器', refresh()), search, list);
+    pane.replaceChildren(heading('设备管理', '共 ' + rows.length + ' 台 · 在线、注册与限制状态分别显示', refresh()), search, list);
     paint();
   }
 

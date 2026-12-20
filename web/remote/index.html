@@ -3,11 +3,88 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
   <title>远程桌面 · 沐木远控</title>
-  <link rel="stylesheet" href="./remote.css">
+  <link rel="icon" href="/assets/mumu-cat.svg">
+  <link rel="stylesheet" href="/remote/remote.css">
 </head>
 <body>
-  <main id="remote-app" aria-live="polite"></main>
-  <script type="module" src="./src/page.js"></script>
+  <main id="remote-app">
+    <header class="remote-top">
+      <a href="/devices" class="brand"><img alt="" width="38" height="38" src="/assets/mumu-cat.svg">沐木远控</a>
+      <h1>远程桌面</h1>
+      <a href="/devices" class="back">返回设备列表 <span aria-hidden="true">↗</span></a>
+    </header>
+    <div class="remote-main">
+      <section class="viewer" aria-label="远程桌面">
+        <div class="toolbar" role="toolbar" aria-label="桌面工具">
+          <select id="view-mode" aria-label="显示模式"><option value="fit">适应窗口</option><option value="native">原始尺寸</option></select>
+          <button id="fullscreen">全屏</button>
+          <select id="display" disabled aria-label="选择显示器"><option>显示器</option></select>
+          <select id="quality" disabled aria-label="画质"><option value="2">流畅</option><option value="3" selected>均衡</option><option value="4">高清</option></select>
+          <button id="game" disabled aria-pressed="false">游戏模式</button>
+          <button id="file" disabled>文件传输</button>
+          <button id="relative" disabled aria-pressed="false">相对鼠标</button>
+          <button id="keyboard" disabled>键盘</button>
+          <button id="cad" disabled>Ctrl + Alt + Del</button>
+          <button id="privacy" disabled aria-pressed="false">隐私屏</button>
+          <button id="restart" disabled>重启设备</button>
+        </div>
+        <div class="surface-wrap" tabindex="0" aria-label="远程画面">
+          <canvas width="1280" height="720"></canvas>
+          <video playsinline muted></video>
+          <input id="remote-keyboard" type="text" tabindex="-1" aria-label="远程键盘输入" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <div class="surface-empty">
+            <img src="/remote/src/cat.svg" alt="">
+            <strong id="empty-title">准备连接你的设备</strong>
+            <span id="empty-detail">输入对方的设备 ID，等待对方接受连接。</span>
+          </div>
+        </div>
+        <div class="viewer-footer">
+          <div class="status" role="status" data-state="idle"><span id="status-text">正在验证登录…</span></div>
+          <span id="route-pill">线路待确认</span>
+          <button id="disconnect" disabled>断开</button>
+        </div>
+      </section>
+      <aside class="side">
+        <section class="card">
+          <h2>连接设备</h2>
+          <form id="connection" autocomplete="off">
+            <label for="device-id">设备 ID</label>
+            <input id="device-id" required maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="数字 ID 或自定义 ID" disabled>
+            <label for="device-password">设备密码 <small>选填</small></label>
+            <input id="device-password" type="password" autocomplete="off" placeholder="留空由对方点击接受" disabled>
+            <div class="actions"><button type="submit" class="primary" id="connect" disabled>连接</button><button type="button" id="reconnect" disabled>重连</button></div>
+          </form>
+          <p class="notice" id="notice" role="status">密码仅用于本次端到端验证。</p>
+          <p id="policy" hidden></p>
+        </section>
+        <section class="card">
+          <h2>连接信息</h2>
+          <div class="metrics">
+            <div><b id="fps">—</b>FPS</div>
+            <div><b id="latency">—</b>延迟 ms</div>
+            <div><b id="rate">—</b>视频 kbps</div>
+          </div>
+          <dl id="connection-info">
+            <dt>中转节点</dt><dd id="relay">—</dd>
+            <dt>目录版本</dt><dd id="revision">—</dd>
+            <dt>画面</dt><dd id="format">—</dd>
+            <dt>键鼠权限</dt><dd id="permission">—</dd>
+          </dl>
+        </section>
+        <section class="card">
+          <h2>文本剪贴板</h2>
+          <div class="actions">
+            <button id="paste" disabled>发送到对方</button>
+            <button id="copy" disabled>复制到本机</button>
+          </div>
+          <p id="clip-status">授权后可双向传送文本。</p>
+        </section>
+      </aside>
+    </div>
+    <noscript>请启用 JavaScript 后重新打开远程桌面。</noscript>
+  </main>
+  <script type="module" src="/remote/src/page.js"></script>
 </body>
 </html>

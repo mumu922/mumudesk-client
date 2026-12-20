@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_hbb/common.dart' show bind, showToast;
+import 'package:flutter_hbb/common.dart' show showToast;
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/utils/http_service.dart' as http;
 import 'package:flutter_hbb/utils/mumudesk_credentials.dart';
@@ -14,93 +14,86 @@ import 'mumudesk_theme.dart';
 /// Contributor relay controls. The card never invents online state or points.
 /// A missing Lux endpoint is shown as unknown and disables mutating controls.
 class MuMuContributorCard extends StatefulWidget {
-  const MuMuContributorCard({super.key});
+  /// Return null if this device is not running the named relay. A remote
+  /// active_users snapshot must never be echoed back as a local measurement.
+  final Future<int?> Function(String nodeId)? readActiveCount;
+
+  const MuMuContributorCard({super.key, this.readActiveCount});
 
   @override
   State<MuMuContributorCard> createState() => _MuMuContributorCardState();
 }
 
 class _MuMuContributorCardState extends State<MuMuContributorCard> {
-  static const _enabledKey = 'mumudesk-contributor-enabled';
-  static const _uploadKey = 'mumudesk-contributor-upload-mbps';
-  static const _monthlyKey = 'mumudesk-contributor-monthly-bytes';
-  static const _cpuKey = 'mumudesk-contributor-cpu-percent';
-  static const _scheduleKey = 'mumudesk-contributor-schedule';
-  static const _endpointKey = 'mumudesk-contributor-endpoint';
-  static const _publicKeyKey = 'mumudesk-contributor-public-key';
-  static const _regionKey = 'mumudesk-contributor-region';
-
-  bool _enabled = false;
-  bool _busy = false;
-  String _effective = 'unknown';
-  String _source = 'unknown';
+  Map<String, dynamic> _receipt = const {};
+  String? _login;
+  String? _notice;
   String? _error;
-  int? _revision;
-  int? _todayBytes;
-  int? _monthBytes;
-  int? _todayPoints;
-  int? _monthPoints;
-  int? _activeUsers;
+  bool _busy = false;
+  int? _draftRevision;
+  bool _ownDevice = false;
   double? _probeRttMs;
   double? _probeKbps;
   String? _probeScope;
-  DateTime? _lastHeartbeat;
   int _heartbeatSequence = 0;
   Timer? _statusTimer;
+  Timer? _expiryTimer;
   Set<int> _weekdays = {1, 2, 3, 4, 5};
   TimeOfDay _startTime = const TimeOfDay(hour: 9, minute: 0);
   TimeOfDay _endTime = const TimeOfDay(hour: 22, minute: 0);
-  late final TextEditingController _upload;
-  late final TextEditingController _monthly;
-  late final TextEditingController _cpu;
-  late final TextEditingController _endpoint;
-  late final TextEditingController _publicKey;
-  late final TextEditingController _region;
+  final _upload = TextEditingController();
+  final _monthly = TextEditingController();
+  final _cpu = TextEditingController();
+  final _endpoint = TextEditingController();
+  final _publicKey = TextEditingController();
+  final _region = TextEditingController();
 
-  bool get _loggedIn => MuMuDeskCredential.currentLogin != null;
-  bool get _live => _source == 'live';
-  bool get _isolated => _source == 'local-isolated';
-  bool get _canEdit => (_live || _isolated) && !_busy && _loggedIn;
+  bool get _current => mounted && _login != null &&
+      MuMuDeskCredential.currentLogin == _login;
+  bool get _enabled => _receipt['enabled'] == true;
+  bool get _live => _receipt['source'] == 'production';
+  bool get _isolated => _receipt['source'] == 'local-isolated';
+  bool get _canEdit => !_busy && _current && (_live || _isolated);
+  bool get _canProbe => _isolated || (_ownDevice && _endpoint.text.isNotEmpty);
+  bool get _registered => _isolated ||
+      (_canProbe && _publicKey.text.isNotEmpty && _region.text.isNotEmpty);
+  int? _value(String key) => _receipt[key] is int ? _receipt[key] as int : null;
+  DateTime? _timeStamp(String key) {
+    final seconds = _value(key);
+    if (seconds == null || seconds <= 0 || seconds > 253402300799) return null;
+    return DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  }
+
+  String get _effective {
+    final value = _receipt['effective'];
+    final status = value is String && value.isNotEmpty ? value : _receipt['status'];
+    if (status == 'stopped' && _enabled) return 'unknown';
+    if (status == 'online' || status == 'limited') {
+      final last = _timeStamp('last_heartbeat_at');
+      final until = _timeStamp('online_until');
+      if (!_enabled || value == false || last == null || until == null ||
+          !until.isAfter(last)) return 'unknown';
+      final now = DateTime.now();
+      if (!until.isAfter(now) ||
+          now.difference(last) >= const Duration(minutes: 2)) return 'expired';
+      if (last.isAfter(now.add(const Duration(seconds: 30)))) return 'unknown';
+    }
+    return status is String ? status : 'unknown';
+  }
 
   @override
   void initState() {
     super.initState();
-    _enabled = bind.mainGetLocalOption(key: _enabledKey) == 'Y';
-    _upload = TextEditingController(
-        text: bind.mainGetLocalOption(key: _uploadKey).isEmpty
-            ? '0'
-            : bind.mainGetLocalOption(key: _uploadKey));
-    _monthly = TextEditingController(
-        text: bind.mainGetLocalOption(key: _monthlyKey).isEmpty
-            ? '0'
-            : bind.mainGetLocalOption(key: _monthlyKey));
-    _cpu = TextEditingController(
-        text: bind.mainGetLocalOption(key: _cpuKey).isEmpty
-            ? '0'
-            : bind.mainGetLocalOption(key: _cpuKey));
-    _endpoint = TextEditingController(text: bind.mainGetLocalOption(key: _endpointKey));
-    _publicKey = TextEditingController(text: bind.mainGetLocalOption(key: _publicKeyKey));
-    _region = TextEditingController(text: bind.mainGetLocalOption(key: _regionKey));
-    final savedSchedule = bind.mainGetLocalOption(key: _scheduleKey);
-    if (savedSchedule.isNotEmpty) {
-      try {
-        _readSchedule(jsonDecode(savedSchedule));
-      } catch (_) {
-        // Keep the safe weekday/time defaults when a local preference is stale.
-      }
-    }
     unawaited(_refresh());
-    // The service owns the heartbeat. Poll its signed status so a missed
-    // heartbeat or directory removal is visible to the user.
     _statusTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (_busy) return;
-      unawaited(_enabled && (_live || _isolated) ? _sendHeartbeat() : _refresh());
+      if (!_busy) unawaited(_refresh(heartbeat: true));
     });
   }
 
   @override
   void dispose() {
     _statusTimer?.cancel();
+    _expiryTimer?.cancel();
     _upload.dispose();
     _monthly.dispose();
     _cpu.dispose();
@@ -120,118 +113,176 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
   }
 
   void _readProbe(dynamic value) {
-    if (value is! Map) return;
-    final rtt = value['rtt_ms'];
-    final kbps = value['measured_kbps'];
-    _probeRttMs = rtt is num ? rtt.toDouble() : null;
-    _probeKbps = kbps is num ? kbps.toDouble() : null;
-    _probeScope = value['probe_scope'] is String ? value['probe_scope'] as String : null;
+    final valid = value is Map && (value['probe_scope'] == 'real' ||
+        value['probe_scope'] == 'loopback');
+    final rtt = valid ? value['rtt_ms'] : null;
+    final kbps = valid ? value['measured_kbps'] : null;
+    _probeRttMs = rtt is num && rtt >= 0 ? rtt.toDouble() : null;
+    _probeKbps = kbps is num && kbps >= 0 ? kbps.toDouble() : null;
+    _probeScope = valid ? value['probe_scope'] as String : null;
   }
 
-  Future<Uri> _server() async {
-    final server = Uri.parse(await bind.mainGetApiServer());
-    if (server.scheme != 'https' &&
-        !(server.scheme == 'http' && server.host == '127.0.0.1')) {
-      throw const FormatException('贡献节点接口需要 HTTPS 连接');
+  void _clear({bool clearDraft = false}) {
+    _expiryTimer?.cancel();
+    _receipt = const {};
+    _ownDevice = false;
+    _notice = null;
+    _readProbe(null);
+    _endpoint.clear();
+    _publicKey.clear();
+    _region.clear();
+    if (clearDraft) {
+      _draftRevision = null;
+      _heartbeatSequence = 0;
+      _upload.clear();
+      _monthly.clear();
+      _cpu.clear();
+      _weekdays = {1, 2, 3, 4, 5};
+      _startTime = const TimeOfDay(hour: 9, minute: 0);
+      _endTime = const TimeOfDay(hour: 22, minute: 0);
     }
-    return server;
   }
 
-  Map<String, String> get _headers => {
-        'Content-Type': 'application/json',
-        'Authorization':
-            'Bearer ${bind.mainGetLocalOption(key: 'access_token')}',
-      };
+  Future<void> _run(Future<void> Function() action) async {
+    if (_busy || !mounted) return;
+    final login = MuMuDeskCredential.currentLogin;
+    setState(() {
+      if (_login != login) _clear(clearDraft: true);
+      _login = login;
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (login == null) throw const FormatException('登录后才能读取贡献节点状态');
+      await action();
+    } catch (error) {
+      if (!mounted) return;
+      _clear();
+      _error = error is FormatException ? error.message : '贡献状态读取失败，请刷新重试';
+    } finally {
+      if (mounted) {
+        setState(() {
+          if (login != MuMuDeskCredential.currentLogin) {
+            _clear(clearDraft: true);
+            _error = '登录状态已变化，请刷新贡献状态';
+          }
+          _busy = false;
+        });
+      }
+    }
+  }
 
-  Future<void> _refresh() async {
-    if (!_loggedIn) {
-      if (mounted) setState(() { _source = 'unknown'; _error = '登录后才能读取贡献节点状态'; });
+  Future<Map<String, dynamic>> _request(
+      http.HttpMethod method, String route, {Map<String, dynamic>? data}) async {
+    final server = Uri.parse(await bind.mainGetApiServer());
+    final local = server.host == '127.0.0.1' && server.scheme == 'http';
+    if (server.userInfo.isNotEmpty ||
+        (!local && server.origin != 'https://desk.521015.xyz')) {
+      throw const FormatException('贡献接口地址不受信任');
+    }
+    final source = local ? 'local-isolated' : 'production';
+    if (!_current || (_receipt.isNotEmpty && _receipt['source'] != source)) {
+      throw const FormatException('登录或服务地址已变化，请刷新贡献状态');
+    }
+    final response = await http.HttpService().sendRequest(
+      server.resolve('/api/contributor/$route'), method,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ${bind.mainGetLocalOption(key: 'access_token')}',
+      },
+      body: data == null ? null : jsonEncode({
+        ...data,
+        'request_id': 'desktop-${DateTime.now().microsecondsSinceEpoch}',
+      }),
+    );
+    if (!_current) throw const FormatException('登录状态已变化，请刷新贡献状态');
+    final body = _json(response);
+    if (response.statusCode == 409 && (method == http.HttpMethod.put || route == 'stop')) {
+      await _readStatus();
+      _draftRevision = _value('revision');
+      _notice = '贡献配置已变化，已更新版本并保留草稿，请重新确认后保存';
+      return const {};
+    }
+    if (response.statusCode != 200 && response.statusCode != 202) {
+      throw FormatException(body?['error']?.toString() ??
+          '贡献节点请求失败（HTTP ${response.statusCode}）');
+    }
+    if (body == null || body['source'] != source || body['error'] != null) {
+      throw const FormatException('贡献回执来源或内容无效，请刷新确认');
+    }
+    if (response.statusCode == 202) {
+      if (method != http.HttpMethod.put && route != 'stop') {
+        throw const FormatException('尚未收到贡献状态回执');
+      }
+      _notice = route == 'stop' ? '已申请停止，等待摘除回执' : '已提交配置，等待服务端确认';
+      return const {};
+    }
+    return body;
+  }
+
+  Future<void> _readStatus() async {
+    final body = await _request(http.HttpMethod.get, 'me');
+    if (body['enabled'] is! bool || body['revision'] is! int ||
+        (body['revision'] as int) < 0) {
+      throw const FormatException('贡献状态缺少开关或有效版本，请刷新确认');
+    }
+    final uuid = await bind.mainGetUuid();
+    if (!_current) return;
+    if (_receipt.isNotEmpty &&
+        (_receipt['source'] != body['source'] || _receipt['node_id'] != body['node_id'])) {
+      _clear(clearDraft: true);
+    }
+    _receipt = body;
+    _ownDevice = uuid.isNotEmpty && uuid == body['device_uuid'];
+    _notice = body['error_code']?.toString();
+    if (body['probe'] != null || body['last_probe'] != null) {
+      _readProbe(body['probe'] ?? body['last_probe']);
+    }
+    String field(String key) => body[key] is String ? (body[key] as String).trim() : '';
+    _endpoint.text = field('endpoint');
+    _publicKey.text = field('public_key');
+    _region.text = field('region');
+    if (_draftRevision == null) {
+      final limits = body['limits'];
+      String limit(String key) {
+        final value = body[key] ?? (limits is Map ? limits[key] : null);
+        return value is int && value >= 0 ? '$value' : '';
+      }
+      _upload.text = limit('upload_limit_mbps');
+      _monthly.text = limit('monthly_limit_bytes');
+      _cpu.text = limit('cpu_limit_percent');
+      _readSchedule(body['schedule']);
+    }
+    _expiryTimer?.cancel();
+    if (_effective == 'online' || _effective == 'limited') {
+      final until = _timeStamp('online_until')!;
+      final expiry = _timeStamp('last_heartbeat_at')!.add(const Duration(minutes: 2));
+      _expiryTimer = Timer((until.isBefore(expiry) ? until : expiry).difference(DateTime.now()),
+          () { if (mounted) setState(() {}); });
+    }
+  }
+
+  Future<void> _refresh({bool heartbeat = false}) => _run(() async {
+    await _readStatus();
+    final readCount = widget.readActiveCount;
+    final id = _receipt['node_id'];
+    if (!heartbeat || !_current || !_enabled || !_ownDevice ||
+        readCount == null || id is! String || id.isEmpty ||
+        !const {'starting', 'online', 'limited', 'offline', 'expired'}.contains(_effective)) {
       return;
     }
-    try {
-      final response = await http.get((await _server()).resolve('/api/contributor/me'), headers: _headers);
-      final body = _json(response);
-      if (response.statusCode == 404) {
-        throw const FormatException('Lux 尚未提供贡献节点接口');
-      }
-      if (response.statusCode != 200 || body == null) {
-        throw FormatException(body?['error']?.toString() ?? '贡献状态读取失败');
-      }
-      if (!mounted) return;
-      setState(() {
-        _source = body['source']?.toString() == 'local-isolated'
-            ? 'local-isolated'
-            : 'live';
-        _error = null;
-        _revision = body['revision'] is int ? body['revision'] as int : null;
-        _enabled = body['enabled'] == true;
-        _effective = body['effective']?.toString() ?? body['status']?.toString() ?? 'unknown';
-        _todayBytes = body['today_bytes'] is int ? body['today_bytes'] as int : null;
-        _monthBytes = body['month_bytes'] is int ? body['month_bytes'] as int : null;
-        _todayPoints = body['today_points'] is int ? body['today_points'] as int : null;
-        _monthPoints = body['month_points'] is int ? body['month_points'] as int : null;
-        _activeUsers = body['active_users'] is int ? body['active_users'] as int : null;
-        _readProbe(body['probe'] ?? body['last_probe']);
-        if (body['endpoint'] is String) _endpoint.text = body['endpoint'] as String;
-        if (body['public_key'] is String) _publicKey.text = body['public_key'] as String;
-        if (body['region'] is String) _region.text = body['region'] as String;
-        _readSchedule(body['schedule']);
-        if (body['schedule'] is Map) {
-          unawaited(bind.mainSetLocalOption(
-              key: _scheduleKey, value: jsonEncode(body['schedule'])));
-        }
-        final heartbeat = body['last_heartbeat_at'];
-        _lastHeartbeat = heartbeat is int
-            ? DateTime.fromMillisecondsSinceEpoch(heartbeat * 1000)
-            : null;
-        final limits = body['limits'];
-        if (limits is Map) {
-          if (limits['upload_limit_mbps'] is int) _upload.text = '${limits['upload_limit_mbps']}';
-          if (limits['monthly_limit_bytes'] is int) _monthly.text = '${limits['monthly_limit_bytes']}';
-          if (limits['cpu_limit_percent'] is int) _cpu.text = '${limits['cpu_limit_percent']}';
-        }
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() { _source = 'unknown'; _effective = 'unknown'; _error = e.toString().replaceFirst('FormatException: ', ''); });
+    final count = await readCount(id);
+    if (count == null || count < 0) {
+      _notice = '本机节点未返回实时连接数，未发送心跳';
+      return;
     }
-  }
-
-  Future<void> _sendHeartbeat() async {
-    if (!_loggedIn || !_enabled || !(_live || _isolated)) return;
-    try {
-      final response = await http.post(
-        (await _server()).resolve('/api/contributor/heartbeat'),
-        headers: _headers,
-        body: jsonEncode({
-          'request_id': 'desktop-heartbeat-${DateTime.now().microsecondsSinceEpoch}',
-          'sequence': ++_heartbeatSequence,
-          'observed_at': DateTime.now().millisecondsSinceEpoch ~/ 1000,
-          'active_count': _activeUsers ?? 0,
-        }),
-      );
-      final body = _json(response);
-      if (response.statusCode != 200 || body == null) {
-        throw FormatException(body?['error']?.toString() ?? '心跳未收到服务端回执');
-      }
-      if (!mounted) return;
-      setState(() {
-        _source = body['source']?.toString() == 'local-isolated' ? 'local-isolated' : 'live';
-        _error = null;
-        _revision = body['revision'] is int ? body['revision'] as int : _revision;
-        _effective = body['effective']?.toString() ?? body['status']?.toString() ?? 'unknown';
-        final heartbeat = body['last_heartbeat_at'];
-        _lastHeartbeat = heartbeat is int ? DateTime.fromMillisecondsSinceEpoch(heartbeat * 1000) : null;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _source = 'unknown';
-        _effective = 'unknown';
-        _error = e.toString().replaceFirst('FormatException: ', '');
-      });
-    }
-  }
+    await _request(http.HttpMethod.post, 'heartbeat', data: {
+      'sequence': ++_heartbeatSequence,
+      'observed_at': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      'active_count': count,
+    });
+    await _readStatus();
+  });
 
   int? _integer(TextEditingController controller, String label) {
     final value = int.tryParse(controller.text.trim());
@@ -281,7 +332,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
       if (parts.length != 2) return fallback;
       final hour = int.tryParse(parts[0]);
       final minute = int.tryParse(parts[1]);
-      if (hour == null || minute == null || hour > 23 || minute > 59) return fallback;
+      if (hour == null || minute == null || hour < 0 || minute < 0 || hour > 23 || minute > 59) return fallback;
       return TimeOfDay(hour: hour, minute: minute);
     }
     if (days != null && days.isNotEmpty) _weekdays = days;
@@ -291,6 +342,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
 
   Future<void> _editSchedule() async {
     if (!_canEdit) return;
+    final login = _login;
     final days = Set<int>.from(_weekdays);
     var start = _startTime;
     var end = _endTime;
@@ -339,139 +391,101 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         ),
       ),
     );
-    if (accepted == true && mounted) {
+    if (accepted == true && _current && _login == login) {
       setState(() {
+        _draftRevision ??= _value('revision');
         _weekdays = days;
         _startTime = start;
         _endTime = end;
       });
-      await bind.mainSetLocalOption(key: _scheduleKey, value: jsonEncode(_schedule));
     }
   }
 
   Future<void> _save({required bool enabled}) async {
-    if (!_canEdit) {
-      showToast(_loggedIn ? '贡献接口未连接，当前状态未知' : '请先登录账号');
-      return;
+    if (!_canEdit) return;
+    if (_enabled && !enabled) {
+      return _run(() async {
+        final body = await _request(http.HttpMethod.post, 'stop', data: {
+          'revision': _receipt['revision'],
+        });
+        if (body.isEmpty) return;
+        await _readStatus();
+        if (_enabled || _effective != 'stopped' || body['accepting_new_sessions'] == true) {
+          throw const FormatException('停止尚未确认，请刷新查看节点状态');
+        }
+      });
     }
+    if (enabled && !_registered) return;
     final upload = _integer(_upload, '上行带宽');
     final monthly = _integer(_monthly, '月流量上限');
-    final cpu = _integer(_cpu, 'CPU上限');
+    final cpu = _integer(_cpu, 'CPU 上限');
     if (upload == null || monthly == null || cpu == null) return;
-    setState(() { _busy = true; _error = null; });
-    try {
-      final response = await http.put((await _server()).resolve('/api/contributor/me'),
-          headers: _headers,
-          body: jsonEncode({
-            'enabled': enabled,
-            'upload_limit_mbps': upload,
-            'monthly_limit_bytes': monthly,
-            'cpu_limit_percent': cpu,
-            'schedule': _schedule,
-            'endpoint': _endpoint.text.trim(),
-            'public_key': _publicKey.text.trim(),
-            'region': _region.text.trim(),
-            'revision': _revision,
-            'request_id': 'desktop-${DateTime.now().microsecondsSinceEpoch}',
-          }));
-      final body = _json(response);
-      if (response.statusCode == 202) {
-        if (mounted) setState(() {
-          _enabled = enabled;
-          _effective = 'starting';
-          _source = body?['source']?.toString() == 'local-isolated'
-              ? 'local-isolated'
-              : 'live';
-        });
-        await bind.mainSetLocalOption(key: _enabledKey, value: enabled ? 'Y' : 'N');
-        await bind.mainSetLocalOption(key: _uploadKey, value: '$upload');
-        await bind.mainSetLocalOption(key: _monthlyKey, value: '$monthly');
-        await bind.mainSetLocalOption(key: _cpuKey, value: '$cpu');
-        await bind.mainSetLocalOption(key: _endpointKey, value: _endpoint.text.trim());
-        await bind.mainSetLocalOption(key: _publicKeyKey, value: _publicKey.text.trim());
-        await bind.mainSetLocalOption(key: _regionKey, value: _region.text.trim());
-        await bind.mainSetLocalOption(key: _scheduleKey, value: jsonEncode(_schedule));
-        showToast(enabled ? '贡献请求已排队，等待服务端上线回执' : '停止请求已排队，等待摘除回执');
-        return;
-      }
-      if (response.statusCode != 200 || body == null) {
-        if (response.statusCode == 409) {
-          await _refresh();
-          throw const FormatException('贡献配置已变化，已刷新服务端版本，请重新确认后保存');
-        }
-        throw FormatException(body?['error']?.toString() ?? '服务端未确认配置');
-      }
-      if (!mounted) return;
-      setState(() {
-        _source = body?['source']?.toString() == 'local-isolated'
-            ? 'local-isolated'
-            : 'live';
-        _enabled = body['enabled'] == true;
-        _effective = body['effective']?.toString() ?? body['status']?.toString() ?? 'unknown';
-        _revision = body['revision'] is int ? body['revision'] as int : _revision;
-      });
-      await bind.mainSetLocalOption(key: _enabledKey, value: enabled ? 'Y' : 'N');
-      await bind.mainSetLocalOption(key: _uploadKey, value: '$upload');
-      await bind.mainSetLocalOption(key: _monthlyKey, value: '$monthly');
-      await bind.mainSetLocalOption(key: _cpuKey, value: '$cpu');
-      await bind.mainSetLocalOption(key: _endpointKey, value: _endpoint.text.trim());
-      await bind.mainSetLocalOption(key: _publicKeyKey, value: _publicKey.text.trim());
-      await bind.mainSetLocalOption(key: _regionKey, value: _region.text.trim());
-      await bind.mainSetLocalOption(key: _scheduleKey, value: jsonEncode(_schedule));
-      await _refresh();
-    } catch (e) {
-      if (mounted) setState(() { _source = 'unknown'; _effective = 'unknown'; _error = e.toString().replaceFirst('FormatException: ', ''); });
-    } finally {
-      if (mounted) setState(() => _busy = false);
+    if (cpu > 100) {
+      showToast('CPU 上限不能超过 100%');
+      return;
     }
+    return _run(() async {
+      final body = await _request(http.HttpMethod.put, 'me', data: {
+        'enabled': enabled,
+        'upload_limit_mbps': upload,
+        'monthly_limit_bytes': monthly,
+        'cpu_limit_percent': cpu,
+        'schedule': _schedule,
+        if (enabled) ...{
+          'endpoint': _endpoint.text,
+          'public_key': _publicKey.text,
+          'region': _region.text,
+        },
+        'revision': _draftRevision ?? _receipt['revision'],
+      });
+      if (body.isEmpty) return;
+      _draftRevision = null;
+      await _readStatus();
+      if (_enabled != enabled) {
+        _notice = '节点开关尚未生效，请核对服务端状态';
+      }
+    });
   }
 
   Future<void> _selfTest() async {
-    if (!_canEdit) { showToast('服务端状态未知，不能开始自测'); return; }
-    setState(() => _busy = true);
-    try {
+    if (!_canEdit || !_enabled || !_canProbe) return;
+    return _run(() async {
       final probe = await _probe();
-      final response = await http.post((await _server()).resolve('/api/contributor/self-test'), headers: _headers, body: jsonEncode({
-        'request_id': 'desktop-${DateTime.now().microsecondsSinceEpoch}',
+      final body = await _request(http.HttpMethod.post, 'self-test', data: {
         'probe': probe,
-      }));
-      final body = _json(response);
-      if (response.statusCode != 200 || body == null) throw const FormatException('自测未收到服务端回执');
-      if (mounted) setState(() {
-        _error = null;
-        _source = body?['source']?.toString() == 'local-isolated'
-            ? 'local-isolated'
-            : 'live';
-        _effective = body?['effective']?.toString() ?? body?['status']?.toString() ?? _effective;
-        _revision = body?['revision'] is int ? body!['revision'] as int : _revision;
-        _readProbe(body['probe'] ?? body['last_probe']);
       });
-      showToast('自测回执已收到，只有目录发布后才会显示在线');
-    } catch (e) {
-      if (mounted) setState(() { _source = 'unknown'; _error = e.toString().replaceFirst('FormatException: ', ''); });
-    } finally { if (mounted) setState(() => _busy = false); }
+      final echo = body['probe'];
+      if (echo is! Map || !probe.entries.every(
+          (entry) => echo.containsKey(entry.key) && echo[entry.key] == entry.value)) {
+        throw const FormatException('自测回执与本机实测不一致，请重试');
+      }
+      _readProbe(echo);
+      await _readStatus();
+    });
   }
 
   Future<Map<String, dynamic>> _probe() async {
+    if (_isolated) return _loopbackProbe();
     final raw = _endpoint.text.trim();
     if (raw.isEmpty) {
-      if (_isolated) return _loopbackProbe();
       throw const FormatException('未收到服务端 endpoint，不能开始自测');
     }
     final uri = Uri.parse(raw.contains('://') ? raw : 'tcp://$raw');
     final port = uri.hasPort ? uri.port : 21117;
     final host = uri.host;
-    if (host.isEmpty || port < 1 || port > 65535) {
+    if (uri.scheme != 'tcp' || uri.userInfo.isNotEmpty || host.isEmpty || port < 1 || port > 65535) {
       throw const FormatException('endpoint 格式无效，不能开始自测');
     }
-    final started = DateTime.now().microsecondsSinceEpoch;
+    final timer = Stopwatch()..start();
     final socket = await Socket.connect(host, port, timeout: const Duration(seconds: 3));
-    await socket.close();
-    final elapsed = (DateTime.now().microsecondsSinceEpoch - started) / 1000.0;
+    timer.stop();
+    final loopback = socket.remoteAddress.isLoopback;
+    socket.destroy();
+    final elapsed = timer.elapsedMicroseconds / 1000.0;
     return {
       'rtt_ms': double.parse(elapsed.toStringAsFixed(2)),
       'measured_kbps': null,
-      'probe_scope': (host == '127.0.0.1' || host == '::1' || host == 'localhost') ? 'loopback' : 'real',
+      'probe_scope': loopback ? 'loopback' : 'real',
     };
   }
 
@@ -519,7 +533,10 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         'online' => '在线（服务端已确认）',
         'starting' => '正在自测与申请上线',
         'limited' => '在线但受限',
-        'offline' => '离线（心跳或目录已摘除）',
+        'offline' => '离线（服务端已确认）',
+        'expired' => '离线（心跳已过期）',
+        'stopping' => '正在停止，等待摘除回执',
+        'banned' => '已封禁',
         'frozen' => '已冻结',
         'stopped' => '已停止（服务端已确认）',
         _ => '状态未知',
@@ -529,14 +546,18 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
 
   @override
   Widget build(BuildContext context) {
+    final lastHeartbeat = _timeStamp('last_heartbeat_at');
+    final canConfigure = _canEdit &&
+        const {'stopped', 'starting', 'offline', 'expired', 'online', 'limited'}.contains(_effective);
+    final canEnable = canConfigure && _registered;
     final statusColor = _effective == 'online' ? MuMuPalette.online : MuMuPalette.amber;
     return MuMuSettingsCard(
       icon: Icons.volunteer_activism_outlined,
       title: '贡献节点',
-      subtitle: '自愿贡献本机中转能力。关闭后停止新连接并摘除目录。',
+      subtitle: '贡献会占用本机上行带宽。关闭后停止新连接并摘除目录，已有连接以服务端回执为准。',
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
         IconButton(onPressed: _busy ? null : _refresh, tooltip: '刷新贡献状态', icon: const Icon(Icons.refresh_rounded, size: 18)),
-        Switch(value: _enabled, onChanged: _busy ? null : (value) => _save(enabled: value)),
+        Switch(value: _enabled, onChanged: (_enabled ? _canEdit : canEnable) ? (value) => _save(enabled: value) : null),
       ]),
       children: [
         Row(children: [
@@ -544,19 +565,24 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
           const SizedBox(width: 8),
           Text(_statusLabel(), style: muMuText(fontSize: 13, fontWeight: FontWeight.w700)),
           const SizedBox(width: 10),
-          Text(_live ? 'Lux 服务端回执' : _isolated ? '本地隔离回执' : '状态未知', style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
+          Text(_live ? '生产回执' : _isolated ? '本地模拟' : '未确认来源', style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
           const Spacer(),
           if (_busy) const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)),
         ]),
-        if (_lastHeartbeat != null) Text('最近心跳 ${_lastHeartbeat!.toLocal().toString().substring(0, 16)}', style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
+        if (lastHeartbeat != null) Text('最近心跳 ${lastHeartbeat.toLocal().toString().substring(0, 16)}', style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
+        if (_live && !_registered)
+          Text(_canProbe ? '尚未确认节点公钥和地区，无法开启贡献。' : '尚未确认本机节点身份和地址，无法开启或自测。', style: muMuText(fontSize: 11.5, color: MuMuPalette.amber)),
+        if (_live && _enabled && (widget.readActiveCount == null || !_ownDevice))
+          Text('未接入本机节点的实时连接数，仅刷新服务端状态，不发送心跳。', style: muMuText(fontSize: 11.5, color: MuMuPalette.amber)),
+        if (_notice != null) Text(_notice!, style: muMuText(fontSize: 11.5, color: MuMuPalette.amber)),
         if (_error != null) Text(_error!, style: muMuText(fontSize: 11.5, color: MuMuPalette.coral)),
         const SizedBox(height: 10),
         Wrap(spacing: 14, runSpacing: 6, children: [
-          Text('今日流量：${_number(_todayBytes, '字节')}', style: muMuText(fontSize: 12)),
-          Text('本月流量：${_number(_monthBytes, '字节')}', style: muMuText(fontSize: 12)),
-          Text('今日积分：${_number(_todayPoints, '分')}', style: muMuText(fontSize: 12)),
-          Text('本月积分：${_number(_monthPoints, '分')}', style: muMuText(fontSize: 12)),
-          Text('当前使用人数：${_activeUsers?.toString() ?? '未知'}', style: muMuText(fontSize: 12)),
+          Text('今日流量：${_number(_value('today_bytes'), '字节')}', style: muMuText(fontSize: 12)),
+          Text('本月流量：${_number(_value('month_bytes'), '字节')}', style: muMuText(fontSize: 12)),
+          Text('今日积分：${_number(_value('today_points'), '分')}', style: muMuText(fontSize: 12)),
+          Text('本月积分：${_number(_value('month_points'), '分')}', style: muMuText(fontSize: 12)),
+          Text('当前使用人数：${_effective == 'expired' ? '未知' : _value('active_users')?.toString() ?? '未知'}', style: muMuText(fontSize: 12)),
         ]),
         const SizedBox(height: 6),
         Text(
@@ -577,15 +603,15 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         _scheduleRow(),
         const SizedBox(height: 8),
         Wrap(spacing: 8, children: [
-          OutlinedButton.icon(onPressed: _canEdit ? _selfTest : null, icon: const Icon(Icons.speed_rounded, size: 16), label: const Text('开始自测')),
-          ElevatedButton(onPressed: _canEdit ? () => _save(enabled: _enabled) : null, child: const Text('保存限制')),
+          OutlinedButton.icon(onPressed: canConfigure && _canProbe && _enabled ? _selfTest : null, icon: const Icon(Icons.speed_rounded, size: 16), label: const Text('开始自测')),
+          ElevatedButton(onPressed: (_enabled ? canEnable : canConfigure) ? () => _save(enabled: _enabled) : null, child: const Text('保存限制')),
         ]),
         const SizedBox(height: 5),
         Text(_live
-            ? '积分、在线状态和心跳只采用 Lux 回执。'
+            ? '积分和节点状态来自服务端回执，心跳超过两分钟视为离线。'
             : _isolated
-                ? '本地隔离回执，仅用于客户端状态机验证，不代表生产节点或积分。'
-                : '当前为未知状态，接口未部署或未登录，保存和自测已禁用。',
+                ? '本地模拟 · 未连接真实服务，流量和积分仅供验证。'
+                : '尚未确认节点状态，保存和自测已禁用。',
             style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted, height: 1.4)),
       ],
     );
@@ -595,7 +621,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         padding: const EdgeInsets.only(bottom: 8),
         child: Row(children: [
           Expanded(child: Text(label, style: muMuText(fontSize: 12.5))),
-          SizedBox(width: 130, child: TextField(controller: controller, enabled: _canEdit, keyboardType: TextInputType.number, decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()))),
+          SizedBox(width: 130, child: TextField(controller: controller, enabled: _canEdit, onChanged: (_) => _draftRevision ??= _value('revision'), keyboardType: TextInputType.number, decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()))),
         ]),
       );
 
