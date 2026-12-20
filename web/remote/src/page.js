@@ -45,10 +45,11 @@ surface.append(fileInput);
 const idInput = h('input', { id: 'device-id', inputmode: 'numeric', autocomplete: 'off', placeholder: '输入设备 ID' });
 const passwordInput = h('input', { id: 'device-password', type: 'password', autocomplete: 'off', placeholder: '设备密码（仅本次使用）' });
 const connect = h('button', { class: 'primary', type: 'button' }, '连接');
+const reconnect = h('button', { class: 'secondary', type: 'button', disabled: 'true' }, '重连');
 const status = h('div', { class: 'status', 'data-state': 'idle' }, h('span', { class: 'status-dot' }), h('span', { id: 'status-text' }, '未连接'));
 const notice = h('div', { class: 'notice', id: 'notice' }, '登录后才能使用远程桌面。请由控制台注入一次性票据。');
 const metrics = h('div', { class: 'metric' }, h('div', {}, h('b', { id: 'fps' }, '—'), h('span', {}, 'FPS')), h('div', {}, h('b', { id: 'latency' }, '—'), h('span', {}, '延迟')));
-const connectCard = h('section', { class: 'card' }, h('h2', {}, '连接设备'), h('div', { class: 'field' }, idInput), h('div', { class: 'field', style: 'margin-top:8px' }, passwordInput, connect), h('p', {}, '设备密码只在浏览器内存中参与一次性鉴权，连接后立即清除。'), status, notice, metrics);
+const connectCard = h('section', { class: 'card' }, h('h2', {}, '连接设备'), h('div', { class: 'field' }, idInput), h('div', { class: 'field', style: 'margin-top:8px' }, passwordInput, connect, reconnect), h('p', {}, '设备密码只在浏览器内存中参与一次性鉴权，连接后立即清除。'), status, notice, metrics);
 const infoCard = h('section', { class: 'card' }, h('h2', {}, '连接信息'), h('p', { id: 'connection-info' }, '路径：—\n中转：—\n目录版本：—'));
 const side = h('aside', { class: 'side' }, connectCard, infoCard);
 shell.append(top, h('div', { class: 'remote-main' }, surface, side));
@@ -66,6 +67,7 @@ let clipboard = null;
 let removeMessageListener = null;
 let remoteClipboardText = '';
 let authorized = false;
+let lastDeviceId = '';
 
 function setStatus(state, text) { status.dataset.state = state; document.getElementById('status-text').textContent = text; }
 function tell(text) { notice.textContent = text; }
@@ -98,6 +100,7 @@ function clean() {
   authorized = false;
   input?.dispose?.(); input = null; decoder?.close?.(); decoder = null; transport?.close?.(); transport = null;
   disconnect.disabled = true; surface.classList.remove('is-video'); empty.hidden = false; setStatus('idle', '未连接'); updateRoute('unknown');
+  reconnect.disabled = !lastDeviceId;
 }
 
 modeBtn.addEventListener('click', () => {
@@ -109,6 +112,7 @@ modeBtn.addEventListener('click', () => {
 ctrlAltDel.addEventListener('click', () => sendControlKey(100));
 relativeBtn.addEventListener('click', async () => { const on = await input?.toggleRelative?.(); relativeBtn.textContent = on ? '关闭相对鼠标' : '相对鼠标'; });
 disconnect.addEventListener('click', clean);
+reconnect.addEventListener('click', () => { if (lastDeviceId) { idInput.value = lastDeviceId; void connectWeb(); } });
 fileButton.addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', async () => {
   const file = fileInput.files?.[0];
@@ -133,7 +137,8 @@ async function connectWeb() {
   if (!id) { tell('请输入设备 ID'); idInput.focus(); return; }
   const adapter = globalThis.MUMUDESK_WEB_CONNECT;
   if (typeof adapter !== 'function') { setStatus('error', '未配置网关'); tell('页面壳已就绪，但尚未注入一次性票据网关。请由控制台提供 MUMUDESK_WEB_CONNECT(id) 适配器后再连接。'); return; }
-  clean(); setStatus('connecting', '正在连接…'); tell('正在申请一次性票据，请等待被控端授权。'); connect.disabled = true;
+  lastDeviceId = id;
+  clean(); setStatus('connecting', '正在连接…'); tell('正在申请一次性票据，请等待被控端授权。'); connect.disabled = true; reconnect.disabled = true;
   try {
     const session = await adapter(id, { password: passwordInput.value });
     if (!session || typeof session.send !== 'function') throw new Error('网关未返回有效会话');
@@ -176,7 +181,7 @@ async function connectWeb() {
       if (stats?.route) updateRoute(stats.route);
     });
     disconnect.disabled = false; setStatus('connecting', '等待真实首帧…'); tell('传输通道已建立，等待被控端授权和真实首帧。');
-  } catch (error) { clean(); setStatus('error', '连接失败'); tell(`连接失败：${error?.message || error}`); }
+  } catch (error) { clean(); setStatus('error', '连接失败'); tell(`连接失败：${error?.message || error}`); reconnect.disabled = false; }
   finally { passwordInput.value = ''; connect.disabled = false; }
 }
 connect.addEventListener('click', connectWeb);
