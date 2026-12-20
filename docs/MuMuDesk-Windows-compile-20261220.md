@@ -13,7 +13,7 @@ This file records commands actually run on the local Windows host. It is compone
 ## Rust
 
 The no-default-features check and the two directory tests were rerun on the
-same Windows host at 2026-12-20 01:16 UTC with `VCPKG_ROOT` set to the pinned
+same Windows host at 2026-12-20 01:38 UTC with `VCPKG_ROOT` set to the pinned
 local vcpkg installation. Both completed successfully with the existing
 warning set.
 
@@ -48,10 +48,22 @@ The Flutter check is therefore not a complete Windows/Flutter build and no packa
 
 ```text
 node --test web/remote/test/*.mjs
-20 passed, 0 failed
+21 passed, 0 failed
 
 python -m unittest discover -s web/backend/tests -q
-20 passed, 0 failed
+18 passed, 0 failed
 ```
 
 These runs cover local protocol/component behavior. They do not prove Lux gateway interoperability, a browser-to-Windows session, a real authorization prompt, or two-machine screenshots.
+
+The local Node/Web and Python backend suites were rerun after the local admin-device contract test at 2026-12-20 01:49 UTC. The exact compiler output is retained at `target/mumudesk-cargo-check-20261220-0138.log`; it ends with `Finished dev profile` and 69 existing warnings. The warnings are pre-existing and are not reported as cleared.
+
+The independent virtual-display crate was also checked against the local Windows MSVC target with its lockfile.
+
+```text
+cargo check --manifest-path libs\virtual_display\Cargo.toml --target x86_64-pc-windows-msvc --locked
+exit 0
+Finished dev profile [unoptimized + debuginfo] in 57.87s
+```
+
+This is a crate compile check, not a packaged Flutter client or a two-machine test.

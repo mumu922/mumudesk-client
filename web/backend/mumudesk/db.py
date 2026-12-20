@@ -65,6 +65,11 @@ CREATE TABLE IF NOT EXISTS devices (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id TEXT NOT NULL,
   uuid TEXT NOT NULL DEFAULT '',
+  device_ref TEXT NOT NULL DEFAULT '',
+  source_ip TEXT NOT NULL DEFAULT '',
+  policy TEXT NOT NULL DEFAULT 'active',
+  hbbs_enforced INTEGER,
+  revision INTEGER NOT NULL DEFAULT 0,
   hostname TEXT NOT NULL DEFAULT '',
   os TEXT NOT NULL DEFAULT '',
   version TEXT NOT NULL DEFAULT '',
@@ -79,6 +84,18 @@ CREATE TABLE IF NOT EXISTS devices (
 );
 CREATE INDEX IF NOT EXISTS idx_devices_id ON devices(id);
 CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen);
+
+CREATE TABLE IF NOT EXISTS device_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_ref TEXT NOT NULL,
+  event TEXT NOT NULL,
+  old_id TEXT NOT NULL DEFAULT '',
+  device_id TEXT NOT NULL DEFAULT '',
+  source_ip TEXT NOT NULL DEFAULT '',
+  result TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_events_ref ON device_events(device_ref, at DESC);
 
 CREATE TABLE IF NOT EXISTS connection_history (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -161,6 +178,19 @@ def init_db(db_path: str, *, wal: bool = True) -> None:
             except sqlite3.Error:
                 pass
         conn.executescript(SCHEMA_SQL)
+        device_columns = {col["name"] for col in conn.execute("PRAGMA table_info(devices)")}
+        migrations = {
+            "device_ref": "ALTER TABLE devices ADD COLUMN device_ref TEXT NOT NULL DEFAULT ''",
+            "source_ip": "ALTER TABLE devices ADD COLUMN source_ip TEXT NOT NULL DEFAULT ''",
+            "policy": "ALTER TABLE devices ADD COLUMN policy TEXT NOT NULL DEFAULT 'active'",
+            "hbbs_enforced": "ALTER TABLE devices ADD COLUMN hbbs_enforced INTEGER",
+            "revision": "ALTER TABLE devices ADD COLUMN revision INTEGER NOT NULL DEFAULT 0",
+        }
+        for name, statement in migrations.items():
+            if name not in device_columns:
+                conn.execute(statement)
+        conn.execute("UPDATE devices SET device_ref = 'local-' || lower(hex(randomblob(8))) WHERE device_ref = ''")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_ref ON devices(device_ref)")
         if not any(col["name"] == "hbbr_reachable" for col in conn.execute("PRAGMA table_info(relay_nodes)")):
             conn.execute("ALTER TABLE relay_nodes ADD COLUMN hbbr_reachable INTEGER")
         row = conn.execute(

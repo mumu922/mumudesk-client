@@ -1,6 +1,6 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 UTC 01:35。远端 main 基线为 3802e64fc，当前交付提交为 2da96727b。**统一真机验收未完成，未发布正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。
+更新于 2026-12-20 01:50 UTC。远端 main 基线为 3802e64fc，当前交付提交为 378f1669f。**统一真机验收未完成，未发布正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。
 
 **给 Lux**　[第 1 项 · 服务器目录与分组同步](#服务器目录与分组同步)　[第 2 项 · Web 远控选型](#web-远控选型)　[四项确认单](#lux-确认单)
 
@@ -20,11 +20,11 @@
 | 1A 目录更新与实际路线 | 未通过 | 带 ETag 的条件请求实得 200，每次签发时间、签名和 ETag 均改变。未取得 304，未实测加机后 300 秒自动出现和切入指定节点。需 Lux 配可变测试目录和两台真机 |
 | 1B 分组 | 已真实通过（本地仓库后端、Chrome、两次独立登录） | 测试 A 空读 v0，B 抢先写 v4，A 过时写 HTTP 409，保留草稿并确认重试，B 回读 v5 仍含两方分组与原设备。公网无令牌只读 401。生产双机同步未验 |
 | 1C 设备管理 | 未通过 | 公网只对一次性未登记 ID 读到 unknown 且 hbbs_enforced=false。冻结、封禁、操作回执及管理页仅模拟。Lux 说明定制 hbbs 尚未切换，不能宣称已强制 |
-| 自动验证与依赖 A | 已真实通过（Windows no-default Rust 库编译与协议专项） | 本机 Rust 1.89 + LLVM 23.1.7 + vcpkg x64-windows-static 下 `cargo check --lib --no-default-features` 成功，生成 69 条既有警告。Web 后端回归 17 项、浏览器组件 20 项。`cargo check --features flutter` 未通过，根因是仓库未生成 `src/bridge_generated.rs` 且当前 FRB 绑定缺失，不能写成 Flutter 构建通过。无真人桌面、真实中转或系统输入。此前成功回读的 GitHub Dependabot 快照为 `state=open` 0 条，2026-12-20 01:33 UTC 的匿名复核返回 401，不能把历史 0 条当作本次复核。推送前 29 条逐条路径见依赖文档，未使用 dismiss 或 ignore。glib 0.18.5 的同版本安全修复 fork 已进入主分支，但 Flutter 生成桥和完整发布构建仍缺 |
-| 2 Web 远控 | 未通过（本地模块专项完成） | `web/remote` 已有 WSS/WebRTC、视频、输入、文件和页面壳，Node 组件测试 20/20 通过。没有 Lux 网关票据、协议互通、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
+| 自动验证与依赖 A | 已真实通过（Windows no-default Rust 库编译与协议专项） | 本机 Rust 1.89 + LLVM 23.1.7 + vcpkg x64-windows-static 下 `cargo check --lib --no-default-features` 成功，生成 69 条既有警告。Web 后端回归 18 项、浏览器组件 21 项。`cargo check --features flutter` 未通过，根因是仓库未生成 `src/bridge_generated.rs` 且当前 FRB 绑定缺失，不能写成 Flutter 构建通过。无真人桌面、真实中转或系统输入。此前成功回读的 GitHub Dependabot 快照为 `state=open` 0 条，2026-12-20 01:33 UTC 的匿名复核返回 401，不能把历史 0 条当作本次复核。推送前 29 条逐条路径见依赖文档，未使用 dismiss 或 ignore。glib 0.18.5 的同版本安全修复 fork 已进入主分支，但 Flutter 生成桥和完整发布构建仍缺 |
+| 2 Web 远控 | 未通过（本地模块专项完成） | `web/remote` 已有 WSS/WebRTC、视频、输入、文件和页面壳，Node 组件测试 21/21 通过。没有 Lux 网关票据、协议互通、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
 | 3 贡献节点与积分 | 未通过（客户端组件专项） | `docs/MuMuDesk-Contributor-API.md` 和 `docs/MuMuDesk-Contributor-UI.md` 已交 Lux，定义配置、注册、30 秒心跳、两分钟摘除、双向取小计量、积分账本与 202/409/unknown 状态。Windows 设置页 `MuMuContributorCard` 已有开关、上行/流量/CPU 限制、可用时段、30 秒状态轮询和服务端回执门禁，未知/接口未部署不显示在线或积分。真实节点、扣分入账和 A/B/C 验收尚未实施 |
-| 4 邀请码 | 未通过（页面与本地后端专项） | Web 账户页和管理员邀请码页已实现，仓库后端 17 项回归覆盖生成、停用和注册使用。没有 Lux 生产/隔离回执、延迟奖励、邀请树分成或真机截图，不能写成真实可用 |
-| 5 管理员页面 | 未通过（页面与本地后端专项） | 用户、设备、目录和邀请码页面已实现，管理员设备动作只在收到 `applied` 回执后才显示生效。没有 Lux 设备管理接口的真实回执、hbbs 强制结果或截图 |
+| 4 邀请码 | 未通过（页面与本地后端专项） | Web 账户页和管理员邀请码页已实现，仓库后端 18 项回归覆盖生成、停用、注册使用和设备管理回执门禁。没有 Lux 生产/隔离回执、延迟奖励、邀请树分成或真机截图，不能写成真实可用 |
+| 5 管理员页面 | 未通过（页面与本地后端专项） | 用户、设备、目录和邀请码页面已实现，隔离本地后端新增设备动作/历史回归，管理员设备动作只在收到 `applied` 回执且读回匹配后才显示生效。没有 Lux 设备管理接口的真实回执、hbbs 强制结果或截图 |
 | 6 分组同步前端 | 已真实通过（本地仓库后端与组件范围） | Windows 分组卡和 Web 地址簿调用两条 POST，空读、保序和 409 冲突在本地仓库后端与 Flutter 模型测试通过。没有两台真机同账号截图 |
 | 7 多显示器 | 未通过 | 现有连接工具栏保留多屏切换路径，缺两台正常电脑逐屏截图和切换回执 |
 | 8 远程音频 | 未通过 | 现有音频请求/应答和撤权路径有 Rust/Flutter 回归，缺真机播放、禁音、撤权后无继续传输的录音或截图证据 |
@@ -37,7 +37,7 @@
 
 ## 本轮桌面和浏览器专项证据
 
-- Web 组件专项（本机 Node，非真机）在 `web/remote/test/` 共 20 项通过。覆盖 DataChannel 分片和候选顺序、真实路径判定规则、H.264 解码队列边界、键鼠/IME/相对鼠标事件、文件分块顺序与路径穿越拒绝、会话票据字段检查。后端 `python -m unittest discover -s web/backend/tests -v` 17 项通过。没有账号、WSS、被控授权、Windows 画面或系统输入证据。
+- Web 组件专项（本机 Node，非真机）在 `web/remote/test/` 共 21 项通过。新增本地两端 WebRTC DataChannel 分片回环；覆盖 DataChannel 分片和候选顺序、真实路径判定规则、H.264 解码队列边界、键鼠/IME/相对鼠标事件、文件分块顺序与路径穿越拒绝、会话票据字段检查。后端 `python -m unittest discover -s web/backend/tests -v` 18 项通过。没有账号、WSS、被控授权、Windows 画面或系统输入证据。
 - `web/remote/src/page.js` 是登录后独立页面壳，依赖部署注入的 `MUMUDESK_WEB_CONNECT`。适配器不存在时页面显示“未配置网关”并拒绝连接，不生成假连接、假帧率或假中转节点。
 
 本机交付目录 `Downloads/MuMuDesk-next-20261220`。01–10 为显式模拟页面，11–13 为本机仓库后端两个测试会话和模拟设备列表，14 为真实公开响应的离线验签报告，15 为客户端状态提示的合成模型截图。原始签名与脱敏回执在 `phase1/`。真实双机和真实冻结操作均未取得。
@@ -56,10 +56,10 @@
 
 ## 本轮新增限制与依赖结论
 
-- 目录签名读取器已按 Lux 的扁平响应实现。签名只覆盖 `schema/revision/config_revision/issued_at/expires_at/nodes` 的 RFC 8785 规范化 JSON，顶层额外字段和重复 JSON 键拒绝，验签后才补 IPv4 的默认 21117 端口。Rust 1.89 + LLVM 23.1.7 + vcpkg 已让 `cargo check --lib --no-default-features` 成功，目录两个单元测试单独通过。带 Flutter 的检查仍被缺失生成桥和 FRB 绑定错误阻断，不能当作新包编译或目录/分组真机验收证据。
-- Dependabot A 组已合入并有 Win11 Rust 1.75 库构建专项证据。B/C 候选仅在独立目录完成 Cargo 锁解析、依赖区间核对和部分在线 `cargo tree`。没有 Windows 编译结果，故未合入。当前 Dependabot 开放告警为 0 条。`users 0.11.0` 与 `glib 0.18.5` 均通过仓库内兼容 fork 进入扫描关闭状态。glib fork 保留 GTK3 版本，只移植上游 VariantStrIter 内存安全修复，不能冒充 GTK4 迁移；仍需 Windows 编译证据。
-- 推送前 29 条告警逐条处理记录见 [`docs/MuMuDesk-Dependabot-20261220-followup.md`](docs/MuMuDesk-Dependabot-20261220-followup.md)。已将 B/C 可安全解析的版本更新和 Rust 1.89 Windows 工作流放入待编译工作树，并以 `libs/users_fork` 作为维护 fork 的兼容路径。`glib 0.18.5` 仍明确保留为 GTK4 迁移卡点。扫描与 Windows 编译完成前不记为修复。
-- 本轮没有生产登录、生产中转、真实邮件、GitHub Actions 功能验收或正式打包。为复现 Windows 编译，本机安装 LLVM 23.1.7 和用户目录 vcpkg，补齐 opus、libvpx、libyuv、aom。`cargo check --lib --no-default-features` 已成功，实际命令和工具链如上。带 Flutter 的检查仍因缺失生成桥失败，错误为 `E0583 src\\bridge_generated.rs` 及 `EventToUI: IntoIntoDart`，不能把它写成完整 Windows/Flutter 构建通过。之前的 `MuMuDesk Rust compile` Actions 运行 `50559040368` 以 `startup_failure` 结束且无 job，仍不能当作编译证据。
+- 目录签名读取器已按 Lux 的扁平响应实现。签名只覆盖 `schema/revision/config_revision/issued_at/expires_at/nodes` 的 RFC 8785 规范化 JSON，顶层额外字段和重复 JSON 键拒绝，验签后才补 IPv4 的默认 21117 端口。Rust 1.89 + LLVM 23.1.7 + vcpkg 已让 `cargo check --lib --no-default-features` 成功，目录两个单元测试 2/2 通过；`libs/virtual_display` 的 Windows MSVC `--locked` 检查也退出 0。带 Flutter 的检查仍被缺失生成桥和 FRB 绑定错误阻断，不能当作新包编译或目录/分组真机验收证据。
+- Dependabot A 组已合入并有 Win11 Rust 1.75 库构建专项证据。B/C 候选完成 Cargo 锁解析与本机根库 no-default 编译，虚拟显示独立 crate 也完成 Windows MSVC `--locked` 检查；仍没有完整 Flutter/发布构建结果，不能把它写成完整包验证。此前授权扫描快照曾显示 `state=open` 0 条，但 2026-12-20 UTC 匿名复核返回 HTTP 401，当前开放数量记为未取得授权回执。`users 0.11.0` 与 `glib 0.18.5` 已通过仓库内兼容 fork 纳入本机库编译，不能把历史扫描关闭或 no-default 库检查写成当前告警清零或完整 Windows/Flutter 构建通过。glib fork 保留 GTK3 版本，只移植上游 VariantStrIter 内存安全修复，不能冒充 GTK4 迁移。
+- 推送前 29 条告警逐条处理记录见 [`docs/MuMuDesk-Dependabot-20261220-followup.md`](docs/MuMuDesk-Dependabot-20261220-followup.md)。已将 B/C 可安全解析的版本更新和 Rust 1.89 Windows 工作流放入待编译工作树，并以 `libs/users_fork` 作为维护 fork 的兼容路径。`glib 0.18.5` 仍明确保留为 GTK4 迁移卡点。授权扫描回执和完整 Flutter/发布构建完成前不记为完整修复。
+- 本轮没有生产登录、生产中转、真实邮件、GitHub Actions 功能验收或正式打包。为复现 Windows 编译，本机安装 LLVM 23.1.7 和用户目录 vcpkg，补齐 opus、libvpx、libyuv、aom。`cargo check --lib --no-default-features` 与 `libs/virtual_display` Windows MSVC `--locked` 检查均退出 0，实际命令和工具链如上。带 Flutter 的检查仍因缺失生成桥失败，错误为 `E0583 src\\bridge_generated.rs` 及 `EventToUI: IntoIntoDart`，不能把它写成完整 Windows/Flutter 构建通过。之前的 `MuMuDesk Rust compile` Actions 运行 `50559040368` 以 `startup_failure` 结束且无 job，仍不能当作编译证据。
 - 可复核的命令输出、工具链、目录两个测试和 Web/后端组件结果见 [`docs/MuMuDesk-Windows-compile-20261220.md`](docs/MuMuDesk-Windows-compile-20261220.md)。
 
 ## 下一阶段交接给 Lux
@@ -113,7 +113,7 @@
 #### 设备状态与管理员回执
 
 - 被控端每 30 秒经现有状态查询异步调 `POST /api/devices/status`，请求 `{id,uuid}`，响应 `{device_id,uuid,status,hbbs_enforced,server_time}`。合成未登记标识实测回显一致，时间为 Unix 秒，状态 unknown。缺 ID 返回 400。已确认冻结或封禁且 `hbbs_enforced=false` 时显示账号服务已记录、ID 服务器尚未强制执行。状态未知、普通掉线、已登记策略、实际强制执行分开判定。未获新确认时，过往限制状态过期转待核实。
-- [管理页面](web/frontend/js/admin-directory.js)暂按管理员专用 `GET /api/admin/devices?schema=2` 的 `{devices:[{device_ref,id,uuid,username,email,hostname,source_ip,online,last_seen,policy,revision,hbbs_enforced}]}` 处理。旧列表仅只读。历史 `GET /api/admin/devices/{device_ref}/history` 返回 `{events:[{event,at,old_id,id,source_ip,result}]}`，含注册、改名。真实管理员接口未调用，需用 Lux 脱敏样本核实。
+- [管理页面](web/frontend/js/admin-directory.js)暂按管理员专用 `GET /api/admin/devices?schema=2` 的 `{devices:[{device_ref,id,uuid,username,email,hostname,source_ip,online,last_seen,policy,revision,hbbs_enforced}]}` 处理。旧列表仅只读。历史 `GET /api/admin/devices/{device_ref}/history` 返回 `{events:[{event,at,old_id,id,source_ip,result}]}`，含注册、改名。隔离本地后端已按该契约回归设备动作和历史，真实 Lux 管理接口仍未调用，需用 Lux 脱敏样本核实。
 - `POST /api/admin/devices/{device_ref}/actions` 传 `{action,revision,reason,request_id}`，操作 freeze、ban、unfreeze、unban、unbind、disconnect。Lux 服务端鉴权、幂等和留审计。预期 `{request_id,device_ref,action,state,revision,hbbs_enforced,applied_at,sessions_ended}`。仅 200、对应动作、版本前进、状态 applied 且回读匹配才确认。202 仅排队。冻结、封禁、恢复和强制下线均需 `hbbs_enforced=true`，下线还需已结束会话的回执。解绑只移除绑定关系，不能解除限制。Lux 仍需切换定制 hbbs，按设备身份拒绝注册、改名、心跳与新连接。
 - 取证需管理员列表和改名历史截图、操作请求号及 hbbs 脱敏回执、被控真机冻结提示、另一台真机连接被拒、解冻后重新注册、解绑及下线回读。本次未操作任何真实设备。
 

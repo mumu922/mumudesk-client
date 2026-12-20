@@ -122,6 +122,8 @@ class Api:
             ("POST", r"/api/admin/users/(\d+)/password", self.admin_user_password),
             ("POST", r"/api/admin/users/(\d+)/admin", self.admin_user_admin),
             ("GET", r"/api/admin/devices", self.admin_devices),
+            ("POST", r"/api/admin/devices/([^/]+)/actions", self.admin_device_action),
+            ("GET", r"/api/admin/devices/([^/]+)/history", self.admin_device_history),
             ("GET", r"/api/admin/invite_codes", self.admin_invite_codes),
             ("POST", r"/api/admin/invite_codes", self.admin_invite_create),
             ("POST", r"/api/admin/invite_codes/([^/]+)/disable", self.admin_invite_disable),
@@ -306,6 +308,11 @@ class Api:
         data: Dict[str, Any] = {
             "id": row["id"],
             "uuid": row["uuid"],
+            "device_ref": row["device_ref"],
+            "source_ip": row["source_ip"],
+            "policy": row["policy"],
+            "hbbs_enforced": None if row["hbbs_enforced"] is None else bool(row["hbbs_enforced"]),
+            "revision": row["revision"],
             "hostname": row["hostname"],
             "os": row["os"],
             "version": row["version"],
@@ -321,6 +328,18 @@ class Api:
         if owner is not None:
             data.update(owner)
         return data
+
+    @staticmethod
+    def _device_ref() -> str:
+        return "dev-" + secrets.token_urlsafe(18).replace("-", "_").replace("+", "_")
+
+    def _record_device_event(self, conn, device_ref: str, event: str, *, old_id: str = "",
+                             device_id: str = "", source_ip: str = "", result: str = "") -> None:
+        conn.execute(
+            "INSERT INTO device_events(device_ref, event, old_id, device_id, source_ip, result, at)"
+            " VALUES(?,?,?,?,?,?,?)",
+            (device_ref, event, old_id, device_id, source_ip, result, db.now_ts()),
+        )
 
     def _invite_json(self, row, now: int, owner: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         disabled = bool(row["disabled"])
@@ -425,11 +444,13 @@ class Api:
             "SELECT id FROM devices WHERE user_id = ? AND id = ?", (user_id, device_id)
         ).fetchone()
         if row is None:
+            device_ref = self._device_ref()
             conn.execute(
-                "INSERT INTO devices(user_id, id, uuid, last_seen, created_at, updated_at)"
-                " VALUES(?,?,?,?,?,?)",
-                (user_id, device_id, device_uuid[:256], now, now, now),
+                "INSERT INTO devices(user_id, id, uuid, device_ref, source_ip, last_seen, created_at, updated_at)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (user_id, device_id, device_uuid[:256], device_ref, "", now, now, now),
             )
+            self._record_device_event(conn, device_ref, "register", device_id=device_id)
         else:
             conn.execute(
                 "UPDATE devices SET uuid = CASE WHEN ? != '' THEN ? ELSE uuid END,"
@@ -706,21 +727,28 @@ class Api:
             ).fetchone()
             if row is None:
                 conn.execute(
-                    "INSERT INTO devices(user_id, id, uuid, hostname, os, version, cpu, memory,"
-                    " last_seen, last_sysinfo, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO devices(user_id, id, uuid, device_ref, source_ip, hostname, os, version, cpu, memory,"
+                    " last_seen, last_sysinfo, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
-                        user["id"], device_id, device_uuid, fields["hostname"], fields["os"],
+                        user["id"], device_id, device_uuid, self._device_ref(), req.client_ip,
+                        fields["hostname"], fields["os"],
                         fields["version"], fields["cpu"], fields["memory"], now, now, now, now,
                     ),
                 )
+                device = conn.execute(
+                    "SELECT device_ref FROM devices WHERE user_id = ? AND id = ?",
+                    (user["id"], device_id),
+                ).fetchone()
+                self._record_device_event(conn, device["device_ref"], "register", device_id=device_id,
+                                          source_ip=req.client_ip)
             else:
                 conn.execute(
                     "UPDATE devices SET uuid = ?, hostname = ?, os = ?, version = ?, cpu = ?,"
-                    " memory = ?, last_seen = ?, last_sysinfo = ?, updated_at = ?"
+                    " memory = ?, source_ip = ?, last_seen = ?, last_sysinfo = ?, updated_at = ?"
                     " WHERE user_id = ? AND id = ?",
                     (
                         device_uuid, fields["hostname"], fields["os"], fields["version"],
-                        fields["cpu"], fields["memory"], now, now, now, user["id"], device_id,
+                        fields["cpu"], fields["memory"], req.client_ip, now, now, now, user["id"], device_id,
                     ),
                 )
             conn.commit()
@@ -747,16 +775,24 @@ class Api:
             ).fetchone()
             if row is None:
                 conn.execute(
-                    "INSERT INTO devices(user_id, id, uuid, conns, last_seen, created_at, updated_at)"
-                    " VALUES(?,?,?,?,?,?,?)",
-                    (user["id"], device_id, device_uuid[:256], conn_count, now, now, now),
+                    "INSERT INTO devices(user_id, id, uuid, device_ref, source_ip, conns, last_seen, created_at, updated_at)"
+                    " VALUES(?,?,?,?,?,?,?,?,?)",
+                    (user["id"], device_id, device_uuid[:256], self._device_ref(), req.client_ip,
+                     conn_count, now, now, now),
                 )
+                device = conn.execute(
+                    "SELECT device_ref FROM devices WHERE user_id = ? AND id = ?",
+                    (user["id"], device_id),
+                ).fetchone()
+                self._record_device_event(conn, device["device_ref"], "register", device_id=device_id,
+                                          source_ip=req.client_ip)
             else:
                 conn.execute(
                     "UPDATE devices SET last_seen = ?, conns = ?,"
-                    " uuid = CASE WHEN ? != '' THEN ? ELSE uuid END, updated_at = ?"
+                    " uuid = CASE WHEN ? != '' THEN ? ELSE uuid END, source_ip = ?, updated_at = ?"
                     " WHERE user_id = ? AND id = ?",
-                    (now, conn_count, device_uuid[:256], device_uuid[:256], now, user["id"], device_id),
+                    (now, conn_count, device_uuid[:256], device_uuid[:256], req.client_ip, now,
+                     user["id"], device_id),
                 )
             conn.commit()
             return json_response({})
@@ -1208,6 +1244,97 @@ class Api:
                 }
                 devices.append(self._device_json(r, now, owner))
             return json_response({"devices": devices, "server_time": now})
+        finally:
+            conn.close()
+
+    def _admin_device_row(self, conn, device_ref: str):
+        return conn.execute(
+            "SELECT d.*, u.username, u.email, u.display_name FROM devices d"
+            " JOIN users u ON u.id = d.user_id WHERE d.device_ref = ?",
+            (device_ref,),
+        ).fetchone()
+
+    def admin_device_history(self, req: Request, device_ref: str) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            if self._admin_device_row(conn, device_ref) is None:
+                raise ApiError(404, "设备不存在")
+            rows = conn.execute(
+                "SELECT event, old_id, device_id AS id, source_ip, result, at"
+                " FROM device_events WHERE device_ref = ? ORDER BY at DESC, rowid DESC",
+                (device_ref,),
+            ).fetchall()
+            return json_response({"events": [dict(row) for row in rows]})
+        finally:
+            conn.close()
+
+    def admin_device_action(self, req: Request, device_ref: str) -> Response:
+        body = self._json(req)
+        action = body.get("action")
+        if action not in {"freeze", "ban", "unfreeze", "unban", "unbind", "disconnect"}:
+            raise ApiError(400, "设备操作无效")
+        reason = str(body.get("reason") or "").strip()
+        request_id = str(body.get("request_id") or "").strip()
+        revision = body.get("revision")
+        if not reason or len(reason) > 160 or not request_id or len(request_id) > 128:
+            raise ApiError(400, "操作原因或请求编号无效")
+        if type(revision) is not int or revision < 0:
+            raise ApiError(400, "设备版本无效")
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            row = self._admin_device_row(conn, device_ref)
+            if row is None:
+                raise ApiError(404, "设备不存在")
+            if row["revision"] != revision:
+                raise ApiError(409, "设备状态已变化，请刷新")
+            if action in {"freeze", "ban", "unfreeze", "unban"}:
+                policy = {"freeze": "frozen", "ban": "banned",
+                          "unfreeze": "active", "unban": "active"}[action]
+                hbbs_enforced = 0
+                new_revision = revision + 1
+                conn.execute(
+                    "UPDATE devices SET policy = ?, hbbs_enforced = ?, revision = ?, updated_at = ?"
+                    " WHERE device_ref = ?",
+                    (policy, hbbs_enforced, new_revision, db.now_ts(), device_ref),
+                )
+                self._record_device_event(
+                    conn, device_ref, action, device_id=row["id"], source_ip=row["source_ip"],
+                    result="local_policy_saved;hbbs_not_enforced",
+                )
+                conn.commit()
+                # The local backend has no ID server. Returning false is deliberate so the
+                # admin UI cannot claim that a freeze or ban took effect on hbbs.
+                return json_response({
+                    "device_ref": device_ref, "action": action, "request_id": request_id,
+                    "state": "applied", "revision": new_revision,
+                    "applied_at": db.now_ts(), "hbbs_enforced": False,
+                })
+            if action == "disconnect":
+                new_revision = revision + 1
+                conn.execute(
+                    "UPDATE devices SET last_seen = NULL, conns = 0, revision = ?, updated_at = ?"
+                    " WHERE device_ref = ?",
+                    (new_revision, db.now_ts(), device_ref),
+                )
+                self._record_device_event(
+                    conn, device_ref, action, device_id=row["id"], source_ip=row["source_ip"],
+                    result="local_sessions_cleared",
+                )
+                conn.commit()
+                return json_response({
+                    "device_ref": device_ref, "action": action, "request_id": request_id,
+                    "state": "applied", "revision": new_revision,
+                    "applied_at": db.now_ts(), "sessions_ended": True,
+                    "hbbs_enforced": False,
+                })
+            # Unbinding requires the ID server to remove the account association. Keep the
+            # local row unchanged and report a queued operation until that service exists.
+            return json_response({
+                "device_ref": device_ref, "action": action, "request_id": request_id,
+                "state": "queued", "revision": revision, "hbbs_enforced": False,
+            }, 202)
         finally:
             conn.close()
 

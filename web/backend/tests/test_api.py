@@ -631,8 +631,68 @@ class ApiFlowTest(unittest.TestCase):
                          (200, {"result": "NOT_ENABLED"}))
         self.assertEqual(device_ids(), before)
 
+    def test_12_admin_device_actions_keep_hbbs_enforcement_explicit(self):
+        admin = self.login_admin()
+        device = {
+            "id": "AdminDevice01", "uuid": "uuid-admin-01", "hostname": "测试机",
+            "os": "Windows", "version": "1.0", "cpu": "x64", "memory": "16GB",
+        }
+        self.assertEqual(self.srv.call("POST", "/api/sysinfo", device, admin)[0], 200)
+        status, data, _ = self.srv.call("GET", "/api/admin/devices", token=admin)
+        self.assertEqual(status, 200)
+        row = next(item for item in data["devices"] if item["id"] == device["id"])
+        self.assertRegex(row["device_ref"], r"^dev-[A-Za-z0-9_]{10,}$")
+        self.assertEqual(row["policy"], "active")
+        self.assertIsNone(row["hbbs_enforced"])
+        self.assertEqual(row["source_ip"], "127.0.0.1")
 
-    def test_12_relay_approval_and_meter_are_scoped_to_one_node(self):
+        action = {
+            "action": "freeze", "revision": row["revision"],
+            "reason": "隔离测试冻结", "request_id": "test-freeze-1",
+        }
+        status, reply, _ = self.srv.call(
+            "POST", f"/api/admin/devices/{row['device_ref']}/actions", action, admin
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(reply["state"], "applied")
+        self.assertFalse(reply["hbbs_enforced"])
+        self.assertGreater(reply["revision"], row["revision"])
+
+        status, data, _ = self.srv.call("GET", "/api/admin/devices", token=admin)
+        frozen = next(item for item in data["devices"] if item["device_ref"] == row["device_ref"])
+        self.assertEqual(frozen["policy"], "frozen")
+        self.assertFalse(frozen["hbbs_enforced"])
+        self.assertEqual(frozen["revision"], reply["revision"])
+
+        status, history, _ = self.srv.call(
+            "GET", f"/api/admin/devices/{row['device_ref']}/history", token=admin
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(history["events"][0]["event"], "freeze")
+        self.assertEqual(history["events"][0]["source_ip"], "127.0.0.1")
+
+        disconnect = {
+            "action": "disconnect", "revision": frozen["revision"],
+            "reason": "隔离测试下线", "request_id": "test-disconnect-1",
+        }
+        status, reply, _ = self.srv.call(
+            "POST", f"/api/admin/devices/{row['device_ref']}/actions", disconnect, admin
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(reply["sessions_ended"])
+        status, data, _ = self.srv.call("GET", "/api/admin/devices", token=admin)
+        self.assertFalse(next(item for item in data["devices"] if item["device_ref"] == row["device_ref"])["online"])
+
+        queued = {"action": "unbind", "revision": reply["revision"],
+                  "reason": "隔离测试解绑", "request_id": "test-unbind-1"}
+        status, queued_reply, _ = self.srv.call(
+            "POST", f"/api/admin/devices/{row['device_ref']}/actions", queued, admin
+        )
+        self.assertEqual(status, 202)
+        self.assertEqual(queued_reply["state"], "queued")
+
+
+    def test_13_relay_approval_and_meter_are_scoped_to_one_node(self):
         call = self.srv.call
         admin = self.login_admin()
         credentials = {"email": "relaytester@qq.com", "password": secrets.token_urlsafe(16)}
@@ -665,7 +725,7 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(call("GET", "/api/relay/nodes")[1]["nodes"], [])
         self.assertEqual(call("POST", usage, {"transferred": 23}, node["report_token"])[0], 401)
 
-    def test_13_connection_history_is_explicit_deduplicated_and_account_scoped(self):
+    def test_14_connection_history_is_explicit_deduplicated_and_account_scoped(self):
         call, admin = self.srv.call, self.login_admin()
         credentials = {"email": "historytester@qq.com", "password": secrets.token_urlsafe(16)}
         self.assertEqual(call("POST", "/api/admin/users", credentials, admin)[0], 201)
@@ -865,3 +925,5 @@ class MigrationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
