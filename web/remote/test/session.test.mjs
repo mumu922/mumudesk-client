@@ -31,6 +31,22 @@ test('session requires deployment-owned codec', () => {
   assert.throws(() => new WebRemoteSession({ deviceId: 'x' }), /protobuf/);
 });
 
+test('exposes decoded video frames to the page adapter', () => {
+  const seen = [];
+  const session = new WebRemoteSession({
+    deviceId: 'x',
+    encodeMessage: () => new Uint8Array(),
+    decodeMessage: () => ({ video_frame: { frame_id: 4 } }),
+  });
+  const remove = session.onFrame((frame) => seen.push(frame));
+  session._message(Uint8Array.of(1));
+  assert.deepEqual(seen, [{ frame_id: 4 }]);
+  remove();
+  session._message(Uint8Array.of(2));
+  assert.deepEqual(seen, [{ frame_id: 4 }]);
+  session.close();
+});
+
 test('uses the Lux session contract and envelopes WSS signaling', async () => {
   let path;
   let request;

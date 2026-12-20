@@ -13,7 +13,7 @@
 
 `send` 接收消息对象，不能把设备密码或长期令牌放进消息。页面在获得会话对象后才显示“已连接”，收到 `VideoDecoder` 的真实输出后才显示画面和 FPS。没有注入网关时，点击连接会显示“未配置网关”，不会伪造成功。直连失败时，`WebRemoteSession` 会按 Lux 契约申请独立 `relay_ticket`，以 WSS 二进制帧兜底，并等待网关 `ready` 回执后才标为中继连接。
 
-组件专项测试：
+组件专项测试（当前 22 项）：
 
 ```powershell
 node --test web/remote/test/*.mjs

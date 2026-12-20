@@ -182,6 +182,7 @@ export class WebRemoteSession {
     this._relaySwitching = false;
     this._relayWs = null;
     this._messageListeners = new Set();
+    this._frameListeners = new Set();
   }
 
   setState(state, detail = '') { this.state = state; this.onState({ state, detail }); }
@@ -190,6 +191,12 @@ export class WebRemoteSession {
     if (typeof callback !== 'function') throw new TypeError('message listener must be a function');
     this._messageListeners.add(callback);
     return () => this._messageListeners.delete(callback);
+  }
+
+  onFrame(callback) {
+    if (typeof callback !== 'function') throw new TypeError('frame listener must be a function');
+    this._frameListeners.add(callback);
+    return () => this._frameListeners.delete(callback);
   }
 
   async start({ canvas, video, surface, keyboard, iceServers, passwordProof } = {}) {
@@ -370,7 +377,12 @@ export class WebRemoteSession {
     }
     const frame = message?.video_frame || message?.videoFrame ||
       (message?.union?.$case === 'video_frame' ? message.union.video_frame : null);
-    if (frame) this.video?.push(frame);
+    if (frame) {
+      this.video?.push(frame);
+      for (const listener of this._frameListeners) {
+        try { listener(frame); } catch (error) { this.onNotice(`视频帧回调失败：${error?.message || error}`); }
+      }
+    }
     if (message?.route) this.onStats(message.route);
     if (message?.union?.$case === 'misc' && message.union.misc?.union?.$case === 'video_received') {
       this.onStats({ videoReceived: true, route: this.route });
@@ -393,6 +405,7 @@ export class WebRemoteSession {
     this.transport?.close?.();
     try { this.ws?.close?.(); } catch (_) {}
     this.input = this.video = this.transport = this.ws = null;
+    this._frameListeners.clear();
     if (this.state !== 'failed') this.setState('closed');
   }
 }

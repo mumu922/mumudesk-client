@@ -21,7 +21,7 @@
 | 1B 分组 | 已真实通过（本地仓库后端、Chrome、两次独立登录） | 测试 A 空读 v0，B 抢先写 v4，A 过时写 HTTP 409，保留草稿并确认重试，B 回读 v5 仍含两方分组与原设备。公网无令牌只读 401。生产双机同步未验 |
 | 1C 设备管理 | 未通过 | 公网只对一次性未登记 ID 读到 unknown 且 hbbs_enforced=false。冻结、封禁、操作回执及管理页仅模拟。Lux 说明定制 hbbs 尚未切换，不能宣称已强制 |
 | 自动验证与依赖 A | 已真实通过（Windows no-default Rust 库编译与协议专项） | 本机 Rust 1.89 + LLVM 23.1.7 + vcpkg x64-windows-static 下 `cargo check --lib --no-default-features` 成功，生成 69 条既有警告。Web 后端回归 19 项、浏览器组件 21 项。`cargo check --features flutter` 未通过，根因是仓库未生成 `src/bridge_generated.rs` 且当前 FRB 绑定缺失，不能写成 Flutter 构建通过。无真人桌面、真实中转或系统输入。此前成功回读的 GitHub Dependabot 快照为 `state=open` 0 条，2026-12-20 01:33 UTC 的匿名复核返回 401，不能把历史 0 条当作本次复核。推送前 29 条逐条路径见依赖文档，未使用 dismiss 或 ignore。glib 0.18.5 的同版本安全修复 fork 已进入主分支，但 Flutter 生成桥和完整发布构建仍缺 |
-| 2 Web 远控 | 未通过（本地模块专项完成） | `web/remote` 已有 WSS/WebRTC、视频、输入、文件和页面壳，Node 组件测试 21/21 通过。没有 Lux 网关票据、协议互通、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
+| 2 Web 远控 | 未通过（本地模块专项完成） | `web/remote` 已有 WSS/WebRTC、视频、输入、文件和页面壳，Node 组件测试 22/22 通过，新增页面适配器帧订阅回归。没有 Lux 网关票据、协议互通、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
 | 3 贡献节点与积分 | 未通过（本地隔离状态机专项） | `MuMuContributorCard` 已有开关、上行/流量/CPU 限制、可用时段、30 秒轮询和回执门禁。新增本地隔离后端 `/api/contributor/me`、`self-test`、`heartbeat`、`stop`，覆盖 starting→online→stopped、revision 409 和未知状态，`python -m unittest discover -s web/backend/tests -q` 19/19。该响应标记 `source=local-isolated`，不代表 Lux 接口、真实节点、积分扣发或 A/B/C 真机验收，仍未通过 |
 | 4 邀请码 | 未通过（页面与本地后端专项） | Web 账户页和管理员邀请码页已实现，仓库后端 18 项回归覆盖生成、停用、注册使用和设备管理回执门禁。没有 Lux 生产/隔离回执、延迟奖励、邀请树分成或真机截图，不能写成真实可用 |
 | 5 管理员页面 | 未通过（页面与本地后端专项） | 用户、设备、目录和邀请码页面已实现，隔离本地后端新增设备动作/历史回归，管理员设备动作只在收到 `applied` 回执且读回匹配后才显示生效。没有 Lux 设备管理接口的真实回执、hbbs 强制结果或截图 |
@@ -37,7 +37,7 @@
 
 ## 本轮桌面和浏览器专项证据
 
-- Web 组件专项（本机 Node，非真机）在 `web/remote/test/` 共 21 项通过。新增本地两端 WebRTC DataChannel 分片回环；覆盖 DataChannel 分片和候选顺序、真实路径判定规则、H.264 解码队列边界、键鼠/IME/相对鼠标事件、文件分块顺序与路径穿越拒绝、会话票据字段检查。后端 `python -m unittest discover -s web/backend/tests -v` 18 项通过。没有账号、WSS、被控授权、Windows 画面或系统输入证据。
+- Web 组件专项（本机 Node，非真机）在 `web/remote/test/` 共 22 项通过。新增本地两端 WebRTC DataChannel 分片回环和页面适配器帧订阅回归；覆盖 DataChannel 分片和候选顺序、真实路径判定规则、H.264 解码队列边界、键鼠/IME/相对鼠标事件、文件分块顺序与路径穿越拒绝、会话票据字段检查。后端 `python -m unittest discover -s web/backend/tests -v` 19 项通过。没有账号、WSS、被控授权、Windows 画面或系统输入证据。
 - `web/remote/src/page.js` 是登录后独立页面壳，依赖部署注入的 `MUMUDESK_WEB_CONNECT`。适配器不存在时页面显示“未配置网关”并拒绝连接，不生成假连接、假帧率或假中转节点。
 
 本机交付目录 `Downloads/MuMuDesk-next-20261220`。01–10 为显式模拟页面，11–13 为本机仓库后端两个测试会话和模拟设备列表，14 为真实公开响应的离线验签报告，15 为客户端状态提示的合成模型截图。原始签名与脱敏回执在 `phase1/`。真实双机和真实冻结操作均未取得。
