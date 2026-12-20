@@ -17,7 +17,10 @@ const TICKET_TIMEOUT_MS = 15000;
 
 async function jsonFetch(path, body, { fetchImpl = globalThis.fetch, token = '', timeout = TICKET_TIMEOUT_MS, requireSession = true } = {}) {
   if (typeof fetchImpl !== 'function') throw new Error('浏览器不支持 fetch');
-  if (Object.prototype.hasOwnProperty.call(body || {}, 'password')) throw new Error('禁止向网关发送明文设备密码');
+  if (Object.prototype.hasOwnProperty.call(body || {}, 'password') ||
+      Object.prototype.hasOwnProperty.call(body || {}, 'password_proof')) {
+    throw new Error('禁止向网关发送设备密码或可复用证明');
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {

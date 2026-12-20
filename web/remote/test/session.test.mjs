@@ -2,17 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { jsonFetch, wsUrl, WebRemoteSession } from '../src/session.js';
 
-test('ticket request sends only device id and proof', async () => {
+test('ticket request rejects device passwords and reusable proofs', async () => {
   let request;
   const fetchImpl = async (_path, options) => {
     request = JSON.parse(options.body);
     return { ok: true, status: 200, text: async () => JSON.stringify({ session_id: 's1', signal_ticket: 't', signal_url: 'wss://desk.example/ws' }) };
   };
-  const result = await jsonFetch('/ticket', { peer_id: '123', login_method: 'request-approval', requested_caps: [], client_codecs: [], password_proof: 'p' }, { fetchImpl });
+  const result = await jsonFetch('/ticket', { peer_id: '123', login_method: 'request-approval', requested_caps: [], client_codecs: [] }, { fetchImpl });
   assert.equal(result.ticket, 't');
   assert.equal(result.session_id, 's1');
-  assert.deepEqual(request, { peer_id: '123', login_method: 'request-approval', requested_caps: [], client_codecs: [], password_proof: 'p' });
-  await assert.rejects(() => jsonFetch('/ticket', { peer_id: '123', password: 'plaintext' }, { fetchImpl }), /明文设备密码/);
+  assert.deepEqual(request, { peer_id: '123', login_method: 'request-approval', requested_caps: [], client_codecs: [] });
+  await assert.rejects(() => jsonFetch('/ticket', { peer_id: '123', password_proof: 'reusable' }, { fetchImpl }), /禁止向网关发送设备密码/);
+  await assert.rejects(() => jsonFetch('/ticket', { peer_id: '123', password: 'plaintext' }, { fetchImpl }), /禁止向网关发送设备密码/);
 });
 
 test('keeps compatibility with an isolated legacy ticket response', async () => {
