@@ -1,13 +1,13 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 11:07 UTC。最新客户端提交 `340d6ff472954469d1124a0ae43151358952bf99`，已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。旧批次结论仅保留在“历史记录”。
+更新于 2026-12-20 11:10 UTC。最新客户端提交 `89d567473df939a5a3767b565077d755c48fa7ca`，已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。旧批次结论仅保留在“历史记录”。
 
 ### 2026-12-20 11:06 UTC 本机复核
 
 - `python -B -m unittest discover -s web/backend/tests -v`：20/20 通过，范围是临时 SQLite、回环 HTTP 和邮件替身。没有生产账号、真实邮件或生产数据。
 - `npm test --prefix web/remote`：39/39 通过，范围是 Web 组件协议、票据门禁、WebRTC DataChannel、H.264 解码、输入、文件和剪贴板专项，以及新增内置网关适配器的延迟启动和端到端密码回调门禁。没有 Lux WSS、Windows 被控代理或真实浏览器首帧。
 - `C:\Users\Administrator\.cargo\bin\cargo.exe check --locked --lib --no-default-features`：退出码 0，范围是 Rust 根库无默认特性检查。输出 69 条既有 warning，未做全 Flutter/Windows 发布构建，不能写成警告清零或安装包通过。
-- 当前工作树干净，`HEAD` 与 `origin/main` 同为 `340d6ff472954469d1124a0ae43151358952bf99`。本轮未打包、未发布、未连接生产中转。
+- 当前工作树干净，`HEAD` 与 `origin/main` 同为 `89d567473df939a5a3767b565077d755c48fa7ca`。本轮未打包、未发布、未连接生产中转。
 
 ### 本轮 Web 客户端补强（专项）
 
