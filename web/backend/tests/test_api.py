@@ -293,6 +293,17 @@ class ApiFlowTest(unittest.TestCase):
         status, data, _ = self.srv.call("GET", "/api/account/invite_codes", token=alice_token)
         self.assertEqual(status, 200)
         self.assertEqual(data["codes"], [])
+        status, data, _ = self.srv.call("GET", "/api/account/invite", token=alice_token)
+        self.assertEqual(status, 200)
+        self.assertIsNone(data["code"])
+        status, reset, _ = self.srv.call(
+            "POST", "/api/account/invite/reset", {"request_id": "invite-reset-1"}, token=alice_token
+        )
+        self.assertEqual(status, 201)
+        self.assertTrue(reset["code"])
+        status, current, _ = self.srv.call("GET", "/api/account/invite", token=alice_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(current["code"], reset["code"])
 
         # password change
         status, data, _ = self.srv.call(
@@ -342,8 +353,9 @@ class ApiFlowTest(unittest.TestCase):
 
         status, data, _ = self.srv.call("GET", "/api/admin/invite_codes", token=admin_token)
         self.assertEqual(status, 200)
-        self.assertEqual(data["codes"][0]["used_count"], 1)
-        self.assertEqual(data["codes"][0]["owner_username"], "admin")
+        admin_codes = [code for code in data["codes"] if code["owner_username"] == "admin"]
+        self.assertEqual(len(admin_codes), 1)
+        self.assertEqual(admin_codes[0]["used_count"], 1)
 
         # admin cannot disable self
         status, data, _ = self.srv.call(
@@ -380,8 +392,8 @@ class ApiFlowTest(unittest.TestCase):
         )
         alice_token = data["access_token"]
         status, data, _ = self.srv.call("GET", "/api/account/invite_codes", token=alice_token)
-        self.assertEqual(len(data["codes"]), 2)
-        self.assertTrue(data["codes"][0]["available"])
+        self.assertGreaterEqual(len(data["codes"]), 2)
+        self.assertTrue(any(code["available"] for code in data["codes"]))
 
         # disable + delete invite
         code3 = data["codes"][0]["code"]

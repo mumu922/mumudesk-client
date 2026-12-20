@@ -116,6 +116,8 @@ class Api:
             ("POST", r"/api/account/profile", self.account_profile),
             ("POST", r"/api/account/password", self.account_password),
             ("GET", r"/api/account/invite_codes", self.account_invite_codes),
+            ("GET", r"/api/account/invite", self.account_invite),
+            ("POST", r"/api/account/invite/reset", self.account_invite_reset),
             ("GET", r"/api/admin/users", self.admin_users),
             ("POST", r"/api/admin/users", self.admin_user_create),
             ("POST", r"/api/admin/users/(\d+)/status", self.admin_user_status),
@@ -1076,6 +1078,68 @@ class Api:
                 (user["id"],),
             ).fetchall()
             return json_response({"codes": [self._invite_json(r, now) for r in rows]})
+        finally:
+            conn.close()
+
+    def account_invite(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            now = db.now_ts()
+            row = conn.execute(
+                "SELECT * FROM invite_codes WHERE owner_user_id = ? AND disabled = 0 "
+                "AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT 1",
+                (user["id"], now),
+            ).fetchone()
+            if row is None:
+                return json_response({"code": None, "link": None, "invited_count": 0,
+                                      "earned_points": None, "usage_seconds": None,
+                                      "reward_status": "unknown"})
+            payload = self._invite_json(row, now)
+            return json_response({
+                "code": row["code"],
+                "link": f"{self.cfg.public_url}/register?invite={urllib.parse.quote(row['code'])}",
+                "invited_count": row["used_count"],
+                "earned_points": None,
+                "usage_seconds": None,
+                "reward_status": "unknown",
+                "max_uses": row["max_uses"],
+                "expires_at": row["expires_at"],
+                "detail": payload,
+            })
+        finally:
+            conn.close()
+
+    def account_invite_reset(self, req: Request) -> Response:
+        body = self._json(req)
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            now = db.now_ts()
+            conn.execute("UPDATE invite_codes SET disabled = 1 WHERE owner_user_id = ?", (user["id"],))
+            for _ in range(20):
+                code = security.new_invite_code()
+                try:
+                    conn.execute(
+                        "INSERT INTO invite_codes(code, owner_user_id, created_by, note, max_uses, created_at) "
+                        "VALUES(?,?,?,?,?,?)",
+                        (code, user["id"], user["id"], "个人邀请码", 1, now),
+                    )
+                    break
+                except Exception:
+                    continue
+            else:
+                raise ApiError(503, "暂时无法生成邀请码")
+            conn.commit()
+            return json_response({
+                "ok": True,
+                "request_id": body.get("request_id", ""),
+                "code": code,
+                "link": f"{self.cfg.public_url}/register?invite={urllib.parse.quote(code)}",
+                "invited_count": 0,
+                "earned_points": None,
+                "reward_status": "unknown",
+            }, 201)
         finally:
             conn.close()
 
