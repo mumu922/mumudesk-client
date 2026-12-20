@@ -469,6 +469,19 @@ class ApiFlowTest(unittest.TestCase):
         status, _, _ = self.srv.call("POST", "/api/register")
         self.assertEqual(status, 400)
 
+        # A missing remote bundle must be visible as a deployment failure.
+        # It must not silently serve the account-console SPA as /remote/.
+        original_remote_dir = self.srv.cfg.remote_dir
+        try:
+            self.srv.cfg.remote_dir = os.path.join(self.tmp.name, "remote-not-deployed")
+            status, _, text = self.srv.call("GET", "/remote/")
+            self.assertEqual(status, 503)
+            self.assertIn("not deployed", text)
+            status, _, _ = self.srv.call("GET", "/remote/src/page.js")
+            self.assertEqual(status, 404)
+        finally:
+            self.srv.cfg.remote_dir = original_remote_dir
+
     def test_05_admin_create_user(self):
         path = "/api/admin/users"
         admin = self.login_admin()

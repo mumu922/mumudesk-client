@@ -107,12 +107,30 @@ def static_response(cfg: Config, path: str) -> Response:
         resp = _file_response(remote_index)
         if resp is not None:
             return resp
+        # Never fall through to the account-console SPA when the separate
+        # remote bundle is missing.  That makes a partial deployment explicit
+        # instead of presenting the console as a working remote desktop.
+        return Response(
+            status=503,
+            body=b"Web remote bundle is not deployed",
+            content_type="text/plain; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
     elif path.startswith("/remote/"):
         remote_path = _safe_join(remote_root, path[len("/remote/"):])
         if remote_path is not None and not os.path.isdir(remote_path):
             resp = _file_response(remote_path, cache_control="public, max-age=300")
             if resp is not None:
                 return resp
+        # Assets below /remote/ must never use the account-console history
+        # fallback.  A missing module is a deployment error and should remain
+        # observable to the browser and to the deploy smoke test.
+        return Response(
+            status=404,
+            body=b"Web remote asset not found",
+            content_type="text/plain; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
 
     if path in ("/favicon.ico", "/favicon.svg"):
         icon = os.path.join(front, "assets", "icon.svg")
