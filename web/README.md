@@ -199,6 +199,17 @@ node tests/e2e_console.mjs \
 
 前端路由 `/login` `/register` `/` `/devices` `/ab` `/account` `/admin` 由后端 SPA 回退返回 `index.html`。
 
+### Web 远控部署检查
+
+`web/remote/` 是独立的 ES-module 页面，必须随生产部署包一起放在 `MUMUDESK_REMOTE_DIR` 指向的目录。它不能依赖账号控制台的 SPA 回退。部署后先用未登录请求检查静态树：
+
+```powershell
+curl.exe -i https://desk.521015.xyz/remote/
+curl.exe -i https://desk.521015.xyz/remote/src/page.js
+```
+
+两条请求都应返回 `200`，第一条正文应包含“远程桌面”页面标题，第二条应为 JavaScript。若远控树没有部署，后端会让 `/remote/` 返回 `503 Web remote bundle is not deployed`，缺失资源返回 `404`，不会把账号控制台首页伪装成远控页面。静态页面可打开仍不代表网关、被控代理或真实首帧已通过，必须继续取 WSS、授权、画面、输入和剪贴板证据。
+
 ---
 
 ## 数据库迁移（保留现有用户与地址簿）
