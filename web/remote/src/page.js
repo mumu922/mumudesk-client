@@ -2,6 +2,7 @@ import { createVideo } from './video.js';
 import { attachInput } from './input.js';
 import { createFiles } from './files.js';
 import { createClipboard } from './clipboard.js';
+import { createWebGatewayConnect } from './gateway.js';
 
 const root = document.getElementById('remote-app');
 const sessionToken = (() => { try { return localStorage.getItem('mumudesk_console_token') || ''; } catch (_) { return ''; } })();
@@ -135,8 +136,19 @@ copyRemoteButton.addEventListener('click', async () => {
 async function connectWeb() {
   const id = idInput.value.trim();
   if (!id) { tell('请输入设备 ID'); idInput.focus(); return; }
-  const adapter = globalThis.MUMUDESK_WEB_CONNECT;
-  if (typeof adapter !== 'function') { setStatus('error', '未配置网关'); tell('页面壳已就绪，但尚未注入一次性票据网关。请由控制台提供 MUMUDESK_WEB_CONNECT(id) 适配器后再连接。'); return; }
+  const adapter = typeof globalThis.MUMUDESK_WEB_CONNECT === 'function'
+    ? globalThis.MUMUDESK_WEB_CONNECT
+    : (() => {
+      const codec = globalThis.MUMUDESK_WEB_PROTOBUF;
+      if (!codec) return null;
+      try {
+        return createWebGatewayConnect({ codec, token: sessionToken });
+      } catch (error) {
+        tell(error?.message || String(error));
+        return null;
+      }
+    })();
+  if (typeof adapter !== 'function') { setStatus('error', '未配置网关'); tell('页面壳已就绪，但尚未注入一次性票据网关或 protobuf 编解码器。不会伪造连接状态。'); return; }
   lastDeviceId = id;
   clean(); setStatus('connecting', '正在连接…'); tell('正在申请一次性票据，请等待被控端授权。'); connect.disabled = true; reconnect.disabled = true;
   try {
@@ -173,6 +185,9 @@ async function connectWeb() {
     input = attachInput({ surface, keyboard, send: (m) => session.send(m), enabled: () => authorized, notice: tell,
       onRelativeChange: (on) => { relativeBtn.textContent = on ? '关闭相对鼠标' : '相对鼠标'; } });
     input.setDisplay({ width: canvas.width, height: canvas.height, fit: modeFit });
+    if (session.deferredStart === true && typeof session.start === 'function') {
+      await session.start({ canvas, video, surface, keyboard });
+    }
     session.onFrame?.((frame) => {
       decoder.push(frame);
     });
