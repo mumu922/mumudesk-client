@@ -79,6 +79,10 @@ jobs:
           & .\bootstrap-vcpkg.bat -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
           Pop-Location
+          # The hosted runner already provides CMake.  Prevent vcpkg from
+          # trying to fetch its private CMake archive, which makes the
+          # dependency step depend on an unrelated download endpoint.
+          "VCPKG_FORCE_SYSTEM_BINARIES=1" >> $env:GITHUB_ENV
           "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
           "VCPKG_DEFAULT_TRIPLET=x64-windows-static" >> $env:GITHUB_ENV
           Push-Location $env:MUMUDESK_SOURCE
