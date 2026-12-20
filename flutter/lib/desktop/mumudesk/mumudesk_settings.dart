@@ -29,6 +29,7 @@ import '../../common/widgets/vigem_installer_stub.dart'
     if (dart.library.io) '../../common/widgets/vigem_installer_io.dart';
 import 'mumudesk_theme.dart';
 import 'mumudesk_directory_card.dart';
+import 'mumudesk_contributor.dart';
 import 'mumudesk_service.dart';
 import 'mumudesk_update.dart';
 import 'mumudesk_usb_host.dart';
@@ -1466,8 +1467,10 @@ class _NetworkTabState extends State<_NetworkTab> {
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
       child: _tabBody(context, [
-        if (isWindows && appName == 'MuMuDesk')
+        if (isWindows && appName == 'MuMuDesk') ...[
           MuMuDirectoryCard(gFFI.serverModel.relayDirectory),
+          const MuMuContributorCard(),
+        ],
         if (!bind.isIncomingOnly())
           MuMuSettingsCard(
             icon: Icons.route_outlined,
