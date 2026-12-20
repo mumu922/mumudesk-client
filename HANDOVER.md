@@ -1,6 +1,6 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 11:10 UTC。最新客户端提交 `89d567473df939a5a3767b565077d755c48fa7ca`，已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。旧批次结论仅保留在“历史记录”。
+更新于 2026-12-20 11:12 UTC。最新客户端提交 `36c7e83eed3fe84989c1c6473564f706333a37e6`，已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。旧批次结论仅保留在“历史记录”。
 
 ### 2026-12-20 11:06 UTC 本机复核
 
@@ -13,6 +13,7 @@
 
 - `web/remote/src/gateway.js` 新增部署拥有的 protobuf 适配器。控制台仍可优先注入 `MUMUDESK_WEB_CONNECT`，也可只注入 `MUMUDESK_WEB_PROTOBUF` 让页面创建 `WebRemoteSession`。页面先挂载首帧、消息和输入监听，再延迟申请票据，避免首帧竞态。
 - 设备密码若存在，只能交给 codec 提供的 `authenticate({deviceId,password,send})` 端到端回调。没有该回调时连接在本地拒绝。网关 REST、WSS URL 和日志不接收密码。该实现只完成客户端契约和本机组件测试，不代表 Lux 网关或 Windows 被控代理已互通。
+- `MuMuContributorCard` 现在显示服务端原样返回的最近 probe，包括 `rtt_ms`、`measured_kbps` 和 `probe_scope`，只显示 `loopback`/`real` 的实际范围。没有回执时仍显示“未知”，不在客户端生成数字。Flutter SDK 不在本机 PATH，未做 Dart/Windows 编译验证。
 
 **给 Lux**　[第 1 项 · 服务器目录与分组同步](#服务器目录与分组同步)　[第 2 项 · Web 远控选型](#web-远控选型)　[四项确认单](#lux-确认单)
 
