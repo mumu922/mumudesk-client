@@ -1,6 +1,6 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 12:15 UTC。最新提交 `7cdb20780` 已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。
+更新于 2026-12-20 12:19 UTC。最新提交 `ad9ed8565` 已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。
 
 ### Lux 生产部署状态同步（用户提供，未由本机独立回读）
 
@@ -57,7 +57,7 @@
 | 1B 分组 | 已真实通过（本地仓库后端、Chrome、两次独立登录） | 测试 A 空读 v0，B 抢先写 v4，A 过时写 HTTP 409，保留草稿并确认重试，B 回读 v5 仍含两方分组与原设备。公网无令牌只读 401。生产双机同步未验 |
 | 1C 设备管理 | 已真实通过（生产管理员 API ban→unban 回执范围） | 已登录生产账号对未绑定测试 ID `MuMuca940740f225` 调用 `/ban` 和 `/unban`，两次均 HTTP 200，分别返回 `status=banned/normal` 与 `hbbs_enforced=true`；`/api/devices/status` 回读为 `normal`。在线设备列表也真实回读 `hbbs_enforced=true`。测试 ID 未绑定设备，未取得“被控端注册被拒”截图，因此不扩展为完整冻结拒绝验收 |
 | 自动验证与依赖 A | 已真实通过（本机 Rust/目录/Web/后端专项） | 本机 Rust 1.89 + LLVM 23.1.7 + 隔离 vcpkg 下 `cargo build --locked --offline --lib --features flutter,hwcodec,vram` 成功，15 条既有警告；目录原生测试 3/3，Web 后端 20 项，Web 组件 39/39。当前提交的 Flutter/Dart Windows 直编尚未取得证据，旧批次的 Flutter 组件构建不能替代它。直编 `50621857277` 已定位为 `VCPKG_ROOT` 缺失，`df8db42ba` 已加入固定 vcpkg 安装，`50623497385` 正在运行。GitHub REST 授权回读在最终依赖提交后返回 39 条总计、39 fixed、open=0，未使用 dismiss/ignore。无真人桌面、真实中转或系统输入。glib 0.18.5 的 GTK3 约束仍是上游卡点，逐条路径见依赖文档 |
-| 2 Web 远控 | 未通过（生产票据创建范围，静态路由/WSS/首帧缺失） | 生产账号真实 `POST /api/web/sessions` 返回 201 一次性票据，但约定 signal WSS 路径返回 404。生产 `/remote/` 当前返回账号控制台首页 200，`/remote/src/page.js` 返回 404，未接上远控静态树。没有真实浏览器首帧、Windows 被控代理、键鼠或剪贴板截图。仓库已补 `--remote-dir` 显式部署入口，需 Lux 部署后继续，不把票据创建或 SPA 回退首页写成 Web 远控通过 |
+| 2 Web 远控 | 未通过（生产票据创建范围，静态路由/WSS/首帧缺失） | 生产账号真实 `POST /api/web/sessions` 返回 201 一次性票据，但约定 signal WSS 路径返回 404。生产 `/remote/` 当前返回账号控制台首页 200，`/remote/src/page.js` 返回 404，未接上远控静态树。没有真实浏览器首帧、Windows 被控代理、键鼠或剪贴板截图。仓库已补 `--remote-dir` 显式部署入口，设备详情也新增 `/remote/?device_id=...` 直达链接，需 Lux 部署后继续，不把票据创建或 SPA 回退首页写成 Web 远控通过 |
 | 3 贡献节点与积分 | 未通过（生产状态读取与未启用心跳回执范围） | 生产 `GET /api/contributor/me` 返回 `source=production`、`enabled=false`、`status=stopped`；真实 heartbeat 返回 409 `贡献节点未启用`。没有 production online 节点、usage 对账、积分流水或 A/B/C 真机证据 |
 | 4 邀请码 | 未通过（客户端契约接入、本地页面专项） | Windows 账号页新增紫猫邀请码卡，读取 `/api/account/invite`，支持服务端回执的复制、分享链接和确认后 `POST /api/account/invite/reset`，显示使用时长/600 秒奖励进度。失败显示未知，不在客户端生成奖励。本地后端现有 `/api/account/invite` 与 reset 回归，奖励字段仍明确为未知。没有 Lux 回执、延迟奖励到账或真机截图，不能写成真实可用 |
 | 5 管理员页面 | 未通过（客户端 API 对接、本地回执门禁专项） | 新增总览 `/api/admin/overview`、告警 `/api/admin/alerts`、规则 GET/PUT（要求 `rule_version` 递增）和积分账本 `/api/admin/points/ledger` 标签，用户、设备、目录和邀请码页面保留。用户列表增加服务端确认的积分调账入口，未返回 `ledger_id`、余额或积分字段时不提示成功。所有页面只显示服务端回执，接口缺失显示错误。旧隔离回归中的冻结/封禁曾返回 `hbbs_enforced:false`，仅代表旧本地夹具。Lux 已报告生产定制 hbbs 返回 `hbbs_enforced=true`，但本机尚未使用生产管理员账号取真实回执或被拒截图 |
