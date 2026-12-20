@@ -2087,6 +2087,7 @@ async function renderAdmin(root) {
       ? h('span', { class: 'badge badge-ok' }, '正常')
       : h('span', { class: 'badge badge-danger' }, '已禁用');
     const actions = h('div', { class: 'row-actions' });
+    actions.appendChild(h('button', { class: 'btn btn-outline btn-xs', type: 'button', onclick: () => adjustPoints(u) }, icon('stars', 13), '积分调账'));
     actions.appendChild(h('button', { class: 'btn btn-outline btn-xs', type: 'button', onclick: () => openResetPassword(u) }, icon('key', 13), '重置密码'));
     if (!isSelf) {
       actions.appendChild(h('button', { class: 'btn btn-outline btn-xs', type: 'button', onclick: () => toggleAdmin(u) }, icon('shield', 13), u.is_admin ? '取消管理员' : '设为管理员'));
@@ -2112,6 +2113,25 @@ async function renderAdmin(root) {
       h('td', { 'data-label': '注册时间' }, fullTime(u.created_at)),
       h('td', { 'data-label': '操作' }, actions),
     );
+  }
+
+  async function adjustPoints(user) {
+    const raw = globalThis.prompt?.(`给“${user.display_name || user.username}”调整积分（可填负数）`, '0');
+    if (raw == null) return;
+    const delta = Number(raw.trim());
+    if (!Number.isSafeInteger(delta) || delta === 0) { toast('积分必须是非零整数', 'error'); return; }
+    const reason = globalThis.prompt?.('填写调账原因');
+    if (!reason?.trim()) { toast('调账原因不能为空', 'error'); return; }
+    try {
+      const reply = await api('POST', `/api/admin/users/${encodeURIComponent(user.id)}/points`, {
+        delta, reason: reason.trim(), request_id: crypto.randomUUID(),
+      });
+      if (!reply || (!reply.ledger_id && reply.balance_points == null && reply.points == null)) {
+        throw new Error('服务端未返回积分调账回执');
+      }
+      const balance = reply.balance_points == null ? '' : `，余额 ${reply.balance_points} 分`;
+      toast(`积分调账已由服务端确认${balance}`);
+    } catch (err) { toast(errText(err), 'error'); }
   }
 
   async function toggleStatus(u) {
