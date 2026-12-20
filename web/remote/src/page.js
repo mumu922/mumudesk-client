@@ -185,9 +185,6 @@ async function connectWeb() {
     input = attachInput({ surface, keyboard, send: (m) => session.send(m), enabled: () => authorized, notice: tell,
       onRelativeChange: (on) => { relativeBtn.textContent = on ? '关闭相对鼠标' : '相对鼠标'; } });
     input.setDisplay({ width: canvas.width, height: canvas.height, fit: modeFit });
-    if (session.deferredStart === true && typeof session.start === 'function') {
-      await session.start({ canvas, video, surface, keyboard });
-    }
     session.onFrame?.((frame) => {
       decoder.push(frame);
     });
@@ -195,6 +192,9 @@ async function connectWeb() {
       if (Number.isFinite(stats?.latency_ms)) document.getElementById('latency').textContent = `${Math.round(stats.latency_ms)} ms`;
       if (stats?.route) updateRoute(stats.route);
     });
+    if (session.deferredStart === true && typeof session.start === 'function') {
+      await session.start({ canvas, video, surface, keyboard });
+    }
     disconnect.disabled = false; setStatus('connecting', '等待真实首帧…'); tell('传输通道已建立，等待被控端授权和真实首帧。');
   } catch (error) { clean(); setStatus('error', '连接失败'); tell(`连接失败：${error?.message || error}`); reconnect.disabled = false; }
   finally { passwordInput.value = ''; connect.disabled = false; }
