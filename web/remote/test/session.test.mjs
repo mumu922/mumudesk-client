@@ -96,9 +96,11 @@ test('requests a one-time WSS relay ticket when WebRTC setup fails', async () =>
   }
   const fetchImpl = async (path, options) => {
     requests.push({ path, body: JSON.parse(options.body) });
-    const data = requests.length === 1
-      ? { session_id: 's1', signal_ticket: 'signal-once', signal_url: 'wss://desk.example/signal' }
-      : { relay_id: 'qclaw-shanghai', relay_ticket: 'relay-once', ws_url: 'wss://desk.example/relay' };
+    const data = path === '/api/relay/authorize'
+      ? { direct_only: false, authorization_id: 'auth-1' }
+      : path.endsWith('/relay')
+      ? { relay_id: 'qclaw-shanghai', relay_ticket: 'relay-once', ws_url: 'wss://desk.example/relay' }
+      : { session_id: 's1', signal_ticket: 'signal-once', signal_url: 'wss://desk.example/signal' };
     return { ok: true, status: 201, text: async () => JSON.stringify(data) };
   };
   const session = new WebRemoteSession({
@@ -112,8 +114,9 @@ test('requests a one-time WSS relay ticket when WebRTC setup fails', async () =>
   await session.start({});
   sockets[0].onopen();
   await sockets[0].onmessage({ data: JSON.stringify({ type: 'ready', payload: {} }) });
-  assert.equal(requests[1].path, '/api/web/sessions/s1/relay');
-  assert.deepEqual(requests[1].body, {});
+  const relayRequest = requests.find((request) => request.path.endsWith('/relay'));
+  assert.equal(relayRequest.path, '/api/web/sessions/s1/relay');
+  assert.deepEqual(relayRequest.body, {});
   assert.equal(sockets.length, 2);
   const firstRelayFrame = JSON.parse(sockets[1].sent[0]);
   assert.equal(firstRelayFrame.payload.relay_ticket, 'relay-once');
@@ -159,5 +162,101 @@ test('does not request a relay outside the gateway allow-list', async () => {
   assert.equal(relayRequested, false);
   assert.equal(session.state, 'failed');
   assert.match(notices.at(-1), /WSS 中继启动失败/);
+});
+
+test('honors relay authorization direct_only and reports relay usage once', async () => {
+  const requests = [];
+  class FakeWebSocket {
+    constructor() { this.readyState = 1; }
+    send() {}
+    close() {}
+  }
+  const fetchImpl = async (path, options) => {
+    requests.push({ path, body: JSON.parse(options.body) });
+    if (path === '/api/relay/authorize') {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ direct_only: true }) };
+    }
+    return { ok: true, status: 201, text: async () => JSON.stringify({ session_id: 's1', signal_ticket: 'once', signal_url: 'wss://desk.example/signal' }) };
+  };
+  const notices = [];
+  const session = new WebRemoteSession({
+    deviceId: 'peer-1', fetchImpl, WebSocketImpl: FakeWebSocket,
+    rtcFactory: async () => ({ offer: 'webrtc://offer', sessionKey: 'sha-256 AA', send() {}, close() {}, buffered() { return 0; } }),
+    videoFactory: async () => ({ close() {} }), encodeMessage: () => Uint8Array.of(1), decodeMessage: () => ({}),
+    onNotice: (value) => notices.push(value),
+  });
+  await session.start({});
+  assert.equal(requests[0].path, '/api/relay/authorize');
+  assert.ok(notices.some((value) => /仅允许打洞直连/.test(value)));
+  session.route = 'relay';
+  session.close();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const usage = requests.find((request) => request.path.endsWith('/usage'));
+  assert.equal(usage.body.role, 'consumer');
+  assert.equal(usage.body.seq, 1);
+  assert.equal(usage.body.route, 'relay');
+  assert.equal(usage.body.tx_bytes, 0);
+  assert.equal(usage.body.rx_bytes, 0);
+});
+
+test('reports relay usage with the session authorization and contributor role', async () => {
+  const requests = [];
+  class FakeWebSocket {
+    constructor() { this.readyState = 1; }
+    send() {}
+    close() {}
+  }
+  const fetchImpl = async (path, options) => {
+    requests.push({ path, body: JSON.parse(options.body) });
+    if (path === '/api/relay/authorize') {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ direct_only: false, authorization_id: 'auth-7' }) };
+    }
+    if (path.endsWith('/relay')) {
+      return { ok: true, status: 201, text: async () => JSON.stringify({ relay_id: 'contrib-1', relay_ticket: 'relay-once', ws_url: 'wss://desk.example/relay' }) };
+    }
+    if (path.endsWith('/usage')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ accepted: true }) };
+    }
+    return { ok: true, status: 201, text: async () => JSON.stringify({ session_id: 's2', role: 'contributor', signal_ticket: 'once', signal_url: 'wss://desk.example/signal', allowed_transports: ['relay'] }) };
+  };
+  const session = new WebRemoteSession({
+    deviceId: 'peer-2', fetchImpl, WebSocketImpl: FakeWebSocket,
+    rtcFactory: async () => { throw new Error('no ICE route'); },
+    videoFactory: async () => ({ close() {} }),
+    encodeMessage: () => Uint8Array.of(1, 2),
+    decodeMessage: () => ({}),
+  });
+  await session.start({});
+  session.route = 'relay';
+  session.ticket.session_id = 's2';
+  session.transport = { send() {}, close() {} };
+  session.sendMessage({ value: 1 });
+  session._message(Uint8Array.of(3, 4, 5));
+  session.close();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const usage = requests.find((request) => request.path.endsWith('/usage'));
+  assert.equal(usage.body.role, 'contributor');
+  assert.equal(usage.body.seq, 1);
+  assert.equal(usage.body.tx_bytes, 2);
+  assert.equal(usage.body.rx_bytes, 3);
+});
+
+test('closes the Lux session with an idempotent DELETE after usage reporting', async () => {
+  const requests = [];
+  const fetchImpl = async (path, options) => {
+    requests.push({ path, method: options.method, body: options.body ? JSON.parse(options.body) : null });
+    if (options.method === 'DELETE') return { ok: true, status: 204, text: async () => '' };
+    if (path === '/api/relay/authorize') return { ok: true, status: 200, text: async () => JSON.stringify({ direct_only: false }) };
+    return { ok: true, status: 201, text: async () => JSON.stringify({ session_id: 'close-1', signal_ticket: 'once', signal_url: 'wss://desk.example/signal' }) };
+  };
+  const session = new WebRemoteSession({
+    deviceId: 'peer-close', fetchImpl,
+    encodeMessage: () => Uint8Array.of(1), decodeMessage: () => ({}),
+  });
+  await session.start({});
+  session.close();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const close = requests.find((request) => request.method === 'DELETE');
+  assert.deepEqual(close, { path: '/api/web/sessions/close-1', method: 'DELETE', body: null });
 });
 

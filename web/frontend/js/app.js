@@ -70,6 +70,7 @@ const ICONS = {
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
   checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+  stars: '<path d="m12 3 1.9 5.7H20l-4.9 3.6 1.9 5.7-5-3.5-5 3.5 1.9-5.7L4 8.7h6.1z"/>',
   globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
   power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
   userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>',
@@ -1799,14 +1800,18 @@ async function renderAdmin(root) {
   const { content } = buildShell(root);
   content.appendChild(pageHead('管理后台', '管理用户、设备、中转目录与邀请码。'));
 
-  const state = { active: 'users', users: [], userSearch: '', deviceSearch: '' };
+  const state = { active: 'overview', users: [], userSearch: '', deviceSearch: '' };
   const tabBar = h('div', { class: 'tabs' });
   const pane = h('div', { class: 'tab-pane' });
   content.append(tabBar, pane);
   let paneGen = 0;
 
   const tabs = [
+    { key: 'overview', label: '总览', icon: 'info' },
+    { key: 'alerts', label: '告警', icon: 'alert' },
+    { key: 'rules', label: '规则', icon: 'shield' },
     { key: 'users', label: '用户列表', icon: 'users' },
+    { key: 'points', label: '积分账本', icon: 'stars' },
     { key: 'devices', label: '设备总览', icon: 'monitor' },
     { key: 'directory', label: '中转目录', icon: 'globe' },
     { key: 'invites', label: '邀请码管理', icon: 'ticket' },
@@ -1832,7 +1837,11 @@ async function renderAdmin(root) {
     const gen = ++paneGen;
     pane.replaceChildren(loadingBlock('正在加载…'));
     try {
-      if (state.active === 'users') await loadUsersTab(gen);
+      if (state.active === 'overview') await loadOverviewTab(gen);
+      else if (state.active === 'alerts') await loadAlertsTab(gen);
+      else if (state.active === 'rules') await loadRulesTab(gen);
+      else if (state.active === 'points') await loadPointsTab(gen);
+      else if (state.active === 'users') await loadUsersTab(gen);
       else if (state.active === 'devices') await loadDevicesTab(gen);
       else if (state.active === 'directory') await directoryTools(gen).relays();
       else await loadInvitesTab(gen);
@@ -1845,6 +1854,98 @@ async function renderAdmin(root) {
       }
       pane.replaceChildren(errorBlock(errText(err), () => loadPane()));
     }
+  }
+
+  function adminMetricGrid(data) {
+    const source = data && typeof data === 'object' && !Array.isArray(data)
+      ? (data.metrics && typeof data.metrics === 'object' ? data.metrics : data)
+      : {};
+    const entries = Object.entries(source).filter(([key, value]) =>
+      !['items', 'alerts', 'rules', 'revision', 'rule_version'].includes(key) &&
+      (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'));
+    return h('div', { class: 'metric-grid' }, entries.length ? entries.map(([key, value]) =>
+      h('div', { class: 'metric-card' }, h('div', { class: 'metric-label' }, key), h('div', { class: 'metric-value' }, String(value))))
+      : h('div', { class: 'table-empty' }, '服务端未返回可展示的统计数据'));
+  }
+
+  async function loadOverviewTab(gen) {
+    const data = await api('GET', '/api/admin/overview');
+    if (gen !== paneGen) return;
+    pane.replaceChildren(
+      h('div', { class: 'toolbar' }, h('strong', {}, '运营总览'), h('span', { class: 'toolbar-spacer' }),
+        h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => loadPane() }, icon('refresh', 14), '刷新')),
+      h('div', { class: 'card card-pad' }, adminMetricGrid(data)),
+    );
+  }
+
+  async function loadAlertsTab(gen) {
+    const data = await api('GET', '/api/admin/alerts');
+    if (gen !== paneGen) return;
+    const rows = Array.isArray(data?.items) ? data.items : Array.isArray(data?.alerts) ? data.alerts : [];
+    const list = rows.length ? rows.map((item) => h('article', { class: 'mm-device' },
+      h('div', { class: 'mm-line' }, h('strong', { class: 'mm-grow' }, item.title || item.type || '告警'),
+        h('span', { class: 'badge badge-warn' }, item.status || 'active')),
+      h('div', { class: 'cell-sub' }, [item.message || item.detail, item.at || item.created_at].filter(Boolean).join(' · ') || '服务端未提供详情')))
+      : [h('div', { class: 'table-empty' }, '当前没有服务端告警')];
+    pane.replaceChildren(h('div', { class: 'toolbar' }, h('strong', {}, '告警'), h('span', { class: 'toolbar-spacer' }),
+      h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => loadPane() }, icon('refresh', 14), '刷新')), h('div', { class: 'mm-stack' }, list));
+  }
+
+  async function loadRulesTab(gen) {
+    const data = await api('GET', '/api/admin/rules');
+    if (gen !== paneGen) return;
+    const source = data?.rules && typeof data.rules === 'object' ? data.rules : data;
+    const revision = Number(data?.rule_version ?? data?.revision);
+    const fields = Object.entries(source && typeof source === 'object' ? source : {})
+      .filter(([key, value]) => !['rule_version', 'revision'].includes(key) &&
+        (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'))
+      .map(([key, value]) => {
+        const input = h('input', { class: 'input', name: key, value: String(value),
+          type: typeof value === 'number' ? 'number' : 'text' });
+        return h('label', { class: 'field' }, h('span', { class: 'field-label' }, key), input);
+      });
+    const form = h('form', { class: 'mm-form' }, fields);
+    const save = h('button', { class: 'btn btn-primary', type: 'submit' }, '保存规则');
+    form.append(save);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!Number.isSafeInteger(revision)) { toast('服务端未返回 rule_version，不能修改规则', 'error'); return; }
+      const rules = {};
+      for (const input of fields.flatMap((field) => [...field.querySelectorAll('input')])) {
+        const raw = input.value;
+        rules[input.name] = input.type === 'number' ? Number(raw) : raw;
+      }
+      save.disabled = true;
+      try {
+        const reply = await api('PUT', '/api/admin/rules', { ...rules, rule_version: revision });
+        if (!Number.isSafeInteger(Number(reply?.rule_version)) || Number(reply.rule_version) <= revision) {
+          throw new Error('服务端未确认规则版本递增');
+        }
+        toast('规则已由服务端确认更新');
+        await loadPane();
+      } catch (error) { toast(errText(error), 'error'); save.disabled = false; }
+    });
+    pane.replaceChildren(h('div', { class: 'toolbar' }, h('strong', {}, `规则 · v${Number.isSafeInteger(revision) ? revision : '未知'}`),
+      h('span', { class: 'toolbar-spacer' }), h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => loadPane() }, icon('refresh', 14), '刷新')),
+      h('div', { class: 'card card-pad' }, Number.isSafeInteger(revision) ? form : h('div', { class: 'table-empty' }, '服务端未返回可编辑规则版本')));
+  }
+
+  async function loadPointsTab(gen) {
+    const data = await api('GET', '/api/admin/points/ledger');
+    if (gen !== paneGen) return;
+    const rows = Array.isArray(data?.items) ? data.items : Array.isArray(data?.ledger) ? data.ledger : [];
+    const body = rows.length
+      ? rows.map((row) => h('tr', {},
+        h('td', {}, row.at || row.created_at || '—'), h('td', {}, row.user_ref || row.username || '—'),
+        h('td', {}, String(row.points ?? row.delta ?? '未知')), h('td', {}, row.reason || row.route || '—'),
+        h('td', {}, row.status || '未知')))
+      : h('tr', {}, h('td', { colspan: '5' }, h('div', { class: 'table-empty' }, '服务端暂无积分流水')));
+    const table = h('table', { class: 'data-table' },
+      h('thead', {}, h('tr', {}, ['时间', '用户', '变化', '来源', '状态'].map((title) => h('th', {}, title)))),
+      h('tbody', {}, body));
+    pane.replaceChildren(h('div', { class: 'toolbar' }, h('strong', {}, '积分账本'), h('span', { class: 'toolbar-spacer' }),
+      h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => loadPane() }, icon('refresh', 14), '刷新')),
+      h('div', { class: 'table-card' }, h('div', { class: 'table-wrap' }, table)));
   }
 
   /* ---------- 用户列表 */

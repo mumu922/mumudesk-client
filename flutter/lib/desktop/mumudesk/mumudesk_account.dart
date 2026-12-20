@@ -20,7 +20,9 @@ import 'package:get/get.dart';
 import 'mumudesk_account_devices.dart';
 import 'mumudesk_connect.dart';
 import 'mumudesk_groups.dart';
+import 'mumudesk_invite.dart';
 import 'mumudesk_nav.dart';
+import 'mumudesk_points.dart';
 import 'mumudesk_relay_switch.dart';
 import 'mumudesk_theme.dart';
 import 'mumudesk_vault_dialog.dart';
@@ -1049,6 +1051,10 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   _buildDashboardHeader(),
                   const SizedBox(height: 20),
                   _buildProfileCard(),
+                  const SizedBox(height: 26),
+                  const MuMuPointsCard(),
+                  const SizedBox(height: 26),
+                  const MuMuInviteCard(),
                   const SizedBox(height: 26),
                   _buildMyDevices(),
                 ],

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart' show bind, showToast;
@@ -24,6 +25,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
   static const _monthlyKey = 'mumudesk-contributor-monthly-bytes';
   static const _cpuKey = 'mumudesk-contributor-cpu-percent';
   static const _scheduleKey = 'mumudesk-contributor-schedule';
+  static const _endpointKey = 'mumudesk-contributor-endpoint';
+  static const _publicKeyKey = 'mumudesk-contributor-public-key';
+  static const _regionKey = 'mumudesk-contributor-region';
 
   bool _enabled = false;
   bool _busy = false;
@@ -37,6 +41,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
   int? _monthPoints;
   int? _activeUsers;
   DateTime? _lastHeartbeat;
+  int _heartbeatSequence = 0;
   Timer? _statusTimer;
   Set<int> _weekdays = {1, 2, 3, 4, 5};
   TimeOfDay _startTime = const TimeOfDay(hour: 9, minute: 0);
@@ -44,6 +49,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
   late final TextEditingController _upload;
   late final TextEditingController _monthly;
   late final TextEditingController _cpu;
+  late final TextEditingController _endpoint;
+  late final TextEditingController _publicKey;
+  late final TextEditingController _region;
 
   bool get _loggedIn => MuMuDeskCredential.currentLogin != null;
   bool get _live => _source == 'live';
@@ -66,6 +74,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         text: bind.mainGetLocalOption(key: _cpuKey).isEmpty
             ? '0'
             : bind.mainGetLocalOption(key: _cpuKey));
+    _endpoint = TextEditingController(text: bind.mainGetLocalOption(key: _endpointKey));
+    _publicKey = TextEditingController(text: bind.mainGetLocalOption(key: _publicKeyKey));
+    _region = TextEditingController(text: bind.mainGetLocalOption(key: _regionKey));
     final savedSchedule = bind.mainGetLocalOption(key: _scheduleKey);
     if (savedSchedule.isNotEmpty) {
       try {
@@ -89,6 +100,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
     _upload.dispose();
     _monthly.dispose();
     _cpu.dispose();
+    _endpoint.dispose();
+    _publicKey.dispose();
+    _region.dispose();
     super.dispose();
   }
 
@@ -144,6 +158,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         _todayPoints = body['today_points'] is int ? body['today_points'] as int : null;
         _monthPoints = body['month_points'] is int ? body['month_points'] as int : null;
         _activeUsers = body['active_users'] is int ? body['active_users'] as int : null;
+        if (body['endpoint'] is String) _endpoint.text = body['endpoint'] as String;
+        if (body['public_key'] is String) _publicKey.text = body['public_key'] as String;
+        if (body['region'] is String) _region.text = body['region'] as String;
         _readSchedule(body['schedule']);
         if (body['schedule'] is Map) {
           unawaited(bind.mainSetLocalOption(
@@ -172,7 +189,12 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
       final response = await http.post(
         (await _server()).resolve('/api/contributor/heartbeat'),
         headers: _headers,
-        body: jsonEncode({'request_id': 'desktop-heartbeat-${DateTime.now().microsecondsSinceEpoch}'}),
+        body: jsonEncode({
+          'request_id': 'desktop-heartbeat-${DateTime.now().microsecondsSinceEpoch}',
+          'sequence': ++_heartbeatSequence,
+          'observed_at': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+          'active_count': _activeUsers ?? 0,
+        }),
       );
       final body = _json(response);
       if (response.statusCode != 200 || body == null) {
@@ -332,6 +354,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
             'monthly_limit_bytes': monthly,
             'cpu_limit_percent': cpu,
             'schedule': _schedule,
+            'endpoint': _endpoint.text.trim(),
+            'public_key': _publicKey.text.trim(),
+            'region': _region.text.trim(),
             'revision': _revision,
             'request_id': 'desktop-${DateTime.now().microsecondsSinceEpoch}',
           }));
@@ -348,11 +373,18 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         await bind.mainSetLocalOption(key: _uploadKey, value: '$upload');
         await bind.mainSetLocalOption(key: _monthlyKey, value: '$monthly');
         await bind.mainSetLocalOption(key: _cpuKey, value: '$cpu');
+        await bind.mainSetLocalOption(key: _endpointKey, value: _endpoint.text.trim());
+        await bind.mainSetLocalOption(key: _publicKeyKey, value: _publicKey.text.trim());
+        await bind.mainSetLocalOption(key: _regionKey, value: _region.text.trim());
         await bind.mainSetLocalOption(key: _scheduleKey, value: jsonEncode(_schedule));
         showToast(enabled ? '贡献请求已排队，等待服务端上线回执' : '停止请求已排队，等待摘除回执');
         return;
       }
       if (response.statusCode != 200 || body == null) {
+        if (response.statusCode == 409) {
+          await _refresh();
+          throw const FormatException('贡献配置已变化，已刷新服务端版本，请重新确认后保存');
+        }
         throw FormatException(body?['error']?.toString() ?? '服务端未确认配置');
       }
       if (!mounted) return;
@@ -368,6 +400,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
       await bind.mainSetLocalOption(key: _uploadKey, value: '$upload');
       await bind.mainSetLocalOption(key: _monthlyKey, value: '$monthly');
       await bind.mainSetLocalOption(key: _cpuKey, value: '$cpu');
+      await bind.mainSetLocalOption(key: _endpointKey, value: _endpoint.text.trim());
+      await bind.mainSetLocalOption(key: _publicKeyKey, value: _publicKey.text.trim());
+      await bind.mainSetLocalOption(key: _regionKey, value: _region.text.trim());
       await bind.mainSetLocalOption(key: _scheduleKey, value: jsonEncode(_schedule));
       await _refresh();
     } catch (e) {
@@ -381,7 +416,11 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
     if (!_canEdit) { showToast('服务端状态未知，不能开始自测'); return; }
     setState(() => _busy = true);
     try {
-      final response = await http.post((await _server()).resolve('/api/contributor/self-test'), headers: _headers, body: jsonEncode({'request_id': 'desktop-${DateTime.now().microsecondsSinceEpoch}'}));
+      final probe = await _probe();
+      final response = await http.post((await _server()).resolve('/api/contributor/self-test'), headers: _headers, body: jsonEncode({
+        'request_id': 'desktop-${DateTime.now().microsecondsSinceEpoch}',
+        'probe': probe,
+      }));
       final body = _json(response);
       if (response.statusCode != 200 || body == null) throw const FormatException('自测未收到服务端回执');
       if (mounted) setState(() {
@@ -396,6 +435,28 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
     } catch (e) {
       if (mounted) setState(() { _source = 'unknown'; _error = e.toString().replaceFirst('FormatException: ', ''); });
     } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<Map<String, dynamic>> _probe() async {
+    final raw = _endpoint.text.trim();
+    if (raw.isEmpty) {
+      throw const FormatException('未收到服务端 endpoint，不能开始自测');
+    }
+    final uri = Uri.parse(raw.contains('://') ? raw : 'tcp://$raw');
+    final port = uri.hasPort ? uri.port : 21117;
+    final host = uri.host;
+    if (host.isEmpty || port < 1 || port > 65535) {
+      throw const FormatException('endpoint 格式无效，不能开始自测');
+    }
+    final started = DateTime.now().microsecondsSinceEpoch;
+    final socket = await Socket.connect(host, port, timeout: const Duration(seconds: 3));
+    await socket.close();
+    final elapsed = (DateTime.now().microsecondsSinceEpoch - started) / 1000.0;
+    return {
+      'rtt_ms': double.parse(elapsed.toStringAsFixed(2)),
+      'measured_kbps': null,
+      'probe_scope': (host == '127.0.0.1' || host == '::1' || host == 'localhost') ? 'loopback' : 'real',
+    };
   }
 
   String _statusLabel() => switch (_effective) {
@@ -445,6 +506,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         _limitRow('上行带宽上限（Mbps，0=服务端上限）', _upload),
         _limitRow('每月流量上限（字节，0=服务端上限）', _monthly),
         _limitRow('CPU 上限（百分比，0=服务端上限）', _cpu),
+        _textRow('节点 endpoint', _endpoint, '开启贡献时由服务端确认可达地址'),
+        _textRow('节点公钥', _publicKey, '只提交设备公钥，不提交私钥'),
+        _textRow('地区', _region, '用于目录展示和选路'),
         _scheduleRow(),
         const SizedBox(height: 8),
         Wrap(spacing: 8, children: [
@@ -467,6 +531,17 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         child: Row(children: [
           Expanded(child: Text(label, style: muMuText(fontSize: 12.5))),
           SizedBox(width: 130, child: TextField(controller: controller, enabled: _canEdit, keyboardType: TextInputType.number, decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()))),
+        ]),
+      );
+
+  Widget _textRow(String label, TextEditingController controller, String hint) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: muMuText(fontSize: 12.5)),
+            Text(hint, style: muMuText(fontSize: 10.5, color: MuMuPalette.inkMuted)),
+          ])),
+          SizedBox(width: 250, child: TextField(controller: controller, enabled: _canEdit, decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()))),
         ]),
       );
 

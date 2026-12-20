@@ -13,6 +13,8 @@ import { createVideo } from './video.js';
 import { attachInput } from './input.js';
 
 const DEFAULT_TICKET_PATH = '/api/web/sessions';
+const DEFAULT_RELAY_AUTH_PATH = '/api/relay/authorize';
+const DEFAULT_USAGE_PATH = '/api/relay/sessions';
 const TICKET_TIMEOUT_MS = 15000;
 
 async function jsonFetch(path, body, { fetchImpl = globalThis.fetch, token = '', timeout = TICKET_TIMEOUT_MS, requireSession = true } = {}) {
@@ -34,7 +36,7 @@ async function jsonFetch(path, body, { fetchImpl = globalThis.fetch, token = '',
     const ticket = data.signal_ticket || data.relay_ticket || data.ticket;
     const sessionId = data.session_id || data.id || '';
     const signalUrl = data.signal_url || data.ws_url || '';
-    if (!ticket || (requireSession && !signalUrl && !sessionId)) throw new Error('网关未返回一次性票据或会话 ID');
+    if (requireSession && (!ticket || (!signalUrl && !sessionId))) throw new Error('网关未返回一次性票据或会话 ID');
     // Keep aliases for the old isolated gateway while making the Lux contract
     // explicit to callers. The ticket is sent in the first WSS frame, never URL.
     return {
@@ -137,6 +139,8 @@ export class WebRemoteSession {
     deviceId,
     token,
     ticketPath = DEFAULT_TICKET_PATH,
+    relayAuthorizePath = DEFAULT_RELAY_AUTH_PATH,
+    usagePath = DEFAULT_USAGE_PATH,
     loginMethod = 'request-approval',
     requestedCaps = [],
     clientCodecs = [],
@@ -158,6 +162,8 @@ export class WebRemoteSession {
     this.deviceId = String(deviceId);
     this.token = token || '';
     this.ticketPath = ticketPath;
+    this.relayAuthorizePath = relayAuthorizePath;
+    this.usagePath = usagePath;
     this.loginMethod = loginMethod;
     this.requestedCaps = requestedCaps;
     this.clientCodecs = clientCodecs;
@@ -178,6 +184,7 @@ export class WebRemoteSession {
     this.video = null;
     this.input = null;
     this.ticket = null;
+    this.authorization = null;
     this._closed = false;
     this._startedAt = 0;
     this._seq = 0;
@@ -187,6 +194,10 @@ export class WebRemoteSession {
     this._messageListeners = new Set();
     this._frameListeners = new Set();
     this._firstFrame = false;
+    this._txBytes = 0;
+    this._rxBytes = 0;
+    this._usageSeq = 0;
+    this._usageReported = false;
   }
 
   setState(state, detail = '') { this.state = state; this.onState({ state, detail }); }
@@ -206,6 +217,10 @@ export class WebRemoteSession {
   async start({ canvas, video, surface, keyboard, iceServers, passwordProof } = {}) {
     if (this.state !== 'idle' && this.state !== 'closed') throw new Error('远控会话已启动');
     this._closed = false;
+    this._txBytes = 0;
+    this._rxBytes = 0;
+    this._usageSeq = 0;
+    this._usageReported = false;
     this._ui = { canvas, video, surface, keyboard, iceServers };
     this.setState('requesting-ticket');
     const ticketBody = {
@@ -214,10 +229,20 @@ export class WebRemoteSession {
       requested_caps: this.requestedCaps,
       client_codecs: this.clientCodecs,
     };
+    const authorization = await jsonFetch(this.relayAuthorizePath, {
+      peer_id: this.deviceId,
+      requested_route: 'auto',
+    }, { fetchImpl: this.fetchImpl, token: this.token, requireSession: false });
+    this.authorization = authorization;
+    if (authorization.direct_only === true) {
+      this.onStats({ route: 'direct-only', relay_authorization: authorization });
+      this.onNotice('服务端余额策略要求仅允许打洞直连，中转不会尝试。');
+    }
     // Device passwords and derived proofs are exchanged only after the secure
     // peer channel is authorized. They must never be sent to the REST ticket
     // endpoint or placed in a URL.
     this.ticket = await jsonFetch(this.ticketPath, ticketBody, { fetchImpl: this.fetchImpl, token: this.token });
+    this._usageRole = this.ticket.role === 'contributor' ? 'contributor' : 'consumer';
     this.setState('signaling');
     const signal = this.ticket.signal_url || this.ticket.ws_url ||
       `/api/web/sessions/${encodeURIComponent(this.ticket.session_id)}/signal`;
@@ -285,6 +310,9 @@ export class WebRemoteSession {
   }
 
   async _requestRelay() {
+    if (this.authorization?.direct_only === true) {
+      throw new Error('账户余额不足，服务端要求仅允许打洞直连');
+    }
     const allowed = this.ticket?.allowed_transports;
     if (Array.isArray(allowed) && !allowed.some((value) =>
       ['websocket-relay', 'wss-relay', 'relay'].includes(String(value)))) {
@@ -375,6 +403,8 @@ export class WebRemoteSession {
   }
 
   _message(bytes) {
+    const raw = asBytes(bytes);
+    if (raw) this._rxBytes += raw.byteLength;
     let message;
     try { message = this.decodeMessage(bytes); } catch (error) { this.fail(`协议消息解析失败：${error?.message || error}`); return; }
     for (const listener of this._messageListeners) {
@@ -401,13 +431,55 @@ export class WebRemoteSession {
   sendMessage(message) {
     if (!this.transport) throw new Error('远控尚未连接');
     const data = this.encodeMessage(message);
+    const raw = asBytes(data);
+    if (raw) this._txBytes += raw.byteLength;
     this.transport.send(data);
+  }
+
+  async _reportUsage() {
+    if (this._usageReported || !this.ticket?.session_id || this.route !== 'relay' || typeof this.fetchImpl !== 'function') return;
+    this._usageReported = true;
+    const path = `${this.usagePath.replace(/\/$/, '')}/${encodeURIComponent(this.ticket.session_id)}/usage`;
+    const seq = ++this._usageSeq;
+    try {
+      await jsonFetch(path, {
+        role: this._usageRole || 'consumer',
+        seq,
+        tx_bytes: this._txBytes,
+        rx_bytes: this._rxBytes,
+        route: 'relay',
+        observed_at: Math.floor(Date.now() / 1000),
+      }, { fetchImpl: this.fetchImpl, token: this.token, requireSession: false });
+    } catch (error) {
+      this.onNotice(`流量计量回执未确认：${error?.message || error}`);
+    }
+  }
+
+  async _closeGatewaySession() {
+    const sessionId = this.ticket?.session_id;
+    if (!sessionId || typeof this.fetchImpl !== 'function') return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TICKET_TIMEOUT_MS);
+    try {
+      const headers = { Accept: 'application/json' };
+      if (this.token) headers.Authorization = `Bearer ${this.token}`;
+      const response = await this.fetchImpl(`/api/web/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE', headers, signal: controller.signal,
+      });
+      if (!response?.ok && response?.status !== 404 && response?.status !== 410) {
+        this.onNotice(`网关会话关闭未确认（HTTP ${response?.status ?? '未知'}）`);
+      }
+    } catch (error) {
+      this.onNotice(`网关会话关闭未确认：${error?.message || error}`);
+    } finally { clearTimeout(timer); }
   }
 
   fail(reason) { if (!this._closed) { this.setState('failed', reason); this.onNotice(reason); this.close(); } }
 
   close() {
     if (this._closed) return;
+    void this._reportUsage();
+    void this._closeGatewaySession();
     this._closed = true;
     this.input?.dispose?.();
     this.video?.close?.();
