@@ -56,6 +56,9 @@ const side = h('aside', { class: 'side' }, connectCard, infoCard);
 shell.append(top, h('div', { class: 'remote-main' }, surface, side));
 root.replaceChildren(shell);
 
+const initialDeviceId = new URLSearchParams(location.search).get('device_id')?.trim() || '';
+if (initialDeviceId) idInput.value = initialDeviceId;
+
 let transport = null;
 let decoder = null;
 let input = null;

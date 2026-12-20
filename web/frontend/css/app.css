@@ -1953,6 +1953,12 @@ select.input {
   overflow-wrap: anywhere;
 }
 
+.detail-id-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .detail-id-box .btn {
   align-self: flex-start;
   height: 36px;

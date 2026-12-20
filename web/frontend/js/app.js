@@ -309,7 +309,10 @@ function connectionGuideModal({ iconName = 'monitor', title, subtitle, id, rows 
       h('div', { class: 'detail-id-box' },
         h('div', { class: 'detail-id-label' }, '设备 ID'),
         h('div', { class: 'detail-id-value' }, formatId(id)),
-        h('button', { class: 'btn btn-primary', type: 'button', onclick: () => copyText(id, '已复制设备 ID') }, icon('copy', 15), '复制设备 ID'),
+        h('div', { class: 'detail-id-actions' },
+          h('button', { class: 'btn btn-primary', type: 'button', onclick: () => copyText(id, '已复制设备 ID') }, icon('copy', 15), '复制设备 ID'),
+          h('a', { class: 'btn btn-outline', href: `/remote/?device_id=${encodeURIComponent(String(id))}` }, icon('monitor', 15), '浏览器远控'),
+        ),
       ),
       rows.length
         ? h('div', { class: 'detail-grid' }, rows.map((r) => h('div', { class: 'detail-item' },
