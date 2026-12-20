@@ -673,11 +673,11 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(row["source_ip"], "127.0.0.1")
 
         action = {
-            "action": "freeze", "revision": row["revision"],
+            "revision": row["revision"],
             "reason": "隔离测试冻结", "request_id": "test-freeze-1",
         }
         status, reply, _ = self.srv.call(
-            "POST", f"/api/admin/devices/{row['device_ref']}/actions", action, admin
+            "POST", f"/api/admin/devices/{row['device_ref']}/freeze", action, admin
         )
         self.assertEqual(status, 200)
         self.assertEqual(reply["state"], "applied")
@@ -698,21 +698,21 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(history["events"][0]["source_ip"], "127.0.0.1")
 
         disconnect = {
-            "action": "disconnect", "revision": frozen["revision"],
+            "revision": frozen["revision"],
             "reason": "隔离测试下线", "request_id": "test-disconnect-1",
         }
         status, reply, _ = self.srv.call(
-            "POST", f"/api/admin/devices/{row['device_ref']}/actions", disconnect, admin
+            "POST", f"/api/admin/devices/{row['device_ref']}/force-offline", disconnect, admin
         )
         self.assertEqual(status, 202)
         self.assertIsNone(reply["sessions_ended"])
         status, data, _ = self.srv.call("GET", "/api/admin/devices", token=admin)
         self.assertTrue(next(item for item in data["devices"] if item["device_ref"] == row["device_ref"])["online"])
 
-        queued = {"action": "unbind", "revision": reply["revision"],
+        queued = {"revision": reply["revision"],
                   "reason": "隔离测试解绑", "request_id": "test-unbind-1"}
         status, queued_reply, _ = self.srv.call(
-            "POST", f"/api/admin/devices/{row['device_ref']}/actions", queued, admin
+            "POST", f"/api/admin/devices/{row['device_ref']}/unbind", queued, admin
         )
         self.assertEqual(status, 202)
         self.assertEqual(queued_reply["state"], "queued")

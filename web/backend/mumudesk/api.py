@@ -124,7 +124,7 @@ class Api:
             ("POST", r"/api/admin/users/(\d+)/password", self.admin_user_password),
             ("POST", r"/api/admin/users/(\d+)/admin", self.admin_user_admin),
             ("GET", r"/api/admin/devices", self.admin_devices),
-            ("POST", r"/api/admin/devices/([^/]+)/actions", self.admin_device_action),
+            ("POST", r"/api/admin/devices/([^/]+)/(freeze|ban|unfreeze|unban|unbind|force-offline)", self.admin_device_action),
             ("GET", r"/api/admin/devices/([^/]+)/history", self.admin_device_history),
             ("GET", r"/api/admin/invite_codes", self.admin_invite_codes),
             ("POST", r"/api/admin/invite_codes", self.admin_invite_create),
@@ -1336,11 +1336,8 @@ class Api:
         finally:
             conn.close()
 
-    def admin_device_action(self, req: Request, device_ref: str) -> Response:
+    def admin_device_action(self, req: Request, device_ref: str, action: str) -> Response:
         body = self._json(req)
-        action = body.get("action")
-        if action not in {"freeze", "ban", "unfreeze", "unban", "unbind", "disconnect"}:
-            raise ApiError(400, "设备操作无效")
         reason = str(body.get("reason") or "").strip()
         request_id = str(body.get("request_id") or "").strip()
         revision = body.get("revision")
@@ -1378,7 +1375,7 @@ class Api:
                     "state": "applied", "revision": new_revision,
                     "applied_at": db.now_ts(), "hbbs_enforced": False,
                 })
-            if action == "disconnect":
+            if action == "force-offline":
                 self._record_device_event(
                     conn, device_ref, action, device_id=row["id"], source_ip=row["source_ip"],
                     result="queued;id_server_not_connected",

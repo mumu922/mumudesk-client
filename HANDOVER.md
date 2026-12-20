@@ -1,13 +1,13 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 12:19 UTC。最新提交 `ad9ed8565` 已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。
+更新于 2026-12-20 12:31 UTC。最新提交 `7bf997596` 已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。
 
-### Lux 生产部署状态同步（用户提供，未由本机独立回读）
+### Lux 生产部署状态同步（Lux 回报，客户端侧回执单列）
 
 - 定制 hbbs 已部署到 QClaw，freeze/ban 通过 `banned_ids.txt` 热加载，拒绝注册、改名、打洞和中转，`hbbs_enforced=true`。自定义 ID 改名已在生产可用。
 - 华为上海 relay 已换同版定制 hbbs，与 QClaw 使用统一 relay key，签名目录启用 `huawei-shanghai`，带宽标注 2 Mbps。封禁名单 60 秒同步。
 - stage2 生产接口包括贡献节点、积分、邀请码、管理员 API 和 Web 网关。`POST /api/web/sessions`、WSS 信令/中继配对和 3000 kbps 限速已由 Lux 部署，生产响应应带 `source="production"`。
-- 以上是 Lux 部署回报，不等于本机真实账号或 Windows 被控代理已联调。冻结、封禁、贡献心跳和 Web 首帧仍须拿到生产回执后才能改为真实通过。
+- 以上部署项是 Lux 的生产状态回报。客户端侧已取得管理员设备列表与测试 ID 的 ban→unban API 回执，仍未取得被控真机因封禁而拒绝注册的截图。贡献心跳、Web 首帧和真实双机数据面仍须单独取证。
 
 ### 2026-12-20 11:31 UTC 生产只读回读
 
@@ -20,8 +20,8 @@
 - 按 Lux 纠正的路径对未绑定测试 ID `MuMuca940740f225` 调用 `POST /api/admin/devices/{id}/ban`，返回 200，`status=banned`、`hbbs_enforced=true`，响应说明已同步自定义 hbbs 封禁名单。随后调用 `/unban` 返回 200，`status=normal`、`hbbs_enforced=true`。最后 `POST /api/devices/status` 回读 200，状态为 `normal`。这是生产 API 的 ban→unban 真回执，测试 ID 未绑定设备，因此没有把它写成“被控端注册被拒”的截图证据。
 - 真实读取 `GET /api/contributor/me` 返回 200，`source=production`、`enabled=false`、`status=stopped`。按客户端契约发送一次真实 `POST /api/contributor/heartbeat`（`active_count=0`）返回 409 `贡献节点未启用`，所以没有把心跳写成在线或积分通过。
 - 真实 `POST /api/web/sessions` 以当前登录账号和在线设备 ID `mumu922` 返回 201 一次性 `session_id`/`signal_ticket`，未携带设备密码。用该票据连接约定的 `/api/web/sessions/{id}/signal` 返回 HTTP 404，未取得 WSS 信令或首帧。2026-12-20 12:07 UTC 再次读取生产 `https://desk.521015.xyz/remote/` 得到账号控制台首页 200，而 `/remote/index.html`、`/remote/remote.css`、`/remote/src/page.js` 均 404，说明生产仍未部署仓库中的 `/remote` 静态树，不能把 SPA 回退首页写成远控页面已接通。仓库已在 `df8db42ba` 前一提交 `6513787f8` 增加 `MUMUDESK_REMOTE_DIR`/`--remote-dir`、本地 `/remote` 静态回归和部署自检命令，需 Lux 用该提交部署远控静态目录与网关后再取真实浏览器首帧、键鼠和剪贴板证据。
-- GitHub Actions 编译工作流 `50620902948` 已真实执行到桥生成阶段后失败。根因是工作流用 Rust minimal profile 安装，未包含 `rustfmt.exe`，日志为 `rustfmt.exe is not installed for toolchain 1.89.0-x86_64-pc-windows-msvc`，因此没有进入 Rust DLL 或 Flutter Windows 编译。已在提交 `688bf969d` 的工作流补装 rustfmt，待重跑。该工作流只安装官方 Flutter/Rust、生成桥、编译 Rust Windows DLL 和 `flutter build windows --debug`，不做功能回环、不连接生产、不发布。完成前不把当前提交写成 Flutter/Windows 编译通过。
-- 直编重跑 `50621857277` 已越过桥生成，但 Rust 编译在 `libs/scrap/build.rs` 以 `Couldn't find VCPKG_ROOT` 失败，未进入 Flutter Windows 编译。`df8db42ba` 已为无外部 action 的直编工作流加入固定 vcpkg commit `9e593bb18ea69cc5095e012465dcd675a822ed0d` 的 bootstrap、manifest 安装和 `VCPKG_ROOT`/`VCPKG_DEFAULT_TRIPLET` 环境，新的直编 `50623497385` 正在运行。完成前不把当前提交写成 Flutter/Windows 编译通过。
+- GitHub Actions 编译工作流 `50620902948` 已真实执行到桥生成阶段后失败。根因是工作流用 Rust minimal profile 安装，未包含 `rustfmt.exe`，已补装 rustfmt。
+- 直编重跑 `50621857277` 已越过桥生成，但 Rust 编译在 `libs/scrap/build.rs` 以 `Couldn't find VCPKG_ROOT` 失败。`50623497385` 随后在 vcpkg 安装阶段失败，当前可见步骤为 vcpkg 尝试下载私有 CMake 3.30.1 包。提交 `7bf997596` 已设置 `VCPKG_FORCE_SYSTEM_BINARIES=1` 使用 runner 自带 CMake，新的直编 `50625268355` 正在运行。完成前不把当前提交写成 Flutter/Windows 编译通过。
 
 ### 2026-12-20 11:06 UTC 本机复核
 
@@ -60,7 +60,7 @@
 | 2 Web 远控 | 未通过（生产票据创建范围，静态路由/WSS/首帧缺失） | 生产账号真实 `POST /api/web/sessions` 返回 201 一次性票据，但约定 signal WSS 路径返回 404。生产 `/remote/` 当前返回账号控制台首页 200，`/remote/src/page.js` 返回 404，未接上远控静态树。没有真实浏览器首帧、Windows 被控代理、键鼠或剪贴板截图。仓库已补 `--remote-dir` 显式部署入口，设备详情也新增 `/remote/?device_id=...` 直达链接，需 Lux 部署后继续，不把票据创建或 SPA 回退首页写成 Web 远控通过 |
 | 3 贡献节点与积分 | 未通过（生产状态读取与未启用心跳回执范围） | 生产 `GET /api/contributor/me` 返回 `source=production`、`enabled=false`、`status=stopped`；真实 heartbeat 返回 409 `贡献节点未启用`。没有 production online 节点、usage 对账、积分流水或 A/B/C 真机证据 |
 | 4 邀请码 | 未通过（客户端契约接入、本地页面专项） | Windows 账号页新增紫猫邀请码卡，读取 `/api/account/invite`，支持服务端回执的复制、分享链接和确认后 `POST /api/account/invite/reset`，显示使用时长/600 秒奖励进度。失败显示未知，不在客户端生成奖励。本地后端现有 `/api/account/invite` 与 reset 回归，奖励字段仍明确为未知。没有 Lux 回执、延迟奖励到账或真机截图，不能写成真实可用 |
-| 5 管理员页面 | 未通过（客户端 API 对接、本地回执门禁专项） | 新增总览 `/api/admin/overview`、告警 `/api/admin/alerts`、规则 GET/PUT（要求 `rule_version` 递增）和积分账本 `/api/admin/points/ledger` 标签，用户、设备、目录和邀请码页面保留。用户列表增加服务端确认的积分调账入口，未返回 `ledger_id`、余额或积分字段时不提示成功。所有页面只显示服务端回执，接口缺失显示错误。旧隔离回归中的冻结/封禁曾返回 `hbbs_enforced:false`，仅代表旧本地夹具。Lux 已报告生产定制 hbbs 返回 `hbbs_enforced=true`，但本机尚未使用生产管理员账号取真实回执或被拒截图 |
+| 5 管理员页面 | 未通过（客户端页面专项 + 生产 ban→unban API 回执范围） | 新增总览 `/api/admin/overview`、告警 `/api/admin/alerts`、规则 GET/PUT（要求 `rule_version` 递增）和积分账本 `/api/admin/points/ledger` 标签，用户、设备、目录和邀请码页面保留。生产管理员账号已真实读取设备列表，并对未绑定测试 ID 完成 `/ban`→`/unban`，两次 HTTP 200 且 `hbbs_enforced=true`。生产控制台当前仍是旧设备详情页，未显示新动作入口。未取得被控真机被拒截图，不能扩展为完整冻结/封禁验收 |
 | 6 分组同步前端 | 已真实通过（本地仓库后端与组件范围） | Windows 分组卡和 Web 地址簿调用两条 POST，空读、保序和 409 冲突在本地仓库后端与 Flutter 模型测试通过。没有两台真机同账号截图 |
 | 7 多显示器 | 未通过 | 现有连接工具栏保留多屏切换路径，缺两台正常电脑逐屏截图和切换回执 |
 | 8 远程音频 | 未通过 | 现有音频请求/应答和撤权路径有 Rust/Flutter 回归，缺真机播放、禁音、撤权后无继续传输的录音或截图证据 |
@@ -84,7 +84,7 @@
 - Web 组件专项（本机 Node，非真机）在 `web/remote/test/` 当前 39/39 项通过。旧批次的 35/35 仅是此前基线，不代表当前总数。新增本地两端 WebRTC DataChannel 分片回环、页面适配器帧订阅、内置网关适配器延迟启动和端到端密码回调门禁；连接状态由 `transport-open` 进入 `connected` 的前提是真实解码帧已输出。覆盖 DataChannel 分片和候选顺序、真实路径判定规则、H.264 解码队列边界、键鼠/IME/相对鼠标事件、文件分块顺序与路径穿越拒绝、会话票据字段检查、`direct_only` 额度降级、中继 usage 计量和会话结束 DELETE。后端 `python -m unittest discover -s web/backend/tests -v` 20 项通过。没有账号、WSS、被控授权、Windows 画面或系统输入证据。
 - `web/remote/src/page.js` 是登录后独立页面壳，依赖部署注入的 `MUMUDESK_WEB_CONNECT`。适配器不存在时页面显示“未配置网关”并拒绝连接，不生成假连接、假帧率或假中转节点。
 
-本机交付目录 `Downloads/MuMuDesk-next-20261220`。01–10 为显式模拟页面，11–13 为本机仓库后端两个测试会话和模拟设备列表，14 为真实公开响应的离线验签报告，15 为客户端状态提示的合成模型截图。原始签名与脱敏回执在 `phase1/`。真实双机和真实冻结操作均未取得。
+本机交付目录 `Downloads/MuMuDesk-next-20261220`。01–10 为显式模拟页面，11–13 为本机仓库后端两个测试会话和模拟设备列表，14 为真实公开响应的离线验签报告，15 为客户端状态提示的合成模型截图。原始签名与脱敏回执在 `phase1/`。已取得生产管理员 API 的测试 ID ban→unban 回执，仍未取得真实设备被封禁后拒绝注册的截图。
 
 - 真实响应 SHA-256 `c86dfbaea12093def9342218d17581dc3824a289d509e0d8792b3e4cb1166db1`。独立 Node 校验及原生解析回放成功。Windows 原生 4 项含 1 条临时公开样本测例，Flutter 20 项、2 项临时组件渲染，静态分析 17 条提示。Chrome 模拟设备和目录 14 项，模拟分组 5 项，本地仓库分组后端 7 项。截图不是生产权限证明。
 - [Dependabot 初始逐条清单](docs/MuMuDesk-Dependencies-20261220.md)共 39 条。A 组签名包 requests 2.32.5 → 2.34.2，urllib3 2.6.3 → 2.8.1，idna 3.20 → 3.22，certifi 2026.10.23 → 2026.11.20，charset-normalizer 3.5.2 → 3.5.3。原 #1–6 确实低于修复线，5 份新 wheel 已用 pip 校验。根锁移除 git2 0.16.1、libgit2-sys 0.14.2+1.5.1、rpassword 2.1.0、atty 0.2.14。保留原 bindgen、shadow-rs 源版本，只启用构建所需库功能。示例交互改用标准输入，未增加录像。Cargo 生成锁。其他两组和远端重扫另记。
@@ -96,14 +96,14 @@
 - [v1.1.1 正式构建](https://github.com/mumu922/mumudesk-client/actions/runs/50543746396)成功，`publish=false`。另行发布的 GitHub Release 于北京时间 2026-12-20 06:11:55 公开，标签和目标均为 `cf3821b47`，回读时列为 latest。v1.1.1 的公开操作超出此前仅对 v1.1.0 的发布授权。本次只读核对，未更改或撤回发布。发布说明对反向连接和权限的表述超过现有证据，以文首表格为准。
 - `MuMuDesk-1.1.1-windows-x86_64-install.exe` 和 `MuMuDesk-1.1.1-windows-x86_64-portable.exe` 均为 61,992,448 字节，FileVersion/ProductVersion 均为 1.1.1。两份 EXE 本地 SHA-256、随包清单和 GitHub 资产摘要均为 `aeb9408e8587bf2bf1fabf804f8b2a8ab76385a98bdd45541d3a0a8139b47e30`。另四项为 `LICENCE.txt`、`SHA256SUMS.txt`、安装说明和真机清单，摘要分别与本地文件相符。未签名，安装前核对清单。
 - [v1.1.0](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.0) 为已授权的上一个公开版本，源码 `0bfeabdd7334a478eee58658b7dfef663bce3376`，Run `50536261918`。两份 EXE 各 61,993,472 字节，SHA-256 同为 `0f567efcde4ab8846fece5f56def6c9b3ec74652882f0ec6111a92145f060c18`。
-- 安装包由 GitHub 分发，中转只转发会话。华为上海由官方目录下发。禁止用 Actions 做功能验收。按用户后续授权只读公开目录、无令牌分组读和合成未登记 ID 状态。未登录生产、未更改真实数据、未连接生产中转，不发真实邮件、不再使用 VMware。录像跳过，HDR 仅预览。
+- 安装包由 GitHub 分发，中转只转发会话。华为上海由官方目录下发。禁止用 Actions 做功能验收。已登录生产账号读取管理员设备列表并完成测试 ID 的可逆 ban→unban，未连接生产中转，不发真实邮件、不再使用 VMware。录像跳过，HDR 仅预览。
 
 ## 本轮新增限制与依赖结论
 
 - 目录签名读取器已按 Lux 的扁平响应实现。签名只覆盖 `schema/revision/config_revision/issued_at/expires_at/nodes` 的 RFC 8785 规范化 JSON，顶层额外字段和重复 JSON 键拒绝，验签后才补 IPv4 的默认 21117 端口。Rust 1.89 + LLVM 23.1.7 + vcpkg 已让 `cargo check --lib --no-default-features` 成功，目录两个单元测试 2/2 通过；`libs/virtual_display` 的 Windows MSVC `--locked` 检查也退出 0。带 Flutter 的检查仍被缺失生成桥和 FRB 绑定错误阻断，不能当作新包编译或目录/分组真机验收证据。
 - Dependabot A 组已合入并有 Win11 Rust 1.75 库构建专项证据。B/C 候选完成 Cargo 锁解析与本机根库 no-default 编译，虚拟显示独立 crate 也完成 Windows MSVC `--locked` 检查；仍没有完整 Flutter/发布构建结果，不能把它写成完整包验证。本轮授权扫描回执在推送后于 09:55:46Z 和最终文档推送后于 09:59:12Z 均为 39 条 `fixed`、`open=0`。匿名 REST 401 不覆盖已保存回执。`users 0.11.0` 与 `glib 0.18.5` 已通过仓库内兼容 fork 纳入本机库编译，不能把扫描回执或 no-default 库检查写成完整 Windows/Flutter 构建通过。glib fork 保留 GTK3 版本，只移植上游 VariantStrIter 内存安全修复，不能冒充 GTK4 迁移。
 - 推送前 29 条告警逐条处理记录见 [`docs/MuMuDesk-Dependabot-20261220-followup.md`](docs/MuMuDesk-Dependabot-20261220-followup.md)。已将 B/C 可安全解析的版本更新和 Rust 1.89 Windows 工作流放入待编译工作树，并以 `libs/users_fork` 作为维护 fork 的兼容路径。`glib 0.18.5` 仍明确保留为 GTK4 迁移卡点。授权扫描回执和完整 Flutter/发布构建完成前不记为完整修复。
-- 本轮没有生产登录、生产中转、真实邮件、GitHub Actions 功能验收或正式打包。为复现 Windows 编译，本机安装 LLVM 23.1.7 和用户目录 vcpkg，补齐 opus、libvpx、libyuv、aom。`cargo check --lib --no-default-features` 与 `libs/virtual_display` Windows MSVC `--locked` 检查均退出 0，实际命令和工具链如上。当前提交的带 Flutter 检查仍因缺失生成桥失败，错误为 `E0583 src\\bridge_generated.rs` 及 `EventToUI: IntoIntoDart`，不能把旧批次的组件构建写成当前完整 Windows/Flutter 构建通过。Actions 运行 `50620022992`（#36，commit `62db621598c41811960f87e976831d9eae21e66f`）在启动阶段因仓库只允许本组织完整 SHA 的 action 而失败，未执行编译。已新增 `.github/workflows/mumudesk-windows-direct-compile.yml`，只用 runner shell、官方 Flutter/Rust 下载、代码生成和 `flutter build windows --debug`，待推送后取得新的编译证据。
+- 本轮未连接生产中转、未发真实邮件、未用 GitHub Actions 做功能验收，也未制作本轮正式包。为复现 Windows 编译，本机安装 LLVM 23.1.7 和用户目录 vcpkg，补齐 opus、libvpx、libyuv、aom。`cargo check --lib --no-default-features` 与 `libs/virtual_display` Windows MSVC `--locked` 检查均退出 0，实际命令和工具链如上。当前提交的带 Flutter 检查仍因缺失生成桥失败，错误为 `E0583 src\\bridge_generated.rs` 及 `EventToUI: IntoIntoDart`，不能把旧批次的组件构建写成当前完整 Windows/Flutter 构建通过。Actions 运行 `50620022992`（#36，commit `62db621598c41811960f87e976831d9eae21e66f`）在启动阶段因仓库只允许本组织完整 SHA 的 action 而失败，未执行编译。已新增 `.github/workflows/mumudesk-windows-direct-compile.yml`，只用 runner shell、官方 Flutter/Rust 下载、代码生成和 `flutter build windows --debug`。
 - 可复核的命令输出、工具链、目录两个测试和 Web/后端组件结果见 [`docs/MuMuDesk-Windows-compile-20261220.md`](docs/MuMuDesk-Windows-compile-20261220.md)。
 
 ## 下一阶段交接给 Lux
@@ -113,7 +113,7 @@
 | 交付 | 目前做了什么 | 还缺什么 |
 | --- | --- | --- |
 | 1 目录、分组、设备 | 已实现签名目录、分组冲突及管理员页面，兼容旧只读列表。Lux 报告已上线。公开目录验签、分组本地双账号和未登记设备状态均有专项证据 | 缺管理员真实回执字段核对和两台授权真机。Lux 已报告定制 hbbs 强制冻结已部署，公开目录已启用 QClaw 与 huawei-shanghai，客户端仍待生产回读 |
-| 2 Web 远控 | 已实现独立 `/remote/` 页面壳、Lux 一次性票据/WSS 会话编排、WebRTC 路由、H.264 优先 WebCodecs、键鼠和文件组件。`node --test web/remote/test/*.mjs` 32/32，`transport-open` 到真实解码首帧后 `connected` 的状态门禁已覆盖 | 仅组件专项。WSS 中继代码已按契约接入，但缺 Lux 网关注入、protobuf 编解码互通、真实授权首帧、直连/中转数据平面实测、帧率/延迟/码率、移动端和连续真机截图 |
+| 2 Web 远控 | 已实现独立 `/remote/` 页面壳、Lux 一次性票据/WSS 会话编排、WebRTC 路由、H.264 优先 WebCodecs、键鼠和文件组件 | 仅组件专项。生产账号创建票据曾真实返回 201，但 `/remote/` 当前仍回账号控制台首页，`/remote/src/page.js` 404，设备详情仍是旧版“打开客户端”说明，缺 Lux 网关注入、protobuf 编解码互通、真实授权首帧、直连/中转数据面、帧率/延迟/码率和连续真机截图 |
 | 3 贡献节点 | 客户端组件与本地隔离状态机已推进 | 本地接口仅用于回归 starting/online/stopped 和 409 门禁。Lux 接口未联调，真实节点、双向计量、积分账本和 A/B/C 真机验收仍缺 |
 | 4 邀请码 | Web 账户/管理员页面和本地后端专项已存在 | 延迟奖励、邀请树、分成和真机截图缺失 |
 | 5 管理员页面 | 用户、设备、目录和邀请码页面已存在 | 生产设备列表和测试 ID ban→unban API 已有真实回执。生产前端仍是旧版，未显示新设备动作入口；需部署新页面后取每屏截图和在线设备被拒证据 |
@@ -157,9 +157,9 @@
 #### 设备状态与管理员回执
 
 - 被控端每 30 秒经现有状态查询异步调 `POST /api/devices/status`，请求 `{id,uuid}`，响应 `{device_id,uuid,status,hbbs_enforced,server_time}`。合成未登记标识实测回显一致，时间为 Unix 秒，状态 unknown。缺 ID 返回 400。已确认冻结或封禁且 `hbbs_enforced=false` 时显示账号服务已记录、ID 服务器尚未强制执行。状态未知、普通掉线、已登记策略、实际强制执行分开判定。未获新确认时，过往限制状态过期转待核实。
-- [管理页面](web/frontend/js/admin-directory.js)暂按管理员专用 `GET /api/admin/devices?schema=2` 的 `{devices:[{device_ref,id,uuid,username,email,hostname,source_ip,online,last_seen,policy,revision,hbbs_enforced}]}` 处理。旧列表仅只读。历史 `GET /api/admin/devices/{device_ref}/history` 返回 `{events:[{event,at,old_id,id,source_ip,result}]}`，含注册、改名。隔离本地后端已按该契约回归设备动作和历史，真实 Lux 管理接口仍未调用，需用 Lux 脱敏样本核实。
-- `POST /api/admin/devices/{device_ref}/actions` 传 `{action,revision,reason,request_id}`，操作 freeze、ban、unfreeze、unban、unbind、disconnect。Lux 服务端鉴权、幂等和留审计。预期 `{request_id,device_ref,action,state,revision,hbbs_enforced,applied_at,sessions_ended}`。仅 200、对应动作、版本前进、状态 applied 且回读匹配才确认。202 仅排队。冻结、封禁、恢复和强制下线均需 `hbbs_enforced=true`，下线还需已结束会话的回执。解绑只移除绑定关系，不能解除限制。Lux 已报告定制 hbbs 已切换并按设备身份拒绝注册、改名、打洞和中转。客户端仍需生产管理员账号取回执验证。
-- 取证需管理员列表和改名历史截图、操作请求号及 hbbs 脱敏回执、被控真机冻结提示、另一台真机连接被拒、解冻后重新注册、解绑及下线回读。本次未操作任何真实设备。
+- [管理页面](web/frontend/js/admin-directory.js)按管理员专用 `GET /api/admin/devices` 读取 `{devices:[{device_ref,id,uuid,username,email,hostname,source_ip,online,last_seen,policy,revision,hbbs_enforced}]}`。历史 `GET /api/admin/devices/{device_ref}/history` 仍按事件列表处理。生产列表已真实回读，客户端页面当前仍是旧版详情。
+- 生产动作接口是 `POST /api/admin/devices/{device_ref}/{action}`，`action` 直接拼在路径尾部，可选 `freeze/unfreeze/ban/unban/unbind/force-offline`，不存在 `/actions` 后缀。对未绑定测试 ID `MuMuca940740f225` 的 `/ban` 与 `/unban` 均 HTTP 200，回执分别为 `status=banned/normal`、`hbbs_enforced=true`，`/api/devices/status` 最终为 `normal`。只有 200、动作和状态回读一致才记 API 回执通过。测试 ID 未绑定设备，因此没有把这次回执扩展成真实注册拒绝。
+- 仍需的取证是管理员列表和改名历史截图、被控真机冻结提示、另一台真机连接被拒、解冻后重新注册、解绑及强制下线回读。当前只缺这些被控真机/页面证据，不再声称“未操作真实设备”。
 
 #### 第 1 项真机验收
 

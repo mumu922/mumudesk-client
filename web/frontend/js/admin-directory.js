@@ -6,7 +6,7 @@ const actions = {
   unfreeze: ['解冻', '恢复此设备注册和建立新连接的资格。'],
   unban: ['解除封禁', '恢复此设备注册和建立新连接的资格。'],
   unbind: ['解绑', '仅移除账号绑定，已有冻结或封禁不会解除。'],
-  disconnect: ['强制下线', '请求结束当前连接并移除在线注册。不会永久禁止重连。'],
+  'force-offline': ['强制下线', '请求结束当前连接并移除在线注册。不会永久禁止重连。'],
 };
 const labels = { active: '正常', frozen: '冻结策略', banned: '封禁策略' };
 const policies = { freeze: 'frozen', ban: 'banned', unfreeze: 'active', unban: 'active' };
@@ -85,8 +85,8 @@ export function adminDirectory({ h, icon, openModal, toast, errText, formatId, f
     ], async () => {
       const text = reason.value.trim();
       if (!text) throw new Error('请填写操作原因');
-      const { status, data: result } = await api('POST', '/api/admin/devices/' + encodeURIComponent(device.device_ref) + '/actions',
-        { action, revision: device.revision, reason: text, request_id: requestId }, { withStatus: true });
+      const { status, data: result } = await api('POST', '/api/admin/devices/' + encodeURIComponent(device.device_ref) + '/' + action,
+        { revision: device.revision, reason: text, request_id: requestId }, { withStatus: true });
       if (status === 202) return { text: '操作已排队，尚未确认生效。' };
       if (result?.device_ref !== device.device_ref || result?.action !== action || result?.request_id !== requestId) {
         throw new Error('设备操作回执不匹配，请刷新核对。');
@@ -96,7 +96,7 @@ export function adminDirectory({ h, icon, openModal, toast, errText, formatId, f
         return { text: '尚未确认生效，ID 服务器尚未强制执行。' };
       }
       if (status !== 200 || result.state !== 'applied' || !result.applied_at || !version(result.revision) ||
-          (action === 'disconnect' && result.sessions_ended !== true) ||
+          (action === 'force-offline' && result.sessions_ended !== true) ||
           result.revision <= device.revision || (action !== 'unbind' && result.hbbs_enforced !== true)) {
         return { text: '尚未确认生效，请稍后刷新设备状态。' };
       }
@@ -104,7 +104,7 @@ export function adminDirectory({ h, icon, openModal, toast, errText, formatId, f
       const data = await api('GET', devicesUrl);
       const row = data?.devices?.find(d => d.device_ref === device.device_ref);
       const ok = row && row.uuid === device.uuid && row.revision === result.revision &&
-        (action === 'disconnect' ? row.online === false :
+        (action === 'force-offline' ? row.online === false :
           action === 'unbind' ? row.username === null && row.email === null && row.policy === device.policy :
           row.policy === policies[action] && row.hbbs_enforced === true);
       return { ok, text: ok ? title + '已生效' : '设备回读与操作回执不一致，请核对。' };
@@ -142,7 +142,7 @@ export function adminDirectory({ h, icon, openModal, toast, errText, formatId, f
       list.replaceChildren(...selected.map(d => {
         const verbs = d.policy === 'banned' ? ['unban'] : [d.policy === 'frozen' ? 'unfreeze' : 'freeze', 'ban'];
         if (d.email || d.username) verbs.push('unbind');
-        if (d.online !== false) verbs.push('disconnect');
+        if (d.online !== false) verbs.push('force-offline');
         return h('article', { class: 'mm-device' },
           h('div', { class: 'mm-line' }, h('span', { class: 'mm-symbol' }, icon('monitor', 19)),
             h('strong', { class: 'mm-grow' }, d.hostname || '未命名设备'),
