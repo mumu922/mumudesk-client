@@ -123,6 +123,7 @@ class Api:
             ("POST", r"/api/admin/users/(\d+)/status", self.admin_user_status),
             ("POST", r"/api/admin/users/(\d+)/password", self.admin_user_password),
             ("POST", r"/api/admin/users/(\d+)/admin", self.admin_user_admin),
+            ("POST", r"/api/admin/users/(\d+)/points", self.admin_user_points),
             ("GET", r"/api/admin/devices", self.admin_devices),
             ("POST", r"/api/admin/devices/([^/]+)/(freeze|ban|unfreeze|unban|unbind|force-offline)", self.admin_device_action),
             ("GET", r"/api/admin/devices/([^/]+)/history", self.admin_device_history),
@@ -130,6 +131,15 @@ class Api:
             ("POST", r"/api/admin/invite_codes", self.admin_invite_create),
             ("POST", r"/api/admin/invite_codes/([^/]+)/disable", self.admin_invite_disable),
             ("DELETE", r"/api/admin/invite_codes/([^/]+)", self.admin_invite_delete),
+            ("GET", r"/api/admin/overview", self.admin_overview),
+            ("GET", r"/api/admin/alerts", self.admin_alerts),
+            ("GET", r"/api/admin/rules", self.admin_rules),
+            ("PUT", r"/api/admin/rules", self.admin_rules_update),
+            ("GET", r"/api/admin/points/ledger", self.admin_points_ledger),
+            ("GET", r"/api/admin/announcements", self.admin_announcements),
+            ("POST", r"/api/admin/announcements", self.admin_announcement_create),
+            ("GET", r"/api/points/balance", self.points_balance),
+            ("GET", r"/api/points/ledger", self.points_ledger),
         ]
         from .relays import RelayRegistry
         self.routes.extend(RelayRegistry(self).routes())
@@ -333,6 +343,21 @@ class Api:
         if owner is not None:
             data.update(owner)
         return data
+
+    @staticmethod
+    def _dedupe_device_rows(rows) -> List[Any]:
+        """Collapse old-ID tombstones by account + stable device UUID.
+
+        A UUID is the authoritative identity when present. The newest heartbeat is
+        retained so the console never counts a renamed device twice.
+        """
+        selected: Dict[Tuple[Any, str], Any] = {}
+        for row in rows:
+            key = (row["user_id"], row["uuid"]) if row["uuid"] else (row["user_id"], "id:" + row["id"])
+            previous = selected.get(key)
+            if previous is None or ((row["last_seen"] or 0), (row["updated_at"] or 0)) > ((previous["last_seen"] or 0), (previous["updated_at"] or 0)):
+                selected[key] = row
+        return list(selected.values())
 
     @staticmethod
     def _device_ref() -> str:
@@ -999,8 +1024,8 @@ class Api:
                 (user["id"],),
             ).fetchall()
             now = db.now_ts()
-            devices = [self._device_json(r, now) for r in rows]
-            return json_response({"devices": devices, "server_time": now})
+            devices = [self._device_json(r, now) for r in self._dedupe_device_rows(rows)]
+            return json_response({"devices": devices, "server_time": now, "deduplicated": True})
         finally:
             conn.close()
 
@@ -1149,12 +1174,13 @@ class Api:
         conn = self._db()
         try:
             self._require_admin(conn, req)
-            rows = conn.execute(
-                "SELECT u.*,"
-                " (SELECT COUNT(*) FROM devices d WHERE d.user_id = u.id) AS device_count,"
-                " (SELECT MAX(d.last_seen) FROM devices d WHERE d.user_id = u.id) AS last_seen"
-                " FROM users u ORDER BY u.id ASC"
-            ).fetchall()
+            rows = conn.execute("SELECT u.* FROM users u ORDER BY u.id ASC").fetchall()
+            device_rows = conn.execute("SELECT * FROM devices").fetchall()
+            deduped = self._dedupe_device_rows(device_rows)
+            by_user = {}
+            for device in deduped:
+                entry = by_user.setdefault(device["user_id"], [])
+                entry.append(device)
             now = db.now_ts()
             users = [
                 {
@@ -1166,9 +1192,10 @@ class Api:
                     "status": r["status"],
                     "is_admin": bool(r["is_admin"]),
                     "created_at": r["created_at"],
-                    "device_count": r["device_count"],
-                    "last_seen": r["last_seen"],
-                    "online": bool(r["last_seen"] is not None and now - r["last_seen"] <= self.cfg.online_window),
+                    "device_count": len(by_user.get(r["id"], [])),
+                    "last_seen": max((d["last_seen"] for d in by_user.get(r["id"], []) if d["last_seen"] is not None), default=None),
+                    "online": bool(max((d["last_seen"] for d in by_user.get(r["id"], []) if d["last_seen"] is not None), default=0)
+                                  and now - max((d["last_seen"] for d in by_user.get(r["id"], []) if d["last_seen"] is not None), default=0) <= self.cfg.online_window),
                 }
                 for r in rows
             ]
@@ -1302,7 +1329,7 @@ class Api:
             ).fetchall()
             now = db.now_ts()
             devices = []
-            for r in rows:
+            for r in self._dedupe_device_rows(rows):
                 owner = {
                     "user_id": r["user_id"],
                     "username": r["username"],
@@ -1523,5 +1550,193 @@ class Api:
                 raise ApiError(404, "邀请码不存在")
             conn.commit()
             return json_response({"ok": True})
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------ console operations
+
+    @staticmethod
+    def _points_balance_conn(conn, user_id: int) -> int:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(delta), 0) AS balance FROM points_ledger WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        return int(row["balance"] if row else 0)
+
+    @staticmethod
+    def _default_rules() -> Dict[str, Any]:
+        return {
+            "points_per_gb": 100,
+            "official_relay_multiplier": 2,
+            "contributor_share_percent": 80,
+            "public_pool_percent": 20,
+            "invite_reward_points": 50,
+            "invite_reward_after_seconds": 600,
+            "initial_points": 0,
+        }
+
+    def _read_rules(self, conn) -> Tuple[int, Dict[str, Any]]:
+        row = conn.execute("SELECT value FROM console_settings WHERE key='points_rules'").fetchone()
+        version_row = conn.execute("SELECT value FROM console_settings WHERE key='points_rule_version'").fetchone()
+        try:
+            rules = json.loads(row["value"]) if row else self._default_rules()
+        except (TypeError, ValueError):
+            rules = self._default_rules()
+        try:
+            version = int(version_row["value"]) if version_row else 1
+        except (TypeError, ValueError):
+            version = 1
+        return version, rules
+
+    def points_balance(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            version, rules = self._read_rules(conn)
+            return json_response({"balance": self._points_balance_conn(conn, user["id"]),
+                                  "balance_points": self._points_balance_conn(conn, user["id"]),
+                                  "reserved": 0, "rule_version": version, "rules": rules,
+                                  "source": "local-backend"})
+        finally:
+            conn.close()
+
+    def points_ledger(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            rows = conn.execute(
+                "SELECT delta AS points, delta, balance_after, reason, route, created_at AS at, created_at"
+                " FROM points_ledger WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT 500",
+                (user["id"],),
+            ).fetchall()
+            return json_response({"items": [dict(row) for row in rows], "ledger": [dict(row) for row in rows]})
+        finally:
+            conn.close()
+
+    def admin_user_points(self, req: Request, user_id: str) -> Response:
+        body = self._json(req)
+        delta = body.get("delta", body.get("points"))
+        if type(delta) is not int or delta == 0 or abs(delta) > 10_000_000:
+            raise ApiError(400, "积分调整必须是非零整数")
+        reason = str(body.get("reason") or "").strip()
+        request_id = str(body.get("request_id") or "").strip()
+        if not reason or len(reason) > 200 or not request_id or len(request_id) > 128:
+            raise ApiError(400, "请填写积分调整原因和请求编号")
+        conn = self._db()
+        try:
+            admin = self._require_admin(conn, req)
+            target = self._load_target_user(conn, user_id)
+            balance = self._points_balance_conn(conn, target["id"]) + delta
+            conn.execute(
+                "INSERT INTO points_ledger(user_id,delta,balance_after,reason,route,actor_id,request_id,created_at)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (target["id"], delta, balance, reason, "admin", admin["id"], request_id, db.now_ts()),
+            )
+            conn.commit()
+            return json_response({"ok": True, "ledger_id": conn.execute("SELECT last_insert_rowid()").fetchone()[0],
+                                  "balance_points": balance, "request_id": request_id})
+        finally:
+            conn.close()
+
+    def admin_points_ledger(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            rows = conn.execute(
+                "SELECT p.delta AS points,p.delta,p.balance_after,p.reason,p.route,p.created_at AS at,"
+                " p.created_at,u.username,u.email FROM points_ledger p JOIN users u ON u.id=p.user_id"
+                " ORDER BY p.created_at DESC,p.id DESC LIMIT 1000"
+            ).fetchall()
+            return json_response({"items": [dict(row) for row in rows], "ledger": [dict(row) for row in rows]})
+        finally:
+            conn.close()
+
+    def admin_overview(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            now = db.now_ts()
+            users = conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
+            deduped = self._dedupe_device_rows(conn.execute("SELECT * FROM devices").fetchall())
+            devices = len(deduped)
+            online = sum(1 for row in deduped if row["last_seen"] is not None and row["last_seen"] >= now - self.cfg.online_window)
+            issued = conn.execute("SELECT COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0) AS n FROM points_ledger").fetchone()["n"]
+            reclaimed = conn.execute("SELECT COALESCE(SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END),0) AS n FROM points_ledger").fetchone()["n"]
+            return json_response({"server_time": now, "users": users, "devices": devices,
+                                  "online_devices": online, "points_issued": issued,
+                                  "points_reclaimed": reclaimed, "points_balance": issued - reclaimed})
+        finally:
+            conn.close()
+
+    def admin_alerts(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            now = db.now_ts()
+            alerts = []
+            stale = conn.execute("SELECT COUNT(*) AS n FROM contributor_nodes WHERE enabled=1 AND (online_until IS NULL OR online_until<?)", (now,)).fetchone()["n"]
+            if stale:
+                alerts.append({"type": "contributor_offline", "title": "贡献节点离线", "message": f"{stale} 个已开启节点没有有效心跳", "status": "active", "at": now})
+            return json_response({"items": alerts, "alerts": alerts, "server_time": now})
+        finally:
+            conn.close()
+
+    def admin_rules(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            version, rules = self._read_rules(conn)
+            return json_response({"rules": rules, "rule_version": version, "revision": version})
+        finally:
+            conn.close()
+
+    def admin_rules_update(self, req: Request) -> Response:
+        body = self._json(req)
+        supplied = body.get("rule_version", body.get("revision"))
+        if type(supplied) is not int:
+            raise ApiError(400, "缺少 rule_version")
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            current, old = self._read_rules(conn)
+            if supplied != current:
+                raise ApiError(409, "规则版本已变化，请刷新")
+            allowed = set(self._default_rules())
+            rules = {key: body[key] for key in allowed if key in body}
+            merged = {**old, **rules}
+            for key, value in merged.items():
+                if type(value) not in (int, float) or value < 0:
+                    raise ApiError(400, "规则值必须是非负数字")
+            next_version = current + 1
+            now = db.now_ts()
+            conn.execute("INSERT INTO console_settings(key,value,updated_at) VALUES('points_rules',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at", (json.dumps(merged, ensure_ascii=False), now))
+            conn.execute("INSERT INTO console_settings(key,value,updated_at) VALUES('points_rule_version',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at", (str(next_version), now))
+            conn.commit()
+            return json_response({"rules": merged, "rule_version": next_version, "revision": next_version})
+        finally:
+            conn.close()
+
+    def admin_announcements(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            rows = conn.execute("SELECT id,title,message,created_at,created_by FROM announcements WHERE published=1 ORDER BY created_at DESC,id DESC LIMIT 100").fetchall()
+            return json_response({"items": [dict(row) for row in rows], "announcements": [dict(row) for row in rows]})
+        finally:
+            conn.close()
+
+    def admin_announcement_create(self, req: Request) -> Response:
+        body = self._json(req)
+        title = str(body.get("title") or "").strip()
+        message = str(body.get("message", body.get("body")) or "").strip()
+        if not 1 <= len(title) <= 120 or not 1 <= len(message) <= 2000:
+            raise ApiError(400, "公告标题或内容长度无效")
+        conn = self._db()
+        try:
+            admin = self._require_admin(conn, req)
+            now = db.now_ts()
+            cur = conn.execute("INSERT INTO announcements(title,message,created_by,created_at) VALUES(?,?,?,?)", (title, message, admin["id"], now))
+            conn.commit()
+            return json_response({"ok": True, "id": cur.lastrowid, "published_at": now})
         finally:
             conn.close()

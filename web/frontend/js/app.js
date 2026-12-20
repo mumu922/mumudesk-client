@@ -91,7 +91,7 @@ function avatarBox(user, size = 36, extraClass = '') {
     class: `avatar-box ${extraClass}`,
     style: { width: `${size}px`, height: `${size}px`, fontSize: `${Math.round(size * 0.42)}px` },
   });
-  const avatar = user && user.avatar ? String(user.avatar) : '';
+  const avatar = user && /^https?:\/\//i.test(String(user.avatar || '')) ? String(user.avatar) : '';
   if (/^https?:\/\//i.test(avatar)) {
     const img = h('img', { class: 'avatar-img', src: avatar, alt: '', loading: 'lazy' });
     img.addEventListener('error', () => {
@@ -117,6 +117,25 @@ function fullTime(ts) {
   if (Number.isNaN(d.getTime())) return '—';
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function beijingTime(ts) {
+  if (!ts) return '—';
+  const d = new Date(Number(ts) * 1000);
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }).format(d).replaceAll('/', '-');
+}
+
+function formatBytes(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KiB`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MiB`;
+  return `${(n / 1024 ** 3).toFixed(2)} GiB`;
 }
 
 function relTime(ts) {
@@ -1241,10 +1260,19 @@ async function renderAddressBook(root) {
     const { data, status } = await api('POST', path, body, { withStatus: true });
     if (!currentAccount()) return;
     if (status !== 200 || !Number.isSafeInteger(data?.revision) || data.revision < 0 ||
-        Object.keys(data).length !== 2 || !validGroups(data.groups)) {
+        !data.groups || typeof data.groups !== 'object' || Array.isArray(data.groups)) {
       throw new Error('无法核对分组版本或设备列表，请刷新地址簿。');
     }
-    return data;
+    const available = new Set(ab.peers.map(p => String(p.id)));
+    const groups = {};
+    for (const [name, ids] of Object.entries(data.groups)) {
+      if (!validGroupName(name) || !Array.isArray(ids)) continue;
+      // Empty groups are valid and must remain visible after a readback. Drop
+      // only peers that no longer exist in the address book.
+      const filtered = ids.map(String).filter(id => available.has(id));
+      groups[name] = [...new Set(filtered)];
+    }
+    return { revision: data.revision, groups };
   }
 
   function groupError(err) {
@@ -1743,7 +1771,7 @@ async function renderAccount(root) {
     type: 'url',
     id: 'acc-avatar',
     placeholder: 'https://example.com/avatar.png（可选）',
-    value: session.user.avatar || '',
+    value: /^https?:\/\//i.test(String(session.user.avatar || '')) ? session.user.avatar : '',
     oninput: () => { if (!profileErr.hidden) profileErr.hidden = true; },
   });
   const profileSave = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('check', 15), '保存资料');
@@ -1754,6 +1782,20 @@ async function renderAccount(root) {
     if (avatar && !/^https?:\/\//i.test(avatar)) {
       showAlert(profileErr, '头像链接必须以 http:// 或 https:// 开头');
       return;
+    }
+    if (avatar) {
+      try {
+        await new Promise((resolve, reject) => {
+          const image = new Image();
+          const timer = setTimeout(() => { image.src = ''; reject(new Error('头像图片加载超时')); }, 8000);
+          image.onload = () => { clearTimeout(timer); resolve(); };
+          image.onerror = () => { clearTimeout(timer); reject(new Error('头像链接不是可加载的图片')); };
+          image.src = avatar;
+        });
+      } catch (error) {
+        showAlert(profileErr, error.message);
+        return;
+      }
     }
     setButtonBusy(profileSave, true, '保存资料', '保存中…', 'check');
     try {
@@ -1950,14 +1992,26 @@ async function renderAdmin(root) {
   }
 
   function adminMetricGrid(data) {
+    const labels = {
+      users: '用户数', devices: '设备数', online_devices: '在线设备', points_issued: '累计发放积分',
+      points_reclaimed: '累计回收积分', points_balance: '积分净余额', relays: '中转节点',
+      relay_bytes: '中转流量', direct_success_rate: '打洞成功率', server_time: '服务端时间',
+    };
     const source = data && typeof data === 'object' && !Array.isArray(data)
       ? (data.metrics && typeof data.metrics === 'object' ? data.metrics : data)
       : {};
     const entries = Object.entries(source).filter(([key, value]) =>
       !['items', 'alerts', 'rules', 'revision', 'rule_version'].includes(key) &&
       (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'));
-    return h('div', { class: 'metric-grid' }, entries.length ? entries.map(([key, value]) =>
-      h('div', { class: 'metric-card' }, h('div', { class: 'metric-label' }, key), h('div', { class: 'metric-value' }, String(value))))
+    return h('div', { class: 'metric-grid' }, entries.length ? entries.map(([key, value]) => {
+      const label = labels[key] || key;
+      const display = key === 'server_time' ? beijingTime(value) :
+        key.endsWith('_bytes') || key === 'relay_bytes' ? formatBytes(value) :
+        key.endsWith('_rate') && typeof value === 'number' ? `${value}%` :
+        key.includes('points') ? `${value} 分` : String(value);
+      return h('div', { class: `metric-card metric-${key.replace(/[^a-z0-9_-]/gi, '-')}` },
+        h('div', { class: 'metric-label' }, label), h('div', { class: 'metric-value' }, display));
+    })
       : h('div', { class: 'table-empty' }, '服务端未返回可展示的统计数据'));
   }
 
@@ -2740,7 +2794,7 @@ async function renderContributor(root) {
     const selfTest = h('button', { class: 'btn btn-outline btn-sm', type: 'button', disabled: !enabled }, icon('globe', 14), '发起真实自检');
     selfTest.onclick = () => toast('真实带宽自检由 Windows 贡献节点发起，网页不会伪造 loopback 数字。', 'info');
     body.replaceChildren(
-      error,
+      ...(error ? [error] : []),
       h('div', { class: 'card card-pad contributor-hero' },
         h('div', { class: 'card-head' }, h('div', { class: 'card-head-icon' }, icon('globe', 18)), h('div', {}, h('h3', { class: 'card-title' }, '贡献节点状态'), h('p', { class: 'card-sub' }, '只显示服务端回执，开启并不等于已经在线。'))),
         controls,

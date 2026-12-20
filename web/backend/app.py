@@ -239,13 +239,16 @@ class ConsoleHandler(BaseHTTPRequestHandler):
     def do_PUT(self):  # noqa: N802
         self._handle()
 
+    def do_PATCH(self):  # noqa: N802
+        self._handle()
+
     def do_DELETE(self):  # noqa: N802
         self._handle()
 
     def do_OPTIONS(self):  # noqa: N802
         self.send_response(204)
         self.send_header("Content-Length", "0")
-        self.send_header("Allow", "GET, HEAD, POST, PUT, DELETE, OPTIONS")
+        self.send_header("Allow", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
         self.end_headers()
 
     def _read_body(self) -> bytes:

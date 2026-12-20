@@ -115,6 +115,12 @@ CREATE TABLE IF NOT EXISTS relay_nodes (
   transferred INTEGER NOT NULL DEFAULT 0,
   last_report INTEGER,
   hbbr_reachable INTEGER,
+  region TEXT NOT NULL DEFAULT '',
+  carrier TEXT NOT NULL DEFAULT '',
+  bandwidth_mbps INTEGER,
+  weight INTEGER NOT NULL DEFAULT 50,
+  public_key TEXT NOT NULL DEFAULT '',
+  config_revision INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_relay_endpoint ON relay_nodes(endpoint)
@@ -160,6 +166,34 @@ CREATE TABLE IF NOT EXISTS invite_redemptions (
   code TEXT NOT NULL,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   redeemed_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS points_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  delta INTEGER NOT NULL,
+  balance_after INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  route TEXT NOT NULL DEFAULT '',
+  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  request_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_points_ledger_user ON points_ledger(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS console_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS announcements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  published INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS email_codes (
@@ -216,6 +250,18 @@ def init_db(db_path: str, *, wal: bool = True) -> None:
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_ref ON devices(device_ref)")
         if not any(col["name"] == "hbbr_reachable" for col in conn.execute("PRAGMA table_info(relay_nodes)")):
             conn.execute("ALTER TABLE relay_nodes ADD COLUMN hbbr_reachable INTEGER")
+        relay_columns = {col["name"] for col in conn.execute("PRAGMA table_info(relay_nodes)")}
+        relay_migrations = {
+            "region": "ALTER TABLE relay_nodes ADD COLUMN region TEXT NOT NULL DEFAULT ''",
+            "carrier": "ALTER TABLE relay_nodes ADD COLUMN carrier TEXT NOT NULL DEFAULT ''",
+            "bandwidth_mbps": "ALTER TABLE relay_nodes ADD COLUMN bandwidth_mbps INTEGER",
+            "weight": "ALTER TABLE relay_nodes ADD COLUMN weight INTEGER NOT NULL DEFAULT 50",
+            "public_key": "ALTER TABLE relay_nodes ADD COLUMN public_key TEXT NOT NULL DEFAULT ''",
+            "config_revision": "ALTER TABLE relay_nodes ADD COLUMN config_revision INTEGER NOT NULL DEFAULT 1",
+        }
+        for name, statement in relay_migrations.items():
+            if name not in relay_columns:
+                conn.execute(statement)
         row = conn.execute(
             "SELECT value FROM schema_meta WHERE key = 'schema_version'"
         ).fetchone()

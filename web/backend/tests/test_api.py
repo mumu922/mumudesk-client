@@ -829,6 +829,39 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(stopped["effective"], "stopped")
         self.assertFalse(stopped["enabled"])
 
+    def test_16_admin_relay_directory_metadata_and_revision(self):
+        admin = self.login_admin()
+        key = "A" * 43 + "="
+        body = {
+            "name": "目录回归节点", "endpoint": "192.168.64.201:32118", "region": "上海",
+            "carrier": "测试运营商", "bandwidth_mbps": 2000, "weight": 80,
+            "public_key": key, "kind": "official",
+        }
+        status, created, _ = self.srv.call("POST", "/api/admin/relays", body, admin)
+        self.assertEqual(status, 201, created)
+        self.assertEqual(created["config_revision"], 1)
+        status, directory, _ = self.srv.call("GET", "/api/admin/relays?schema=2", token=admin)
+        self.assertEqual(status, 200)
+        node = next(item for item in directory["items"] if item["id"] == created["id"])
+        self.assertEqual(node["bandwidth_mbps"], 2000)
+        status, updated, _ = self.srv.call(
+            "PATCH", f"/api/admin/relays/{node['id']}",
+            {"config_revision": node["config_revision"], "changes": {**body, "name": "目录回归节点2"}, "reason": "回归"}, admin,
+        )
+        self.assertEqual(status, 200, updated)
+        self.assertGreater(updated["revision"], directory["revision"])
+        self.assertEqual(updated["config_revision"], 2)
+        status, conflict, _ = self.srv.call(
+            "PATCH", f"/api/admin/relays/{node['id']}",
+            {"config_revision": 1, "changes": body, "reason": "旧版本"}, admin,
+        )
+        self.assertEqual(status, 409, conflict)
+        status, disabled, _ = self.srv.call(
+            "POST", f"/api/admin/relays/{node['id']}/disable", {"reason": "回归停用"}, admin,
+        )
+        self.assertEqual(status, 200, disabled)
+        self.assertFalse(disabled["enabled"])
+
 
 class PasswordAndTurnstileTest(unittest.TestCase):
     def test_hash_roundtrip(self):
@@ -1007,6 +1040,22 @@ class MigrationTest(unittest.TestCase):
             # running again on a populated target is refused
             with self.assertRaises(RuntimeError):
                 run_migration(old_path, new_path)
+
+
+class DeviceDedupeTest(unittest.TestCase):
+    def test_renamed_uuid_keeps_newest_and_unknown_uuid_stays_distinct(self):
+        rows = [
+            {"user_id": 7, "id": "old-id", "uuid": "stable-uuid", "last_seen": 10, "updated_at": 10},
+            {"user_id": 7, "id": "new-id", "uuid": "stable-uuid", "last_seen": 20, "updated_at": 20},
+            {"user_id": 7, "id": "other-id", "uuid": "other-uuid", "last_seen": 30, "updated_at": 30},
+            {"user_id": 7, "id": "no-uuid-a", "uuid": "", "last_seen": 40, "updated_at": 40},
+            {"user_id": 7, "id": "no-uuid-b", "uuid": "", "last_seen": 50, "updated_at": 50},
+            {"user_id": 8, "id": "same-id", "uuid": "stable-uuid", "last_seen": 60, "updated_at": 60},
+        ]
+        result = Api._dedupe_device_rows(rows)
+        self.assertEqual({(row["user_id"], row["id"]) for row in result}, {
+            (7, "new-id"), (7, "other-id"), (7, "no-uuid-a"), (7, "no-uuid-b"), (8, "same-id"),
+        })
 
 
 if __name__ == "__main__":
