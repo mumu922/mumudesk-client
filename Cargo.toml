@@ -309,3 +309,4 @@ debug = 1
 # enum check aborts on them (release builds never had the check).
 [profile.dev.package.sciter-rs]
 debug-assertions = false
+glib = { path = "libs/glib_fork" }
