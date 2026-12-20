@@ -1,6 +1,6 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 10:55 UTC。最新客户端提交 `5e37e07c98630706db4a0f725cf0dde6b5452f83`，已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。旧批次结论仅保留在“历史记录”。
+更新于 2026-12-20 10:55 UTC。最新客户端提交 `e96c215d625a4824897bac981a81edddd9ccd10d`，待推送。**统一真机验收未完成，未发布本轮正式包。** 目录 RFC 8785、Lux 会话契约、Web 组件和后端回归仍按范围标注，不能推导真实双端可用。旧批次结论仅保留在“历史记录”。
 
 **给 Lux**　[第 1 项 · 服务器目录与分组同步](#服务器目录与分组同步)　[第 2 项 · Web 远控选型](#web-远控选型)　[四项确认单](#lux-确认单)
 
@@ -24,7 +24,7 @@
 | 2 Web 远控 | 未通过（本机 Web 组件专项） | `web/remote` 已接入 Lux `/api/relay/authorize`、一次性票据/WSS、直连失败后的中继票据、会话结束 `DELETE` 和中继 usage `role/seq/tx_bytes/rx_bytes`。Node 组件测试 36/36 通过，状态链由 `transport-open` 仅在收到真实解码帧后进入 `connected`。没有 Lux 网关互通、被控端代理、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
 | 3 贡献节点与积分 | 未通过（客户端契约接入、本机隔离状态机专项） | `MuMuContributorCard` 现在每 30 秒向已回执的接口发送 heartbeat，未收到 200 回执即回到状态未知；限制编辑允许隔离回执但不伪造生产在线。隔离后端 `/api/contributor/me`、`self-test`、`heartbeat`、`stop` 覆盖 starting→online→stopped、revision 409 和未知状态。self-test 使用真实 127.0.0.1 socket loopback 测量 RTT，客户端只提交 `probe{rtt_ms,measured_kbps,probe_scope}`，隔离服务校验并原样回传 probe；隔离客户端在无服务端 endpoint 时自建 64 KiB loopback 测量，`probe_scope=loopback`，不再写死 1ms/0Mbps。一次实测回执保存在 `Downloads/MuMuDesk-20261220-local/contributor/loopback-self-test.json`（3.31 ms、158.57 Mbps，64 KiB loopback）。后端全套回归 20/20，Dart 文件分析无 error（保留既有 warning）。该响应标记 `source=local-isolated`，不代表 Lux 接口、真实节点、积分扣发或 A/B/C 真机验收。客户端已接入生产契约路径 `/api/contributor/me`、heartbeat、self-test、`/api/points/*`。2026-12-20 10:56 UTC 匿名只读请求对贡献、余额和邀请码接口均返回 HTTP 401，说明接口要求登录；本轮没有生产令牌、真实节点或积分流水证据，仍未通过 |
 | 4 邀请码 | 未通过（客户端契约接入、本地页面专项） | Windows 账号页新增紫猫邀请码卡，读取 `/api/account/invite`，支持服务端回执的复制、分享链接和确认后 `POST /api/account/invite/reset`，显示使用时长/600 秒奖励进度。失败显示未知，不在客户端生成奖励。没有 Lux 回执、延迟奖励到账或真机截图，不能写成真实可用 |
-| 5 管理员页面 | 未通过（客户端 API 对接、本地回执门禁专项） | 新增总览 `/api/admin/overview`、告警 `/api/admin/alerts`、规则 GET/PUT（要求 `rule_version` 递增）和积分账本 `/api/admin/points/ledger` 标签，用户、设备、目录和邀请码页面保留。所有页面只显示服务端回执，接口缺失显示错误。冻结/封禁明确返回 `hbbs_enforced:false`，强制下线在本地无 ID 服务时返回 `queued`、`sessions_ended:null`，不清空在线状态或冒充已结束。没有 Lux 设备管理接口的真实回执、hbbs 强制结果或截图 |
+| 5 管理员页面 | 未通过（客户端 API 对接、本地回执门禁专项） | 新增总览 `/api/admin/overview`、告警 `/api/admin/alerts`、规则 GET/PUT（要求 `rule_version` 递增）和积分账本 `/api/admin/points/ledger` 标签，用户、设备、目录和邀请码页面保留。用户列表增加服务端确认的积分调账入口，未返回 `ledger_id`、余额或积分字段时不提示成功。所有页面只显示服务端回执，接口缺失显示错误。冻结/封禁明确返回 `hbbs_enforced:false`，强制下线在本地无 ID 服务时返回 `queued`、`sessions_ended:null`，不清空在线状态或冒充已结束。没有 Lux 设备管理接口的真实回执、hbbs 强制结果或截图 |
 | 6 分组同步前端 | 已真实通过（本地仓库后端与组件范围） | Windows 分组卡和 Web 地址簿调用两条 POST，空读、保序和 409 冲突在本地仓库后端与 Flutter 模型测试通过。没有两台真机同账号截图 |
 | 7 多显示器 | 未通过 | 现有连接工具栏保留多屏切换路径，缺两台正常电脑逐屏截图和切换回执 |
 | 8 远程音频 | 未通过 | 现有音频请求/应答和撤权路径有 Rust/Flutter 回归，缺真机播放、禁音、撤权后无继续传输的录音或截图证据 |
