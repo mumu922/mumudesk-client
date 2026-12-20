@@ -770,13 +770,15 @@ class ApiFlowTest(unittest.TestCase):
         status, starting, _ = call("GET", "/api/contributor/me", token=owner)
         self.assertEqual(status, 200)
         self.assertEqual(starting["effective"], "starting")
-        status, online, _ = call("POST", "/api/contributor/self-test", {}, owner)
+        probe = {"rtt_ms": 0.42, "measured_kbps": None, "probe_scope": "loopback"}
+        status, online, _ = call("POST", "/api/contributor/self-test", {"probe": probe}, owner)
         self.assertEqual(status, 200)
         self.assertEqual(online["effective"], "online")
         self.assertIsNotNone(online["online_until"])
-        self.assertEqual(online["self_test"]["probe_scope"], "local-loopback")
+        self.assertEqual(online["probe"], probe)
+        self.assertEqual(online["self_test"]["probe_scope"], "loopback")
         self.assertGreater(online["self_test"]["rtt_ms"], 0)
-        self.assertGreater(online["self_test"]["bandwidth_mbps"], 0)
+        self.assertGreater(online["self_test"]["measured_kbps"], 0)
         status, conflict, _ = call("PUT", "/api/contributor/me", {
             "enabled": True, "revision": before["revision"]}, owner)
         self.assertEqual(status, 409)

@@ -191,6 +191,19 @@ class ContributorRegistry:
             conn.close()
 
     def self_test(self, req):
+        body = self.api._json(req)
+        probe = body.get("probe")
+        if not isinstance(probe, dict):
+            raise ApiError(400, "probe 必须由客户端实测后提供")
+        scope = probe.get("probe_scope")
+        if scope not in ("loopback", "real"):
+            raise ApiError(400, "probe_scope 必须是 loopback 或 real")
+        if not isinstance(probe.get("rtt_ms"), (int, float)) or probe["rtt_ms"] < 0:
+            raise ApiError(400, "probe.rtt_ms 无效")
+        if probe.get("measured_kbps") is not None and (
+            not isinstance(probe.get("measured_kbps"), (int, float)) or probe["measured_kbps"] < 0
+        ):
+            raise ApiError(400, "probe.measured_kbps 无效")
         conn, user = self._user(req)
         try:
             row = self._ensure(conn, user["id"])
@@ -207,9 +220,11 @@ class ContributorRegistry:
                 (now, now + 120, now, user["id"]),
             )
             conn.commit()
+            measured_kbps = round(bandwidth_mbps * 1000.0, 2)
             return json_response({**self._json(self._row(conn, user["id"])),
-                                  "self_test": {"rtt_ms": rtt_ms, "bandwidth_mbps": bandwidth_mbps,
-                                                 "probe_scope": "local-loopback"},
+                                  "probe": probe,
+                                  "self_test": {"rtt_ms": rtt_ms, "measured_kbps": measured_kbps,
+                                                 "probe_scope": "loopback"},
                                   "state": "online"})
         finally:
             conn.close()
