@@ -56,7 +56,7 @@
 
 ## 本轮新增限制与依赖结论
 
-- 目录签名读取器已按 Lux 的扁平响应实现。签名只覆盖 `schema/revision/config_revision/issued_at/expires_at/nodes` 的 RFC 8785 规范化 JSON，顶层额外字段和重复 JSON 键拒绝，验签后才补 IPv4 的默认 21117 端口。已安装 Rust 1.89 并尝试本机 `cargo check --locked --lib --features flutter,hwcodec,vram`。依赖 Git 仓库下载受 GitHub 间歇性连接失败影响，尚未得到通过或失败的编译结论；下一步用本机重试和 Windows Actions 取证。
+- 目录签名读取器已按 Lux 的扁平响应实现。签名只覆盖 `schema/revision/config_revision/issued_at/expires_at/nodes` 的 RFC 8785 规范化 JSON，顶层额外字段和重复 JSON 键拒绝，验签后才补 IPv4 的默认 21117 端口。Rust 1.89 + LLVM 23.1.7 + vcpkg 已让 `cargo check --lib --no-default-features` 成功，目录两个单元测试单独通过。带 Flutter 的检查仍被缺失生成桥和 FRB 绑定错误阻断，不能当作新包编译或目录/分组真机验收证据。
 - Dependabot A 组已合入并有 Win11 Rust 1.75 库构建专项证据。B/C 候选仅在独立目录完成 Cargo 锁解析、依赖区间核对和部分在线 `cargo tree`。没有 Windows 编译结果，故未合入。当前 Dependabot 开放告警为 0 条。`users 0.11.0` 与 `glib 0.18.5` 均通过仓库内兼容 fork 进入扫描关闭状态。glib fork 保留 GTK3 版本，只移植上游 VariantStrIter 内存安全修复，不能冒充 GTK4 迁移；仍需 Windows 编译证据。
 - 推送前 29 条告警逐条处理记录见 [`docs/MuMuDesk-Dependabot-20261220-followup.md`](docs/MuMuDesk-Dependabot-20261220-followup.md)。已将 B/C 可安全解析的版本更新和 Rust 1.89 Windows 工作流放入待编译工作树，并以 `libs/users_fork` 作为维护 fork 的兼容路径。`glib 0.18.5` 仍明确保留为 GTK4 迁移卡点。扫描与 Windows 编译完成前不记为修复。
 - 本轮没有生产登录、生产中转、真实邮件、GitHub Actions 功能验收或正式打包。为复现 Windows 编译，本机安装 LLVM 23.1.7 和用户目录 vcpkg，补齐 opus、libvpx、libyuv、aom。`cargo check --lib --no-default-features` 已成功，实际命令和工具链如上。带 Flutter 的检查仍因缺失生成桥失败，错误为 `E0583 src\\bridge_generated.rs` 及 `EventToUI: IntoIntoDart`，不能把它写成完整 Windows/Flutter 构建通过。之前的 `MuMuDesk Rust compile` Actions 运行 `50559040368` 以 `startup_failure` 结束且无 job，仍不能当作编译证据。
@@ -69,8 +69,10 @@
 | --- | --- | --- |
 | 1 目录、分组、设备 | 已实现签名目录、分组冲突及管理员页面，兼容旧只读列表。Lux 报告已上线。公开目录验签、分组本地双账号和未登记设备状态均有专项证据 | 缺管理员真实回执字段核对、定制 hbbs 强制冻结和两台授权真机。公开目录当前仅下发 QClaw |
 | 2 Web 远控 | 已实现独立 `/remote/` 页面壳、Lux 一次性票据/WSS 会话编排、WebRTC 路由、H.264 优先 WebCodecs、键鼠和文件组件。`node --test web/remote/test/*.mjs` 15/15 | 仅组件专项。缺 Lux 网关注入、protobuf 编解码互通、真实授权首帧、直连/中转数据平面、帧率/延迟/码率、移动端和连续真机截图 |
-| 3–6 后续 | 仅列后端依赖与拟用字段 | 不在本次确认范围，未实施和验收 |
-
+| 3 贡献节点 | 客户端组件已推进到开关、限制、时段和状态轮询 | Lux 接口未联调，真实节点和积分账本仍未验收 |
+| 4 邀请码 | Web 账户/管理员页面和本地后端专项已存在 | 延迟奖励、邀请树、分成和真机截图缺失 |
+| 5 管理员页面 | 用户、设备、目录和邀请码页面已存在 | Lux 管理接口真实回执与 hbbs 强制结果缺失 |
+| 6 体验与安全 | 现有多屏、音频、隐私、审计、崩溃、更新和账号安全路径保留 | 各项真机截图与服务端回执缺失 |
 下文示例均为**契约示例，非线上数据**。使用本地模拟时，页面和截图常驻模拟或测试环境标识，不与正式缓存、账号或账本共用。任何一项缺真实证据都不记为完成。
 
 ### 服务器目录与分组同步
