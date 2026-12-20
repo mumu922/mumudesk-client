@@ -4,6 +4,8 @@
 
 本机随后用匿名 REST 再读 `state=open` 返回 HTTP 401。该请求没有凭据，不能覆盖前述已保存的授权回执，也不能作为新的扫描结果。代码推送到 `c0f16060f2a47c8b05521ead73f7071a40a7b324` 后，授权 API 于 2026-12-20 09:55:46 UTC 再读仍为 `open=0,total=39,fixed=39`，原始回执保存在 `C:\Users\Administrator\Downloads\MuMuDesk-20261220-local\dependabot-c0f16060f.tsv` 和 `.txt`。当前文档同时保留本机库级检查的范围限制，不能把 Dependabot `open=0` 写成完整 Windows/Flutter 功能构建通过。
 
+最终文档提交 `5c331d6c5581bab1523f958c758c0ca5610f1b81` 推送后，授权 API 于 2026-12-20 09:59:12 UTC 再读仍为 `open=0,total=39,fixed=39`，对应回执为 `C:\Users\Administrator\Downloads\MuMuDesk-20261220-local\dependabot-5c331d6c5.tsv` 和 `.txt`。
+
 ## 逐条核对与上游约束
 
 下表对照[初始导出](MuMuDesk-Dependencies-20261220.md)的 B/C 组和主分支为 `b3cbeddfc` 时的授权 API 回执。按编号、包名、清单、严重度、公告编号及最低修复版逐条匹配，29 条均为 `fixed`。#7 至 #29 对应根 `Cargo.lock`，#30 至 #39 对应 `libs/virtual_display/Cargo.lock`。原始回执时间与新锁各分支见本机 `linux-check/alerts-29.tsv`。本表只描述这些告警的解决路径，整包与连接验收另见 [HANDOVER](../HANDOVER.md)。
