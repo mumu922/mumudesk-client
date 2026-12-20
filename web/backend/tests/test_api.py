@@ -31,6 +31,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 from app import bootstrap, create_server  # noqa: E402
 from mumudesk import db, mailer, security, turnstile  # noqa: E402
+from mumudesk.api import Api, Request  # noqa: E402
 from mumudesk.config import Config  # noqa: E402
 from migrate import run_migration  # noqa: E402
 
@@ -743,7 +744,11 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(call("DELETE", path, token=owner)[0], 200)
         self.assertEqual(call("GET", path, token=owner)[1]["records"], [])
 
-    def test_15_local_contributor_state_requires_real_receipts(self):
+    def test_contributor_fixture_is_only_available_on_loopback_in_dev_mode(self):
+        for cfg in (Config(), Config(dev_mode=True, host="0.0.0.0")):
+            self.assertEqual(Api(cfg).dispatch(Request("GET", "/api/contributor/me")).status, 404)
+
+    def test_15_local_contributor_state_requires_isolated_receipts(self):
         call = self.srv.call
         admin = self.login_admin()
         credentials = {"email": "contributor-local@qq.com", "password": secrets.token_urlsafe(16)}

@@ -105,7 +105,7 @@ test('requests a one-time WSS relay ticket when WebRTC setup fails', async () =>
     rtcFactory: async () => { throw new Error('no ICE route'); },
     videoFactory: async () => ({ close() {} }),
     encodeMessage: (message) => Uint8Array.of(message.value),
-    decodeMessage: () => ({}),
+    decodeMessage: (value) => value[0] === 9 ? ({ video_frame: { frame_id: 1 } }) : ({}),
     onState: ({ state }) => states.push(state),
   });
   await session.start({});
@@ -119,9 +119,12 @@ test('requests a one-time WSS relay ticket when WebRTC setup fails', async () =>
   assert.equal(session.state, 'signaling', 'relay is not connected before gateway acknowledgement');
   await sockets[1].onmessage({ data: JSON.stringify({ type: 'ready' }) });
   assert.equal(session.route, 'relay');
-  assert.equal(session.state, 'connected');
+  assert.equal(session.state, 'transport-open');
   session.sendMessage({ value: 7 });
   assert.deepEqual([...sockets[1].sent[1]], [7]);
+  assert.ok(states.includes('transport-open'));
+  session._message(Uint8Array.of(9));
+  assert.equal(session.state, 'connected');
   assert.ok(states.includes('connected'));
   session.close();
 });

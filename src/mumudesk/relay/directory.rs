@@ -270,12 +270,8 @@ impl Verified {
             .find(|(id, _)| *id == s.key_id && token(id))
             .ok_or_else(|| anyhow!("unknown key"))?
             .1;
-        ensure!(
-            s.algorithm == "Ed25519"
-                && root == s.public_key
-                && (keys != KEYS || root == PUBLIC_KEY),
-            "unknown key"
-        );
+        // The directory signer and the rendezvous server have independent keys.
+        ensure!(s.algorithm == "Ed25519" && root == s.public_key, "unknown key");
         let sig = Signature::from_bytes(&STANDARD.decode(&s.signature)?)
             .map_err(|_| anyhow!("signature"))?;
         ensure!(
@@ -565,6 +561,22 @@ mod tests {
     use super::*;
     use hbb_common::sodiumoxide::{self, crypto::sign};
     use serde_json::json;
+
+    #[test]
+    fn pinned_directory_key_accepts_signed_snapshot_independently_of_hbbs() {
+        sodiumoxide::init().unwrap();
+        let sample = include_bytes!("directory-v2-signed.json");
+        let issued = 1_797_721_298;
+        let verified = Verified::parse(sample.to_vec(), None, KEYS, issued).unwrap();
+        let cached = view(Some(&verified), issued + 599, false, None);
+        assert_eq!(cached.source, "cache");
+        assert_eq!(cached.revision, Some(1));
+        assert_eq!(cached.nodes[0].id, "qclaw-shanghai");
+        assert_eq!(view(Some(&verified), issued + 600, false, None).source, "builtin");
+        let mut changed: Value = serde_json::from_slice(sample).unwrap();
+        changed["public_key"] = json!(PUBLIC_KEY);
+        assert!(Verified::parse(changed.to_string().into_bytes(), None, KEYS, issued).is_err());
+    }
 
     #[test]
     fn signed_directory_denies_tampering_and_honors_expiry_and_revocation() {

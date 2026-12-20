@@ -9,6 +9,7 @@
 export const BLOCK_SIZE = 128 * 1024;
 const MAX_BUFFERED = 512 * 1024;
 const MAX_PATH = 4096;
+const MAX_DOWNLOAD = 256 * 1024 * 1024;
 
 function asBytes(value) {
   if (value instanceof Uint8Array) return value;
@@ -43,28 +44,35 @@ function responseOf(message, name) {
   return null;
 }
 
+function validName(name) {
+  return typeof name === 'string' && name.length > 0 && name.length <= 255
+    && !/[\\/:*?"<>|\x00-\x1f]|[ .]$/.test(name)
+    && !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$) *(?:\.|$)/i.test(name);
+}
+
 function normalPath(path, allowRoot = true) {
   if (typeof path !== 'string' || path.length > MAX_PATH || path.includes('\0')) {
     throw new TypeError('invalid transfer path');
   }
   const raw = path.replaceAll('\\', '/');
-  if (raw === '' || raw === '.') return allowRoot ? '/' : (() => { throw new Error('empty transfer path'); })();
-  if (raw === '/' && allowRoot) return '/';
-  if (raw.startsWith('/') || /^[A-Za-z]:\//.test(raw) || raw.startsWith('//')) {
-    throw new Error('absolute transfer paths are not allowed');
-  }
-  const parts = raw.split('/').filter(Boolean);
-  if (!parts.length || parts.some((part) => part === '..' || part === '.')) {
-    throw new Error('path traversal is not allowed');
-  }
+  if (allowRoot && (raw === '/' || raw === '' || raw === '.')) return '/';
+  const parts = raw.split('/');
+  if (!parts.every(validName)) throw new Error('invalid relative transfer path');
   return `/${parts.join('/')}`;
 }
 
-function fileName(path) {
-  const p = String(path).replaceAll('\\', '/');
-  const name = p.slice(p.lastIndexOf('/') + 1);
-  if (!name || name === '.' || name === '..' || name.includes('\0')) throw new Error('invalid file name');
-  return name;
+function windowsFolder(path) {
+  if (typeof path !== 'string' || path.length > MAX_PATH || !/^[a-z]:[\\/]/i.test(path)) {
+    throw new Error('远端未返回有效的 Windows 用户目录');
+  }
+  return path.slice(0, 2) + normalPath(path.slice(3), false).replaceAll('/', '\\');
+}
+
+function declaredSize(value = 0) {
+  const size = Number(value);
+  if (!Number.isSafeInteger(size) || size < 0) throw new Error('invalid declared file size');
+  if (size > MAX_DOWNLOAD) throw new Error('浏览器内存下载上限为 256 MiB');
+  return size;
 }
 
 function fileSize(file) {
@@ -74,26 +82,23 @@ function fileSize(file) {
   throw new TypeError('a selected file with a finite size is required');
 }
 
-async function readBytes(file) {
+async function readBlock(file, start, end) {
   const direct = asBytes(file);
-  if (direct) return direct.slice();
-  if (file && typeof file.arrayBuffer === 'function') {
-    const value = await file.arrayBuffer();
-    const bytes = asBytes(value);
-    if (bytes) return bytes.slice();
-  }
-  throw new TypeError('selected file is not readable');
+  const data = direct ? direct.slice(start, end) : asBytes(await file.slice(start, end).arrayBuffer());
+  if (!data || data.length !== end - start) throw new Error('selected file changed while reading');
+  return data;
 }
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitForBuffer(buffered) {
-  if (typeof buffered !== 'function') return;
+async function waitForBuffer(buffered, active) {
   const until = Date.now() + 5000;
-  while (Number(buffered()) > MAX_BUFFERED && Date.now() < until) await sleep(8);
-  if (Number(buffered()) > MAX_BUFFERED) throw new Error('file transfer backpressure timeout');
+  while (active() && Number(buffered()) > MAX_BUFFERED) {
+    if (Date.now() >= until) throw new Error('file transfer backpressure timeout');
+    await sleep(8);
+  }
 }
 
 /**
@@ -110,169 +115,248 @@ export function createFiles({ send, notice = () => {}, onDirectory = () => {}, o
   const jobs = new Map();
   const completed = new Map();
   let nextId = 1;
+  let home = '';
   let closed = false;
 
-  const tell = (text) => { try { notice(String(text)); } catch (_) {} };
-  const emit = (name, body) => { if (closed) throw new Error('file transfer is closed'); send(unionMessage(name, body)); };
-  const emitResponse = (name, body) => { if (closed) throw new Error('file transfer is closed'); send(responseMessage(name, body)); };
-  const newId = () => { while (jobs.has(nextId)) nextId++; return nextId++; };
-  const jobFor = (id, fileNum = 0) => {
-    const job = jobs.get(Number(id));
-    if (!job || job.fileNum !== Number(fileNum)) throw new Error('unknown file transfer job');
-    return job;
+  const emit = (name, body) => {
+    if (closed) throw new Error('文件会话已关闭');
+    send(unionMessage(name, body));
   };
-
+  const emitResponse = (name, body) => {
+    if (closed) throw new Error('文件会话已关闭');
+    send(responseMessage(name, body));
+  };
+  const addJob = (job) => {
+    if (closed) throw new Error('文件会话已关闭');
+    if (!Number.isInteger(job.id) || job.id <= 0 || job.id > 0x7fffffff || job.fileNum !== 0) {
+      throw new Error('文件任务参数无效');
+    }
+    if (jobs.has(job.id) || completed.has(job.id)) throw new Error('文件任务编号重复');
+    nextId = Math.max(nextId, job.id + 1);
+    jobs.set(job.id, job);
+  };
+  const active = (job) => !closed && jobs.get(job.id) === job;
+  const cancel = (id, fileNum = 0) => {
+    const job = jobs.get(id);
+    if (!job || fileNum !== job.fileNum) return;
+    jobs.delete(id);
+    emit('cancel', { id });
+  };
+  const fail = (job, err) => {
+    if (active(job)) {
+      try { cancel(job.id); }
+      catch (error) { notice('无法通知对端取消任务 ' + error.message); }
+    }
+    throw err;
+  };
+  const resolve = (relative) => {
+    if (!home) throw new Error('等待被控端返回用户目录');
+    const path = home + relative.replaceAll('/', '\\');
+    if (path.length > MAX_PATH) throw new Error('文件路径过长');
+    return path;
+  };
   const readDir = (path = '/', includeHidden = false) => {
-    const safe = path === '/' ? '/' : normalPath(path);
-    emit('read_dir', { path: safe, include_hidden: Boolean(includeHidden) });
+    const safe = normalPath(path);
+    // On Windows an empty read_dir means the user's home. "/" lists drives.
+    emit('read_dir', { path: safe === '/' ? '' : resolve(safe), include_hidden: Boolean(includeHidden) });
     return safe;
   };
 
-  const upload = async (file, { path = '/', name = file?.name, id = newId(), fileNum = 0, overwrite } = {}) => {
-    if (closed) throw new Error('file transfer is closed');
-    const bytes = await readBytes(file);
+  const upload = async (file, { path = '/', name = file?.name, id = nextId++, fileNum = 0, overwrite } = {}) => {
     const size = fileSize(file);
-    if (jobs.has(id)) throw new Error('file transfer id is already in use');
-    if (bytes.byteLength !== size) throw new Error('selected file changed while reading');
-    const target = normalPath(path);
-    const entryName = name || `upload-${id}`;
-    if (typeof entryName !== 'string' || !entryName || entryName.includes('\0') || entryName.includes('/') || entryName.includes('\\') || entryName === '.' || entryName === '..') {
-      throw new Error('file name must be a single safe path component');
-    }
-    const job = { id, fileNum, direction: 'upload', bytes, size, path: target,
-      overwrite: overwrite === true ? true : overwrite === false ? false : null,
-      block: 0, sent: 0, state: 'waiting_digest' };
-    jobs.set(id, job);
-    emit('receive', { id, path: target, files: [{ entry_type: 4, name: entryName, size, modified_time: 0 }],
-      file_num: fileNum, total_size: size });
+    if (!asBytes(file) && typeof file.slice !== 'function') throw new TypeError('请选择可读取的文件');
+    const folder = normalPath(path);
+    const filename = name ?? ('upload-' + id);
+    if (!validName(filename)) throw new Error('文件名无效');
+    const target = resolve((folder === '/' ? '' : folder) + '/' + filename);
+    const modified = Number.isSafeInteger(file.lastModified) && file.lastModified > 0
+      ? Math.floor(file.lastModified / 1000) : Math.floor(Date.now() / 1000);
+    const job = { id, fileNum, direction: 'upload', file, size, path: target,
+      overwrite, sent: 0, state: 'waiting_digest', queue: Promise.resolve() };
+    addJob(job);
+    try {
+      // The Windows single-file form places the full destination in path.
+      emit('receive', { id, path: target, files: [{ entry_type: 4, name: '', size, modified_time: modified }],
+        file_num: fileNum, total_size: size });
+      emitResponse('digest', { id, file_num: fileNum, file_size: size, last_modified: modified, is_resume: false });
+    } catch (error) { fail(job, error); }
     return { id, fileNum, size, confirm: (allow) => confirm(id, fileNum, allow), cancel: () => cancel(id, fileNum) };
   };
 
-  const download = ({ path, id = newId(), fileNum = 0, overwrite } = {}) => {
-    const source = normalPath(path, false);
-    if (jobs.has(id)) throw new Error('file transfer id is already in use');
-    const job = { id, fileNum, direction: 'download', path: source, overwrite: overwrite === true ? true : overwrite === false ? false : null,
-      chunks: [], expected: null, received: 0, block: 0, state: 'waiting_digest' };
-    jobs.set(id, job);
-    emit('send', { id, path: source, include_hidden: false, file_num: fileNum, file_type: 0 });
+  const download = ({ path, id = nextId++, fileNum = 0 } = {}) => {
+    const source = resolve(normalPath(path, false));
+    const job = { id, fileNum, direction: 'download', path: source,
+      chunks: [], expected: null, received: 0, block: 0, state: 'waiting_list', queue: Promise.resolve() };
+    addJob(job);
+    try { emit('send', { id, path: source, include_hidden: false, file_num: fileNum, file_type: 0 }); }
+    catch (error) { fail(job, error); }
     return { id, fileNum, confirm: (allow) => confirm(id, fileNum, allow), cancel: () => cancel(id, fileNum),
       save: (options) => saveDownload(id, options) };
   };
 
-  const confirm = async (id, fileNum, allow) => {
-    const job = jobFor(id, fileNum);
-    if (job.state !== 'waiting_confirm') throw new Error('transfer is not waiting for confirmation');
-    const yes = allow === true;
-    job.state = yes ? 'transferring' : 'skipped';
-    emit('send_confirm', { id: job.id, file_num: job.fileNum,
-      union: yes ? { $case: 'offset_blk', offset_blk: 0 } : { $case: 'skip', skip: true } });
-    if (!yes) jobs.delete(job.id);
-    if (yes && job.direction === 'upload') await sendUploadBlocks(job);
-    return yes;
-  };
-
-  const cancel = (id, fileNum = 0) => {
-    const job = jobFor(id, fileNum);
-    emit('cancel', { id: job.id });
-    jobs.delete(job.id);
-  };
-
-  const complete = (job) => {
-    job.state = 'done';
-    const bytes = job.direction === 'download' ? (() => {
-      const out = new Uint8Array(job.received);
-      let at = 0;
-      for (const chunk of job.chunks) { out.set(chunk, at); at += chunk.length; }
-      return out;
-    })() : job.bytes;
-    if (job.direction === 'download' && job.expected != null && bytes.length !== job.expected) {
-      throw new Error('received file size does not match digest');
-    }
-    jobs.delete(job.id);
-    if (job.direction === 'download') completed.set(job.id, { ...job, bytes: bytes.slice() });
-    onComplete({ id: job.id, fileNum: job.fileNum, path: job.path, size: bytes.length, bytes, direction: job.direction });
-    return bytes;
-  };
-
-  const sendUploadBlocks = async (job, offset = 0) => {
-    if (job.direction !== 'upload' || job.state !== 'transferring') return;
-    if (!Number.isInteger(offset) || offset < 0 || offset > job.bytes.length || offset % BLOCK_SIZE !== 0) {
-      throw new Error('invalid transfer offset');
-    }
-    for (let at = offset, block = offset / BLOCK_SIZE; at < job.bytes.length; at += BLOCK_SIZE, block++) {
-      await waitForBuffer(buffered);
-      if (closed || job.state !== 'transferring') throw new Error('file transfer closed or cancelled');
-      const data = job.bytes.slice(at, Math.min(at + BLOCK_SIZE, job.bytes.length));
-      emitResponse('block', { id: job.id, file_num: job.fileNum, data, compressed: false, blk_id: block });
+  const sendUploadBlocks = async (job) => {
+    job.state = 'transferring';
+    const stillSending = () => active(job) && job.state === 'transferring';
+    for (let at = 0; at < job.size; at += BLOCK_SIZE) {
+      await waitForBuffer(buffered, stillSending);
+      if (!stillSending()) return;
+      const data = await readBlock(job.file, at, Math.min(at + BLOCK_SIZE, job.size));
+      if (!stillSending()) return;
+      emitResponse('block', { id: job.id, file_num: 0, data, compressed: false, blk_id: at / BLOCK_SIZE });
       job.sent = at + data.length;
-      job.block = block + 1;
-      onProgress({ id: job.id, fileNum: job.fileNum, sent: job.sent, total: job.size, direction: job.direction });
+      onProgress({ id: job.id, fileNum: 0, sent: job.sent, total: job.size, direction: job.direction });
     }
+    if (!stillSending()) return;
+    emitResponse('block', { id: job.id, file_num: 0, data: new Uint8Array(), compressed: false });
+    if (!stillSending()) return;
+    job.state = 'waiting_ack';
+    emitResponse('done', { id: job.id, file_num: 1 });
+  };
+
+  const sendConfirm = (id, allow) => emit('send_confirm', { id, file_num: 0,
+    union: allow ? { $case: 'offset_blk', offset_blk: 0 } : { $case: 'skip', skip: true } });
+
+  const confirm = async (id, fileNum, allow) => {
+    const job = jobs.get(id);
+    if (!job || job.fileNum !== fileNum || job.state !== 'waiting_confirm') {
+      throw new Error('没有待确认的覆盖请求');
+    }
+    try {
+      sendConfirm(job.id, allow === true);
+      if (allow !== true) {
+        cancel(id);
+        notice('已跳过覆盖文件');
+        return false;
+      }
+      await sendUploadBlocks(job);
+      return true;
+    } catch (error) { fail(job, error); }
+  };
+
+  const receiveUpload = async (job, type, value) => {
+    if (job.state !== 'waiting_digest' || Number(value.file_num ?? 0) !== 0) throw new Error('上传回执顺序错误');
+    if (type === 'send_confirm') {
+      if (unionOf(value, 'skip') === true) {
+        cancel(job.id);
+        notice('被控端跳过了该文件');
+      } else if (unionOf(value, 'offset_blk') === 0) {
+        await sendUploadBlocks(job);
+      } else throw new Error('不支持从指定偏移量上传');
+    } else if (type === 'digest' && value.is_upload === true) {
+      job.state = 'waiting_confirm';
+      notice('需要确认覆盖远端文件 ' + job.path);
+      if (typeof job.overwrite === 'boolean') await confirm(job.id, 0, job.overwrite);
+      else if (typeof onConfirm === 'function') {
+        const allow = await onConfirm({ id: job.id, fileNum: 0, path: job.path, direction: job.direction });
+        if (active(job)) await confirm(job.id, 0, allow);
+      }
+    } else throw new Error('上传回执类型错误');
+  };
+
+  const receiveDownload = async (job, type, value) => {
+    if (type === 'dir' && job.state === 'waiting_list') {
+      const entry = value.entries?.[0];
+      if (value.entries?.length !== 1 || Number(entry?.entry_type) !== 4 || (entry.name ?? '') !== ''
+        || value.path !== job.path) throw new Error('请仅选择单个普通文件');
+      job.expected = declaredSize(entry.size);
+      job.state = 'waiting_digest';
+      return;
+    }
+    if (Number(value.file_num ?? 0) !== 0) throw new Error('下载文件编号错误');
+    if (type === 'digest' && job.state === 'waiting_digest' && !value.is_upload) {
+      if (declaredSize(value.file_size) !== job.expected) throw new Error('远端文件大小已变化');
+      job.state = 'transferring';
+      // The browser only buffers bytes. A local save still needs a separate user gesture.
+      sendConfirm(job.id, true);
+      return;
+    }
+    if (type !== 'block' || job.state !== 'transferring') throw new Error('下载数据顺序错误');
+    // The Windows CM does not set blk_id. An ordered transport supplies sequencing.
+    const index = Number(value.blk_id ?? 0);
+    if (index !== 0 && index !== job.block) throw new Error('文件块编号错误');
+    let data = asBytes(value.data ?? new Uint8Array());
+    if (!data || data.length > BLOCK_SIZE) throw new Error('远端文件块无效');
+    if (value.compressed) {
+      if (typeof decompress !== 'function') throw new Error('无法解压远端文件，请检查 zstd 支持');
+      data = asBytes(await decompress(data, BLOCK_SIZE));
+      if (!active(job)) return;
+      if (!data?.length) throw new Error('远端文件块解压失败');
+    }
+    if (data.length === 0) {
+      if (job.received !== job.expected) throw new Error('文件接收不完整');
+      job.state = 'waiting_ack';
+      return;
+    }
+    if (data.length > BLOCK_SIZE || job.received + data.length > job.expected) throw new Error('文件块超出声明大小');
+    job.chunks.push(data.slice());
+    job.received += data.length;
+    job.block++;
+    onProgress({ id: job.id, fileNum: 0, sent: job.received, total: job.expected, direction: job.direction });
+  };
+
+  const complete = (job, done) => {
+    if (job.state !== 'waiting_ack' || Number(done.file_num) !== 1) throw new Error('文件未完整传输，结束回执无效');
+    let bytes;
+    if (job.direction === 'download') {
+      bytes = new Uint8Array(job.received);
+      let at = 0;
+      for (const chunk of job.chunks) { bytes.set(chunk, at); at += chunk.length; }
+      completed.set(job.id, { path: job.path, bytes });
+    } else bytes = asBytes(job.file) ?? undefined;
+    jobs.delete(job.id);
+    onComplete({ id: job.id, fileNum: 0, path: job.path, size: job.size ?? job.received, bytes, direction: job.direction });
+    return job.direction === 'download' ? { type: 'done', bytes } : { type: 'done' };
   };
 
   const receive = async (message) => {
     if (closed || !message) return null;
-    const dir = responseOf(message, 'dir');
-    if (dir) { onDirectory(dir); return { type: 'dir', value: dir }; }
-    const digest = responseOf(message, 'digest');
-    if (digest) {
-      const job = jobFor(digest.id, digest.file_num);
-      job.expected = Number(digest.file_size);
-      if (!Number.isSafeInteger(job.expected) || job.expected < 0) throw new Error('invalid declared file size');
-      job.state = 'waiting_confirm';
-      tell(`文件传输需要确认覆盖：${job.path}`);
-      if (job.overwrite != null) {
-        await confirm(job.id, job.fileNum, job.overwrite);
-      } else if (typeof onConfirm === 'function') {
-        const allow = await onConfirm({ id: job.id, fileNum: job.fileNum, path: job.path, direction: job.direction });
-        await confirm(job.id, job.fileNum, allow === true);
-      }
-      return { type: 'digest', value: digest };
+    const action = unionOf(unionOf(message, 'file_action'), 'send_confirm');
+    const type = action ? 'send_confirm' : ['dir', 'digest', 'block', 'done', 'error'].find((key) => responseOf(message, key));
+    if (!type) return null;
+    const value = action || responseOf(message, type);
+    const id = Number(value.id ?? 0);
+    if (type === 'error') {
+      jobs.delete(id);
+      notice(value.error || '文件传输失败');
+      return { type, value };
     }
-    const block = responseOf(message, 'block');
-    if (block) {
-      const job = jobFor(block.id, block.file_num);
-      if (job.direction !== 'download' || job.state !== 'transferring') throw new Error('unexpected file block');
-      if (Number(block.blk_id) !== job.block) throw new Error('out-of-order or duplicate file block');
-      let data = asBytes(block.data);
-      if (!data) throw new Error('invalid file block');
-      if (block.compressed) {
-        if (typeof decompress !== 'function') throw new Error('compressed file block is unsupported');
-        data = asBytes(await decompress(data));
-        if (!data) throw new Error('decompressor returned invalid data');
-      }
-      if (data.length > BLOCK_SIZE || job.received + data.length > job.expected) throw new Error('file block exceeds declared size');
-      job.chunks.push(data.slice()); job.received += data.length; job.block++;
-      onProgress({ id: job.id, fileNum: job.fileNum, sent: job.received, total: job.expected, direction: job.direction });
-      return { type: 'block', value: block };
+    if (type === 'dir' && id === 0) {
+      const path = windowsFolder(value.path);
+      if (!home) home = path;
+      if (path !== home && !path.startsWith(home + '\\')) throw new Error('远端目录超出了用户目录');
+      const dir = { ...value, entries: (value.entries ?? []).filter((entry) => validName(entry?.name)),
+        relativePath: path === home ? '/' : path.slice(home.length + 1).replaceAll('\\', '/') };
+      onDirectory(dir);
+      return { type, value: dir };
     }
-    const done = responseOf(message, 'done');
-    if (done) {
-      const job = jobs.get(Number(done.id));
-      if (!job) throw new Error('unknown file transfer job');
-      if (job.direction === 'download') return { type: 'done', bytes: complete(job) };
-      job.state = 'done'; jobs.delete(job.id); onComplete({ id: job.id, fileNum: job.fileNum, path: job.path, size: job.size, bytes: job.bytes, direction: job.direction });
-      return { type: 'done' };
-    }
-    const error = responseOf(message, 'error');
-    if (error) {
-      const job = jobs.get(Number(error.id));
-      if (job) jobs.delete(job.id);
-      tell(error.error || '文件传输失败');
-      return { type: 'error', value: error };
-    }
-    return null;
+    const job = jobs.get(id);
+    if (!job) return null; // The peer may have sent a final block before seeing cancel.
+    const process = async () => {
+      if (!active(job)) return null;
+      try {
+        if (type === 'done') return complete(job, value);
+        if (job.direction === 'upload') await receiveUpload(job, type, value);
+        else await receiveDownload(job, type, value);
+        return { type, value };
+      } catch (error) { fail(job, error); }
+    };
+    // DataChannel callbacks do not await async confirmation or decompression.
+    // Keep every response for a job in protocol order.
+    job.queue = job.queue.then(process, process);
+    return job.queue;
   };
 
   const saveDownload = (id, { userGesture = false, filename, mime = 'application/octet-stream' } = {}) => {
     if (!userGesture) throw new Error('download save requires a user gesture');
     const job = completed.get(Number(id));
     if (!job) throw new Error('download is not complete');
+    const name = filename ?? job.path.split('\\').at(-1);
+    if (!validName(name)) throw new Error('下载文件名无效');
     const blob = new Blob([job.bytes], { type: mime });
     if (typeof document !== 'undefined') {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = filename || fileName(job.path);
+      a.download = name;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 0);
     }
@@ -288,8 +372,16 @@ export function createFiles({ send, notice = () => {}, onDirectory = () => {}, o
     confirm,
     cancel,
     receive,
-    close() { for (const job of jobs.values()) { try { send(unionMessage('cancel', { id: job.id })); } catch (_) {} } jobs.clear(); closed = true; },
-    jobs: () => [...jobs.values()].map(({ bytes, chunks, ...job }) => ({ ...job })),
+    close() {
+      for (const job of jobs.values()) {
+        try { cancel(job.id); }
+        catch (error) { notice('文件会话关闭，无法通知对端 ' + error.message); }
+      }
+      completed.clear();
+      home = '';
+      closed = true;
+    },
+    jobs: () => [...jobs.values()].map(({ file, chunks, queue, ...job }) => ({ ...job })),
   };
 }
 

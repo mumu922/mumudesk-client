@@ -1,16 +1,15 @@
 /*
  * Browser video path for MuMuDesk.
  *
- * The wire fields intentionally keep the names used by libs/base/protos/
- * message.proto. The WebCodecs and jMuxer APIs are browser APIs, so this file
- * has no dependency on the desktop bridge and cannot open a camera or record.
+ * The wire fields and PreferCodec numbers come from libs/base/protos/message.proto.
+ * WebCodecs takes a codec string. The session and paint callbacks use short names.
  */
 
 const CODECS = Object.freeze([
-  ['h264s', 'avc1.640033', 'h264'],
-  ['vp9s', 'vp09.00.10.08', 'vp9'],
-  ['vp8s', 'vp8', 'vp8'],
-  ['av1s', 'av01.0.08M.08', 'av1'],
+  { name: 'h264', codec: 'avc1.640033', prefer: 2 },
+  { name: 'vp8', codec: 'vp8', prefer: 4 },
+  { name: 'vp9', codec: 'vp09.00.10.08', prefer: 1 },
+  { name: 'av1', codec: 'av01.0.08M.08', prefer: 5 },
 ]);
 const MAX_QUEUE = 30;
 const STALL_MS = 2500;
@@ -43,167 +42,232 @@ function sendMisc(send, name, value = true) {
   send?.({ misc: { union: { $case: name, [name]: value } } });
 }
 
-async function supported() {
-  const result = { ability_h264: 0, ability_vp9: 0, ability_vp8: 0, ability_av1: 0,
+export function supportedCodecs(decoding) {
+  return CODECS.filter(({ name }) => decoding?.['ability_' + name] > 0).map(({ name }) => name);
+}
+
+function preference(decoding) {
+  return CODECS.find(({ name }) => decoding['ability_' + name] > 0)?.prefer || 0;
+}
+
+async function probe(video) {
+  const decoding = { ability_h264: 0, ability_vp9: 0, ability_vp8: 0, ability_av1: 0,
     ability_h265: 0, prefer: 0, prefer_chroma: 0 };
-  if (typeof VideoDecoder === 'undefined' || typeof VideoDecoder.isConfigSupported !== 'function') {
-    const ms = globalThis.MediaSource;
-    if (ms?.isTypeSupported?.('video/mp4; codecs="avc1.640033"')) result.ability_h264 = 1;
-    return result;
+  if (typeof globalThis.VideoDecoder?.isConfigSupported === 'function' && globalThis.EncodedVideoChunk) {
+    await Promise.all(CODECS.map(async ({ codec, name }) => {
+      try {
+        const config = await VideoDecoder.isConfigSupported({ codec, optimizeForLatency: true });
+        if (config.supported) decoding['ability_' + name] = 1;
+      } catch { /* A browser can reject one codec but support the others. */ }
+    }));
   }
-  await Promise.all(CODECS.map(async ([, codec, key]) => {
+  let muxer;
+  const ms = globalThis.MediaSource || globalThis.WebKitMediaSource || globalThis.ManagedMediaSource;
+  if (!decoding.ability_h264 && video?.requestVideoFrameCallback &&
+      ms?.isTypeSupported?.('video/mp4; codecs="avc1.640033"')) {
     try {
-      const r = await VideoDecoder.isConfigSupported({ codec, optimizeForLatency: true });
-      if (r?.supported) result['ability_' + key] = 1;
-    } catch (_) {}
-  }));
-  return result;
+      await import('./vendor/jmuxer-2.1.4/jmuxer.min.js');
+      if (typeof globalThis.JMuxer === 'function') {
+        muxer = globalThis.JMuxer;
+        decoding.ability_h264 = 1;
+      }
+    } catch { /* Never advertise MediaSource without a local Annex B muxer. */ }
+  }
+  decoding.prefer = preference(decoding);
+  return { decoding, muxer };
+}
+
+export async function supportedDecoding() {
+  return (await probe(globalThis.HTMLVideoElement?.prototype)).decoding;
 }
 
 function frameParts(frame) {
-  for (const [name, codec] of CODECS) {
-    const group = unionOf(frame, name);
-    if (group) return { codec, frames: Array.isArray(group.frames) ? group.frames : [] };
+  for (const format of CODECS) {
+    const group = unionOf(frame, format.name + 's');
+    if (Array.isArray(group?.frames)) return { format, frames: group.frames };
   }
   return null;
 }
 
-function codecString(codec) {
-  return CODECS.find(([, , name]) => name === codec)?.[1] || '';
+function createMse(Muxer, video, render, onError) {
+  let closed = false;
+  let callback;
+  let previousPts;
+  const pending = [];
+  const failed = () => {
+    if (!closed) onError('H.264 媒体缓冲区不可用');
+  };
+  const present = (_now, frame) => {
+    if (closed) return;
+    render(frame.width, frame.height, frame.mediaTime * 1000);
+    if (!closed) callback = video.requestVideoFrameCallback(present);
+  };
+  video.muted = true;
+  video.playsInline = true;
+  const muxer = new Muxer({
+    node: video, mode: 'video', flushingTime: 20, clearBuffer: true, fps: 20,
+    onReady() {
+      if (closed) return;
+      try {
+        // Feeding before sourceopen discards the initialization segment.
+        for (const packet of pending.splice(0)) muxer.feed(packet);
+        callback = video.requestVideoFrameCallback(present);
+        video.play().catch(failed);
+      } catch { failed(); }
+    },
+    onError: () => queueMicrotask(failed),
+    onUnsupportedCodec: () => queueMicrotask(failed),
+  });
+  video.addEventListener('error', failed);
+  return {
+    feed(data, pts) {
+      const duration = pts > previousPts ? Math.min(pts - previousPts, 250) : 50;
+      previousPts = pts;
+      const packet = { video: data, duration, isLastVideoFrameComplete: true };
+      if (muxer.mseReady) muxer.feed(packet);
+      else if (pending.length < MAX_QUEUE) pending.push(packet);
+      else failed();
+    },
+    close() {
+      closed = true;
+      pending.length = 0;
+      video.removeEventListener('error', failed);
+      if (callback != null) video.cancelVideoFrameCallback(callback);
+      video.pause();
+      muxer.destroy();
+      URL.revokeObjectURL(muxer.url);
+      video.removeAttribute('src');
+      for (const source of video.querySelectorAll('source')) {
+        if (source.src === muxer.url) source.remove();
+      }
+      video.load();
+    },
+  };
 }
 
-async function msePlayer(video, notice) {
-  try {
-    const mod = await import('jmuxer');
-    const g = globalThis;
-    const JMuxer = mod.default || mod.JMuxer || g.JMuxer;
-    if (typeof JMuxer !== 'function') throw new Error('jmuxer constructor unavailable');
-    return new JMuxer({ node: video, mode: 'video', flushingTime: 0, clearBuffer: true, fps: 30,
-      debug: false, onError: () => notice?.('H.264 播放失败，正在请求关键帧') });
-  } catch (e) {
-    notice?.('当前浏览器没有可用的 H.264 降级解码器');
-    throw e;
-  }
-}
-
-/**
- * Creates a bounded live decoder. send receives native message.proto-shaped
- * objects. paint is called only after a VideoFrame is actually drawn, or
- * after the MSE video compositor presents a frame.
- */
+/** A paint notification and video_received require a canvas draw or an MSE presentation. */
 export async function createVideo({ canvas, video, send, paint, notice, fail } = {}) {
   if (!canvas) throw new TypeError('canvas is required');
-  const decoding = await supported();
+  const { decoding, muxer } = await probe(video);
+  if (!decoding.prefer) throw new Error('浏览器没有可用的视频解码器');
   let closed = false;
   let decoder = null;
+  let mse = null;
   let current = null;
+  let presented = 0;
   let waitingKey = true;
   let waitingSince = 0;
-  let lastRefresh = 0;
-  let software = false;
-  let mse = null;
-  let mseCodec = false;
-  let mseFrameSeen = 0;
+  let lastRefresh = -Infinity;
+  const software = new Set();
+
+  const refresh = () => {
+    const now = Date.now();
+    if (closed || now - lastRefresh < REFRESH_MS) return;
+    lastRefresh = now;
+    sendMisc(send, 'refresh_video');
+  };
   const timer = setInterval(() => {
-    if (!closed && waitingSince && Date.now() - waitingSince > STALL_MS) {
+    if (waitingSince && Date.now() - waitingSince > STALL_MS) {
       waitingSince = Date.now();
-      sendMisc(send, 'refresh_video');
+      waitingKey = true;
+      refresh();
     }
   }, 500);
-  if (video && typeof video.requestVideoFrameCallback === 'function') {
-    const present = (_now, meta) => {
-      if (closed || !mseCodec) return;
-      mseFrameSeen++;
-      paint?.({ width: meta?.width || video.videoWidth, height: meta?.height || video.videoHeight,
-        codec: 'h264', presented: mseFrameSeen });
-      video.requestVideoFrameCallback(present);
-    };
-    video.addEventListener?.('loadeddata', () => video.requestVideoFrameCallback(present), { once: true });
-  }
-
-  const closeDecoder = () => {
-    if (!decoder) return;
-    try { if (decoder.state !== 'closed') decoder.close(); } catch (_) {}
+  const release = () => {
+    if (decoder && decoder.state !== 'closed') decoder.close();
     decoder = null;
+    mse?.close();
+    mse = null;
+    current = null;
+    waitingKey = true;
+    waitingSince = 0;
   };
-  const configure = (codec) => {
-    closeDecoder();
-    if (typeof VideoDecoder === 'undefined') return false;
-    try {
-      decoder = new VideoDecoder({
-        output(frame) {
-          try {
-            const w = frame.displayWidth, h = frame.displayHeight;
-            if (canvas.width !== w) canvas.width = w;
-            if (canvas.height !== h) canvas.height = h;
-            canvas.getContext('2d')?.drawImage(frame, 0, 0);
-            paint?.({ width: w, height: h, codec });
-            sendMisc(send, 'video_received');
-            waitingSince = 0;
-          } finally { frame.close(); }
-        },
-        error(err) {
-          closeDecoder();
-          if (!software) {
-            software = true;
-            sendMisc(send, 'refresh_video');
-          } else {
-            notice?.('浏览器解码器无法播放该编码');
-            fail?.(String(err));
-          }
-        },
-      });
-      decoder.configure({ codec: codecString(codec), optimizeForLatency: true,
-        ...(software ? { hardwareAcceleration: 'prefer-software' } : {}) });
-      current = codec;
-      waitingKey = true;
-      waitingSince = 0;
-      return true;
-    } catch (e) {
-      closeDecoder();
-      fail?.(String(e));
-      return false;
+  const render = (width, height, pts) => {
+    if (closed || !width || !height) return;
+    waitingSince = 0;
+    paint?.({ width, height, pts, codec: current, presented: ++presented, renderer: mse ? 'video' : 'canvas' });
+    if (!closed) sendMisc(send, 'video_received');
+  };
+  const recover = (name, error) => {
+    if (closed) return;
+    release();
+    if (decoding['ability_' + name] && !software.has(name) && !(name === 'h264' && muxer)) {
+      software.add(name);
+      notice?.('正在切换软件解码并请求关键帧');
+    } else {
+      decoding['ability_' + name] = 0;
+      decoding.prefer = preference(decoding);
+      if (!decoding.prefer) {
+        fail?.('没有其他可用解码器，' + String(error));
+        return;
+      }
+      notice?.('已请求切换到 ' + supportedCodecs(decoding)[0].toUpperCase());
+      sendMisc(send, 'option', { supported_decoding: { ...decoding } });
     }
+    refresh();
   };
-  const push = async (videoFrame) => {
+  const configure = ({ name, codec }) => {
+    release();
+    current = name;
+    if (name === 'h264' && muxer) {
+      mse = createMse(muxer, video, render, error => recover(name, error));
+      return;
+    }
+    const instance = new VideoDecoder({
+      output(frame) {
+        try {
+          if (closed || decoder !== instance) return;
+          const width = frame.displayWidth, height = frame.displayHeight;
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
+          const context = canvas.getContext('2d');
+          if (!context) throw new Error('画布不可用');
+          context.drawImage(frame, 0, 0);
+          render(width, height, frame.timestamp / 1000);
+        } catch (e) {
+          fail?.(String(e));
+        } finally { frame.close(); }
+      },
+      error(error) {
+        if (decoder === instance) recover(name, error);
+      },
+    });
+    decoder = instance;
+    decoder.configure({ codec, optimizeForLatency: true,
+      ...(software.has(name) ? { hardwareAcceleration: 'prefer-software' } : {}) });
+  };
+  const push = (videoFrame) => {
     if (closed) return;
     const parts = frameParts(videoFrame);
     if (!parts || !parts.frames.length) return;
-    if (parts.codec === 'h264' && typeof VideoDecoder === 'undefined') {
-      if (!mse) mse = await msePlayer(video, notice);
-      mseCodec = true;
-      for (const f of parts.frames) {
-        const data = bytes(f.data);
-        if (data) mse.feed({ video: data });
+    const { format, frames } = parts;
+    if (!decoding['ability_' + format.name]) {
+      if (Date.now() - lastRefresh >= REFRESH_MS && decoding.prefer) {
+        sendMisc(send, 'option', { supported_decoding: { ...decoding } });
+        refresh();
       }
       return;
     }
-    if (typeof VideoDecoder === 'undefined') return;
-    if (!decoder || current !== parts.codec || decoder.state === 'closed') {
-      if (!configure(parts.codec)) return;
-    }
-    for (const f of parts.frames) {
-      const data = bytes(f.data);
-      if (!data) continue;
-      const key = !!f.key;
-      if (waitingKey && !key) { sendMisc(send, 'refresh_video'); continue; }
-      if (!key && decoder.decodeQueueSize > MAX_QUEUE) {
-        waitingKey = true;
-        sendMisc(send, 'refresh_video');
+    for (const frame of frames) {
+      if (closed) return;
+      const data = bytes(frame.data);
+      if (!data?.length) continue;
+      const key = !!frame.key;
+      const pts = Number(frame.pts || 0);
+      if (decoder?.decodeQueueSize >= MAX_QUEUE) release();
+      if ((waitingKey || current !== format.name) && !key) {
+        refresh();
         continue;
       }
       try {
+        if (current !== format.name) configure(format);
         waitingSince ||= Date.now();
-        decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta',
-          timestamp: Number(f.pts || 0) * 1000, data }));
         waitingKey = false;
+        if (mse) mse.feed(data, pts);
+        else decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: pts * 1000, data }));
       } catch (e) {
-        waitingKey = true;
-        if (Date.now() - lastRefresh > REFRESH_MS) {
-          lastRefresh = Date.now();
-          sendMisc(send, 'refresh_video');
-        }
-        fail?.(String(e));
+        recover(format.name, e);
+        return;
       }
     }
   };
@@ -214,10 +278,7 @@ export async function createVideo({ canvas, video, send, paint, notice, fail } =
       if (closed) return;
       closed = true;
       clearInterval(timer);
-      closeDecoder();
-      try { mse?.destroy?.(); } catch (_) {}
-      mse = null;
-      if (video) video.pause?.();
+      release();
     },
   };
 }

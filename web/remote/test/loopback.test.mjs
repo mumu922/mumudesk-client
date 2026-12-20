@@ -17,7 +17,7 @@ function pair() {
   return { a, b, pcA: pc(), pcB: pc() };
 }
 
-test('two local WebRTC ends exchange a fragmented binary message', () => {
+test('simulated DataChannel endpoints exchange a fragmented binary message', () => {
   const { a, b, pcA, pcB } = pair();
   let received = null;
   const left = new RtcTransport({

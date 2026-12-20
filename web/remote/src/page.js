@@ -65,6 +65,7 @@ let files = null;
 let clipboard = null;
 let removeMessageListener = null;
 let remoteClipboardText = '';
+let authorized = false;
 
 function setStatus(state, text) { status.dataset.state = state; document.getElementById('status-text').textContent = text; }
 function tell(text) { notice.textContent = text; }
@@ -81,16 +82,30 @@ function updateRoute(value) {
   const revision = transport?.directory_revision || '未返回';
   document.getElementById('connection-info').textContent = `路径：${route === 'direct' ? '打洞直连' : route === 'relay' ? '中转' : '未知'}\n中转：${route === 'relay' ? relay : '—'}\n目录版本：${revision}`;
 }
+function markAuthorized() {
+  if (authorized) return;
+  authorized = true;
+  input?.setEnabled?.(true);
+  surface.classList.add('is-video'); empty.hidden = true;
+  disconnect.disabled = false; setStatus('connected', '已连接'); tell('已收到真实首帧，远端会话已授权。');
+  Promise.resolve(files?.readDir?.('/')).catch((error) => tell(`读取远端文件夹失败：${error?.message || error}`));
+}
 function clean() {
   removeMessageListener?.(); removeMessageListener = null;
   files?.close?.(); files = null;
   clipboard?.close?.(); clipboard = null;
   remoteClipboardText = ''; copyRemoteButton.disabled = true;
+  authorized = false;
   input?.dispose?.(); input = null; decoder?.close?.(); decoder = null; transport?.close?.(); transport = null;
   disconnect.disabled = true; surface.classList.remove('is-video'); empty.hidden = false; setStatus('idle', '未连接'); updateRoute('unknown');
 }
 
-modeBtn.addEventListener('click', () => { modeFit = !modeFit; modeBtn.textContent = modeFit ? '适应窗口' : '原始尺寸'; canvas.style.objectFit = modeFit ? 'contain' : 'none'; video.style.objectFit = modeFit ? 'contain' : 'none'; });
+modeBtn.addEventListener('click', () => {
+  modeFit = !modeFit;
+  modeBtn.textContent = modeFit ? '适应窗口' : '原始尺寸';
+  canvas.style.objectFit = modeFit ? 'contain' : 'none'; video.style.objectFit = modeFit ? 'contain' : 'none';
+  input?.setDisplay?.({ width: canvas.width, height: canvas.height, fit: modeFit });
+});
 ctrlAltDel.addEventListener('click', () => sendControlKey(100));
 relativeBtn.addEventListener('click', async () => { const on = await input?.toggleRelative?.(); relativeBtn.textContent = on ? '关闭相对鼠标' : '相对鼠标'; });
 disconnect.addEventListener('click', clean);
@@ -138,18 +153,29 @@ async function connectWeb() {
       onConfirm: ({ path }) => globalThis.confirm?.(`允许覆盖远端文件？\n${path}`) === true,
     });
     removeMessageListener = session.addMessageListener?.((message) => {
-      try { clipboard?.receive(message); files?.receive(message); }
+      try {
+        clipboard?.receive(message); files?.receive(message);
+      }
       catch (error) { tell(`远端数据处理失败：${error?.message || error}`); }
     }) || null;
-    decoder = await createVideo({ canvas, video, send: (m) => session.send(m), paint: ({ width, height }) => { frameCount++; if (!firstFrameAt) firstFrameAt = performance.now(); document.getElementById('fps').textContent = Math.round(frameCount / Math.max(1, (performance.now() - firstFrameAt) / 1000)); canvas.width = width; canvas.height = height; }, notice: tell, fail: (e) => tell(`视频解码失败：${e}`) });
-    session.onFrame?.((frame) => decoder.push(frame));
-    input = attachInput({ surface, keyboard, send: (m) => session.send(m), enabled: () => true, notice: tell });
-    input.setDisplay({ width: canvas.width, height: canvas.height });
+    decoder = await createVideo({ canvas, video, send: (m) => session.send(m), paint: ({ width, height, renderer, presented }) => {
+      frameCount++; if (!firstFrameAt) firstFrameAt = performance.now();
+      document.getElementById('fps').textContent = Math.round(frameCount / Math.max(1, (performance.now() - firstFrameAt) / 1000));
+      input?.setDisplay?.({ width, height, fit: modeFit });
+      if (presented === 1) markAuthorized();
+      if (renderer === 'video') surface.classList.add('is-video');
+    }, notice: tell, fail: (e) => tell(`视频解码失败：${e}`) });
+    input = attachInput({ surface, keyboard, send: (m) => session.send(m), enabled: () => authorized, notice: tell,
+      onRelativeChange: (on) => { relativeBtn.textContent = on ? '关闭相对鼠标' : '相对鼠标'; } });
+    input.setDisplay({ width: canvas.width, height: canvas.height, fit: modeFit });
+    session.onFrame?.((frame) => {
+      decoder.push(frame);
+    });
     session.onStats?.((stats) => {
       if (Number.isFinite(stats?.latency_ms)) document.getElementById('latency').textContent = `${Math.round(stats.latency_ms)} ms`;
       if (stats?.route) updateRoute(stats.route);
     });
-    disconnect.disabled = false; surface.classList.add('is-video'); empty.hidden = true; setStatus('connected', '已连接'); tell('已建立会话，等待真实首帧。');
+    disconnect.disabled = false; setStatus('connecting', '等待真实首帧…'); tell('传输通道已建立，等待被控端授权和真实首帧。');
   } catch (error) { clean(); setStatus('error', '连接失败'); tell(`连接失败：${error?.message || error}`); }
   finally { passwordInput.value = ''; connect.disabled = false; }
 }

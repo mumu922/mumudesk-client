@@ -131,8 +131,9 @@ class Api:
         ]
         from .relays import RelayRegistry
         self.routes.extend(RelayRegistry(self).routes())
-        from .contributor import ContributorRegistry
-        self.routes.extend(ContributorRegistry(self).routes())
+        if cfg.dev_mode and cfg.host in ("127.0.0.1", "::1"):
+            from .contributor import ContributorRegistry
+            self.routes.extend(ContributorRegistry(self).routes())
         from .connections import ConnectionHistory
         self.routes.extend(ConnectionHistory(self).routes())
 

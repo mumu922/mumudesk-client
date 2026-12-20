@@ -183,6 +183,7 @@ export class WebRemoteSession {
     this._relayWs = null;
     this._messageListeners = new Set();
     this._frameListeners = new Set();
+    this._firstFrame = false;
   }
 
   setState(state, detail = '') { this.state = state; this.onState({ state, detail }); }
@@ -210,9 +211,9 @@ export class WebRemoteSession {
       requested_caps: this.requestedCaps,
       client_codecs: this.clientCodecs,
     };
-    // A proof may be supplied by the browser-side challenge flow. Never put a
-    // plaintext device password in this object or in a URL.
-    if (passwordProof) ticketBody.password_proof = passwordProof;
+    // Device passwords and derived proofs are exchanged only after the secure
+    // peer channel is authorized. They must never be sent to the REST ticket
+    // endpoint or placed in a URL.
     this.ticket = await jsonFetch(this.ticketPath, ticketBody, { fetchImpl: this.fetchImpl, token: this.token });
     this.setState('signaling');
     const signal = this.ticket.signal_url || this.ticket.ws_url ||
@@ -241,7 +242,7 @@ export class WebRemoteSession {
         await this.transport?.setAnswer(message.sdp);
         return;
       }
-      if (message.type === 'candidate') {
+      if (message.type === 'candidate' || message.type === 'ice_candidate') {
         await this.transport?.addCandidate(message.candidate);
         return;
       }
@@ -308,7 +309,7 @@ export class WebRemoteSession {
       onReady: () => {
         this.route = 'relay';
         this.onStats({ route: 'relay', relay: relay.relay_id || null, directory_revision: this.ticket.directory_revision || null });
-        this.setState('connected');
+        this.setState('transport-open', 'WSS 中继已建立，等待授权后的首帧');
         this._startedAt = performance.now?.() || Date.now();
       },
       onFrame: (bytes) => this._message(bytes),
@@ -346,12 +347,13 @@ export class WebRemoteSession {
         iceServers: selectedIceServers,
         onCandidate: (candidate) => sendSignal('ice_candidate', { candidate }),
         onFallback: (reason) => { void this._switchToRelay({ canvas, video, surface, keyboard }, reason); },
-        onRoute: (route) => {
+        onRoute: (route, details = {}) => {
           this.route = route;
-          this.onStats({ route, relay: this.ticket?.relay || null, directory_revision: this.ticket?.directory_revision || null });
+          this.onStats({ route, ...details, relay: this.ticket?.relay || null, directory_revision: this.ticket?.directory_revision || null });
         },
-        onOpen: () => {
-          this.setState('connected');
+        onOpen: (details = {}) => {
+          this.setState('transport-open', 'WebRTC 数据通道已建立，等待授权后的首帧');
+          this.onStats({ ...details, route: this.route });
           this._startedAt = performance.now?.() || Date.now();
         },
         onFrame: (bytes) => this._message(bytes),
@@ -378,7 +380,11 @@ export class WebRemoteSession {
     const frame = message?.video_frame || message?.videoFrame ||
       (message?.union?.$case === 'video_frame' ? message.union.video_frame : null);
     if (frame) {
-      this.video?.push(frame);
+      if (!this._firstFrame) {
+        this._firstFrame = true;
+        this.setState('connected', '已收到真实首帧');
+      }
+      this.video?.push?.(frame);
       for (const listener of this._frameListeners) {
         try { listener(frame); } catch (error) { this.onNotice(`视频帧回调失败：${error?.message || error}`); }
       }
@@ -406,6 +412,7 @@ export class WebRemoteSession {
     try { this.ws?.close?.(); } catch (_) {}
     this.input = this.video = this.transport = this.ws = null;
     this._frameListeners.clear();
+    this._firstFrame = false;
     if (this.state !== 'failed') this.setState('closed');
   }
 }
