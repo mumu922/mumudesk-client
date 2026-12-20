@@ -33,7 +33,7 @@
 
 | 项目 | 现象、根因、下一步 |
 | --- | --- |
-| 生产控制台本轮静态树 | **未通过（生产部署范围）**。本次源码已补齐并推送准备，但生产回读的 `js/app.js`、`css/mumu.css`、`assets/icon.svg` 哈希仍不同于本轮导出，`/remote/` 虽已返回独立 HTML，尚未包含本轮统一 Logo、`/points` 路由和全部新页面。根因是本次提交尚未由 Lux 部署到生产静态目录。下一步部署 `console-final-20261221020745` 或等价导出后，回读全部资源哈希、CSP 和路由。 |
+| 生产控制台本轮静态树 | **未通过（生产部署范围）**。本次源码已补齐并推送准备，但生产回读的 `js/app.js`、`css/mumu.css`、`assets/icon.svg` 哈希仍不同于本轮导出，`/remote/` 虽已返回独立 HTML，尚未包含本轮统一 Logo、`/points` 路由和全部新页面。根因是本次提交尚未由 Lux 部署到生产静态目录。下一步部署 `console-final-20261221020745` 或等价导出后，回读全部资源哈希、CSP 和路由。 | Downloads/MuMuDesk-20261220-local/production-console-readback-20261220.txt |
 | 生产 /remote/ 与首帧 | **未通过（生产真实会话范围）**。生产 `/remote/` 已回读 200 且标题正确，账号 POST `/api/web/sessions` 曾返回 201，WSS signal 已取得 HTTP 101、open→ready。仍没有 Windows 被控端可信邀请、hbbs `signed_id_pk`、真实授权首帧、键鼠或剪贴板截图。根因是 Windows `src/mumudesk/web_agent.rs` 只有传输实现，尚未接入受信邀请入口，生产票据也没有提供可验证的第二张邀请。下一步由 Lux 明确邀请消息、来源地址证明和 relay ticket 契约，再取真实浏览器截图，不能用本机模拟替代。 |
 | Windows 被控网关代理 | **未通过**。代理模块已有一次性票据、WebRTC/WSS 加密桥、普通授权和策略检查的实现及 3 条 Rust 单元测试，但没有从已登录 Windows 客户端取得可信邀请并调用 accept 的入口。另需确认按需获取独立 relay ticket 和多会话 selected_sid。下一步由 Lux 明确邀请消息契约，客户端接入口后再实测。 |
 | 贡献节点与积分 | **未通过（生产接口状态范围）**。GET /api/contributor/me 为 enabled=false,status=stopped，真实 heartbeat 返回 409“贡献节点未启用”。客户端已阻止用历史人数、默认 0 或官方地址伪造 active_count/endpoint。缺真实自有节点、A/B/C 数据面和积分流水。 |
