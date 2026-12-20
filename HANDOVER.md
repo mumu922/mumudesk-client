@@ -20,8 +20,8 @@
 | 1A 目录更新与实际路线 | 未通过 | 带 ETag 的条件请求实得 200，每次签发时间、签名和 ETag 均改变。未取得 304，未实测加机后 300 秒自动出现和切入指定节点。需 Lux 配可变测试目录和两台真机 |
 | 1B 分组 | 已真实通过（本地仓库后端、Chrome、两次独立登录） | 测试 A 空读 v0，B 抢先写 v4，A 过时写 HTTP 409，保留草稿并确认重试，B 回读 v5 仍含两方分组与原设备。公网无令牌只读 401。生产双机同步未验 |
 | 1C 设备管理 | 未通过 | 公网只对一次性未登记 ID 读到 unknown 且 hbbs_enforced=false。冻结、封禁、操作回执及管理页仅模拟。Lux 说明定制 hbbs 尚未切换，不能宣称已强制 |
-| 自动验证与依赖 A | 已真实通过（Windows no-default Rust 库编译与协议专项） | 本机 Rust 1.89 + LLVM 23.1.7 + vcpkg x64-windows-static 下 `cargo check --lib --no-default-features` 成功，生成 69 条既有警告。Web 后端回归 17 项、浏览器组件 15 项。`cargo check --features flutter` 未通过，根因是仓库未生成 `src/bridge_generated.rs` 且当前 FRB 绑定缺失，不能写成 Flutter 构建通过。无真人桌面、真实中转或系统输入。GitHub API 于 2026-12-20 UTC 回读 `state=open` 为 0 条。推送前 29 条均已由扫描关闭，未使用 dismiss 或 ignore。glib 0.18.5 的同版本安全修复 fork 已进入主分支，但 Flutter 生成桥和完整发布构建仍缺 |
-| 2 Web 远控 | 未通过（本地模块专项完成） | `web/remote` 已有 WSS/WebRTC、视频、输入、文件和页面壳，Node 组件测试 15/15 通过。没有 Lux 网关票据、协议互通、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
+| 自动验证与依赖 A | 已真实通过（Windows no-default Rust 库编译与协议专项） | 本机 Rust 1.89 + LLVM 23.1.7 + vcpkg x64-windows-static 下 `cargo check --lib --no-default-features` 成功，生成 69 条既有警告。Web 后端回归 17 项、浏览器组件 17 项。`cargo check --features flutter` 未通过，根因是仓库未生成 `src/bridge_generated.rs` 且当前 FRB 绑定缺失，不能写成 Flutter 构建通过。无真人桌面、真实中转或系统输入。GitHub API 于 2026-12-20 UTC 回读 `state=open` 为 0 条。推送前 29 条均已由扫描关闭，未使用 dismiss 或 ignore。glib 0.18.5 的同版本安全修复 fork 已进入主分支，但 Flutter 生成桥和完整发布构建仍缺 |
+| 2 Web 远控 | 未通过（本地模块专项完成） | `web/remote` 已有 WSS/WebRTC、视频、输入、文件和页面壳，Node 组件测试 17/17 通过。没有 Lux 网关票据、协议互通、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
 | 3 贡献节点与积分 | 未通过（客户端组件专项） | `docs/MuMuDesk-Contributor-API.md` 和 `docs/MuMuDesk-Contributor-UI.md` 已交 Lux，定义配置、注册、30 秒心跳、两分钟摘除、双向取小计量、积分账本与 202/409/unknown 状态。Windows 设置页 `MuMuContributorCard` 已有开关、上行/流量/CPU 限制、可用时段、30 秒状态轮询和服务端回执门禁，未知/接口未部署不显示在线或积分。真实节点、扣分入账和 A/B/C 验收尚未实施 |
 | 4 邀请码 | 未通过（页面与本地后端专项） | Web 账户页和管理员邀请码页已实现，仓库后端 17 项回归覆盖生成、停用和注册使用。没有 Lux 生产/隔离回执、延迟奖励、邀请树分成或真机截图，不能写成真实可用 |
 | 5 管理员页面 | 未通过（页面与本地后端专项） | 用户、设备、目录和邀请码页面已实现，管理员设备动作只在收到 `applied` 回执后才显示生效。没有 Lux 设备管理接口的真实回执、hbbs 强制结果或截图 |
@@ -37,7 +37,7 @@
 
 ## 本轮桌面和浏览器专项证据
 
-- Web 组件专项（本机 Node，非真机）在 `web/remote/test/` 共 15 项通过。覆盖 DataChannel 分片和候选顺序、真实路径判定规则、H.264 解码队列边界、键鼠/IME/相对鼠标事件、文件分块顺序与路径穿越拒绝、会话票据字段检查。后端 `python -m unittest discover -s web/backend/tests -v` 17 项通过。没有账号、WSS、被控授权、Windows 画面或系统输入证据。
+- Web 组件专项（本机 Node，非真机）在 `web/remote/test/` 共 17 项通过。覆盖 DataChannel 分片和候选顺序、真实路径判定规则、H.264 解码队列边界、键鼠/IME/相对鼠标事件、文件分块顺序与路径穿越拒绝、会话票据字段检查。后端 `python -m unittest discover -s web/backend/tests -v` 17 项通过。没有账号、WSS、被控授权、Windows 画面或系统输入证据。
 - `web/remote/src/page.js` 是登录后独立页面壳，依赖部署注入的 `MUMUDESK_WEB_CONNECT`。适配器不存在时页面显示“未配置网关”并拒绝连接，不生成假连接、假帧率或假中转节点。
 
 本机交付目录 `Downloads/MuMuDesk-next-20261220`。01–10 为显式模拟页面，11–13 为本机仓库后端两个测试会话和模拟设备列表，14 为真实公开响应的离线验签报告，15 为客户端状态提示的合成模型截图。原始签名与脱敏回执在 `phase1/`。真实双机和真实冻结操作均未取得。
@@ -69,7 +69,7 @@
 | 交付 | 目前做了什么 | 还缺什么 |
 | --- | --- | --- |
 | 1 目录、分组、设备 | 已实现签名目录、分组冲突及管理员页面，兼容旧只读列表。Lux 报告已上线。公开目录验签、分组本地双账号和未登记设备状态均有专项证据 | 缺管理员真实回执字段核对、定制 hbbs 强制冻结和两台授权真机。公开目录当前仅下发 QClaw |
-| 2 Web 远控 | 已实现独立 `/remote/` 页面壳、Lux 一次性票据/WSS 会话编排、WebRTC 路由、H.264 优先 WebCodecs、键鼠和文件组件。`node --test web/remote/test/*.mjs` 15/15 | 仅组件专项。缺 Lux 网关注入、protobuf 编解码互通、真实授权首帧、直连/中转数据平面、帧率/延迟/码率、移动端和连续真机截图 |
+| 2 Web 远控 | 已实现独立 `/remote/` 页面壳、Lux 一次性票据/WSS 会话编排、WebRTC 路由、H.264 优先 WebCodecs、键鼠和文件组件。`node --test web/remote/test/*.mjs` 17/17 | 仅组件专项。WSS 中继代码已按契约接入，但缺 Lux 网关注入、protobuf 编解码互通、真实授权首帧、直连/中转数据平面实测、帧率/延迟/码率、移动端和连续真机截图 |
 | 3 贡献节点 | 客户端组件已推进到开关、限制、时段和状态轮询 | Lux 接口未联调，真实节点和积分账本仍未验收 |
 | 4 邀请码 | Web 账户/管理员页面和本地后端专项已存在 | 延迟奖励、邀请树、分成和真机截图缺失 |
 | 5 管理员页面 | 用户、设备、目录和邀请码页面已存在 | Lux 管理接口真实回执与 hbbs 强制结果缺失 |
@@ -134,7 +134,7 @@
 | 来源 | 可复用范围 | 需要先验证的缺口 |
 | --- | --- | --- |
 | [现有控制台](web/frontend/index.html)、[设备列表与登录流程](web/frontend/js/app.js) | 账号会话、设备选择、现有权限入口 | 桌面画布、紫色猫咪工具栏与移动端交互需独立实现，账号页本身不能远控 |
-| [Web 远控组件](web/remote/src/session.js)、[页面壳](web/remote/src/page.js) | 一次性票据、同源 WSS 信令、WebRTC DataChannel、H.264/VP9/VP8/AV1 解码探测、输入释放、文件分块与回压 | 组件已入库但没有 Lux protobuf 编解码与网关回执，不能当真实远控通过。Dart Web 桥仍只作上游语义参考 |
+| [Web 远控组件](web/remote/src/session.js)、[页面壳](web/remote/src/page.js) | 一次性票据、同源 WSS 信令、WebRTC DataChannel、H.264/VP9/VP8/AV1 解码探测、输入释放、文件分块与回压 | 组件已入库，含直连失败后申请 `relay_ticket` 的 WSS 二进制中继路径，但没有 Lux protobuf 编解码与网关回执，不能当真实远控通过。Dart Web 桥仍只作上游语义参考 |
 | [消息定义](libs/base/protos/message.proto)、`libs/hbb_common/protos/rendezvous.proto`、`libs/hbb_common/src/webrtc.rs` | 现有握手、媒体、输入、文件协议及 WebRTC 分片约定 | Windows 的 [Cargo.toml](Cargo.toml) 启用了 `webrtc`，当前应答端只接收首条有序可靠 DataChannel。需对齐分片、消息长度、背压和身份校验，不能假定有额外鼠标通道或原生视频轨 |
 | [Windows 应答端](src/rendezvous_mediator.rs)、[现有客户端](src/client.rs) | 已有 offer、answer 和 ICE 消息处理，可作为互通基线 | 自托管部署须核查发起端启用策略、代理限制、hbbs 版本和 ICE 转发。服务端能转普通中继不等于已支持 WebRTC，hbbr 也不等于 TURN |
 
@@ -142,9 +142,9 @@
 #### 当前组件专项（非真实远控验收）
 
 - `web/remote/index.html` 和 `web/remote/src/page.js` 提供登录后独立页面，默认适应窗口，可切原始尺寸，工具栏显示相对鼠标和 Ctrl+Alt+Del。没有 `MUMUDESK_WEB_CONNECT` 适配器时明确显示“未配置网关”，不显示已连接或首帧。
-- `web/remote/src/session.js` 只向 `/api/web/sessions` 请求短效 `signal_ticket`，密码字段会被拒绝，票据放 WSS 首帧而不放 URL。网关未提供 `signal_url`/`session_id` 时拒绝启动。`web/backend/app.py` 在 `/remote/` 静态提供该页面。
+- `web/remote/src/session.js` 向 `/api/web/sessions` 请求短效 `signal_ticket`，密码字段会被拒绝，票据放 WSS 首帧而不放 URL。直连建立失败时，按 `/api/web/sessions/{id}/relay` 申请独立 `relay_ticket`，再用 WSS 首帧核销并转发二进制加密字节流，等待网关 `ready` 回执后才标为中继已连接。`web/backend/app.py` 在 `/remote/` 静态提供该页面。
 - `web/remote/src/video.js` 真实 `VideoDecoder` 输出后才计绘制帧，H.264 优先，队列过大或停帧会请求关键帧，WebCodecs 不可用时仅尝试部署方提供的 jMuxer。`input.js` 覆盖鼠标、滚轮、组合键、中文输入法提交和失焦释放，`files.js` 仅在页面明确选择后分块并报告回压、进度和保存手势。
-- 本地证据为 Node 15/15 组件测试和静态语法检查，不能证明网关、被控授权、首帧、实际路径、帧率、延迟、码率、文件双端或手机浏览器。正式状态仍为“未通过”，等待 Lux 提供接口和两台授权真机。
+- 本地证据为 Node 17/17 组件测试和静态语法检查，不能证明网关、被控授权、首帧、实际路径、帧率、延迟、码率、文件双端或手机浏览器。正式状态仍为“未通过”，等待 Lux 提供接口和两台授权真机。
 
 #### 会话与网关接口草案
 

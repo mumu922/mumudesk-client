@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -24,6 +23,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
   static const _uploadKey = 'mumudesk-contributor-upload-mbps';
   static const _monthlyKey = 'mumudesk-contributor-monthly-bytes';
   static const _cpuKey = 'mumudesk-contributor-cpu-percent';
+  static const _scheduleKey = 'mumudesk-contributor-schedule';
 
   bool _enabled = false;
   bool _busy = false;
@@ -65,6 +65,14 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         text: bind.mainGetLocalOption(key: _cpuKey).isEmpty
             ? '0'
             : bind.mainGetLocalOption(key: _cpuKey));
+    final savedSchedule = bind.mainGetLocalOption(key: _scheduleKey);
+    if (savedSchedule.isNotEmpty) {
+      try {
+        _readSchedule(jsonDecode(savedSchedule));
+      } catch (_) {
+        // Keep the safe weekday/time defaults when a local preference is stale.
+      }
+    }
     unawaited(_refresh());
     // The service owns the heartbeat. Poll its signed status so a missed
     // heartbeat or directory removal is visible to the user.
@@ -133,6 +141,10 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         _monthPoints = body['month_points'] is int ? body['month_points'] as int : null;
         _activeUsers = body['active_users'] is int ? body['active_users'] as int : null;
         _readSchedule(body['schedule']);
+        if (body['schedule'] is Map) {
+          unawaited(bind.mainSetLocalOption(
+              key: _scheduleKey, value: jsonEncode(body['schedule'])));
+        }
         final heartbeat = body['last_heartbeat_at'];
         _heartbeat = heartbeat is int
             ? DateTime.fromMillisecondsSinceEpoch(heartbeat * 1000)
@@ -262,6 +274,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         _startTime = start;
         _endTime = end;
       });
+      await bind.mainSetLocalOption(key: _scheduleKey, value: jsonEncode(_schedule));
     }
   }
 
@@ -291,6 +304,10 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
       if (response.statusCode == 202) {
         if (mounted) setState(() { _enabled = enabled; _effective = 'starting'; _source = 'live'; });
         await bind.mainSetLocalOption(key: _enabledKey, value: enabled ? 'Y' : 'N');
+        await bind.mainSetLocalOption(key: _uploadKey, value: '$upload');
+        await bind.mainSetLocalOption(key: _monthlyKey, value: '$monthly');
+        await bind.mainSetLocalOption(key: _cpuKey, value: '$cpu');
+        await bind.mainSetLocalOption(key: _scheduleKey, value: jsonEncode(_schedule));
         showToast(enabled ? '贡献请求已排队，等待服务端上线回执' : '停止请求已排队，等待摘除回执');
         return;
       }
@@ -305,6 +322,10 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         _revision = body['revision'] is int ? body['revision'] as int : _revision;
       });
       await bind.mainSetLocalOption(key: _enabledKey, value: enabled ? 'Y' : 'N');
+      await bind.mainSetLocalOption(key: _uploadKey, value: '$upload');
+      await bind.mainSetLocalOption(key: _monthlyKey, value: '$monthly');
+      await bind.mainSetLocalOption(key: _cpuKey, value: '$cpu');
+      await bind.mainSetLocalOption(key: _scheduleKey, value: jsonEncode(_schedule));
       await _refresh();
     } catch (e) {
       if (mounted) setState(() { _source = 'unknown'; _effective = 'unknown'; _error = e.toString().replaceFirst('FormatException: ', ''); });

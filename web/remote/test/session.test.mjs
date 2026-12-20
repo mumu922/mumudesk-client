@@ -68,3 +68,76 @@ test('uses the Lux session contract and envelopes WSS signaling', async () => {
   session.close();
 });
 
+test('requests a one-time WSS relay ticket when WebRTC setup fails', async () => {
+  const requests = [];
+  const sockets = [];
+  const states = [];
+  class FakeWebSocket {
+    constructor(url) { this.url = url; this.readyState = 1; this.sent = []; sockets.push(this); }
+    send(value) { this.sent.push(value); }
+    close() { this.readyState = 3; }
+  }
+  const fetchImpl = async (path, options) => {
+    requests.push({ path, body: JSON.parse(options.body) });
+    const data = requests.length === 1
+      ? { session_id: 's1', signal_ticket: 'signal-once', signal_url: 'wss://desk.example/signal' }
+      : { relay_id: 'qclaw-shanghai', relay_ticket: 'relay-once', ws_url: 'wss://desk.example/relay' };
+    return { ok: true, status: 201, text: async () => JSON.stringify(data) };
+  };
+  const session = new WebRemoteSession({
+    deviceId: 'peer-1', fetchImpl, WebSocketImpl: FakeWebSocket,
+    rtcFactory: async () => { throw new Error('no ICE route'); },
+    videoFactory: async () => ({ close() {} }),
+    encodeMessage: (message) => Uint8Array.of(message.value),
+    decodeMessage: () => ({}),
+    onState: ({ state }) => states.push(state),
+  });
+  await session.start({});
+  sockets[0].onopen();
+  await sockets[0].onmessage({ data: JSON.stringify({ type: 'ready', payload: {} }) });
+  assert.equal(requests[1].path, '/api/web/sessions/s1/relay');
+  assert.deepEqual(requests[1].body, {});
+  assert.equal(sockets.length, 2);
+  const firstRelayFrame = JSON.parse(sockets[1].sent[0]);
+  assert.equal(firstRelayFrame.payload.relay_ticket, 'relay-once');
+  assert.equal(session.state, 'signaling', 'relay is not connected before gateway acknowledgement');
+  await sockets[1].onmessage({ data: JSON.stringify({ type: 'ready' }) });
+  assert.equal(session.route, 'relay');
+  assert.equal(session.state, 'connected');
+  session.sendMessage({ value: 7 });
+  assert.deepEqual([...sockets[1].sent[1]], [7]);
+  assert.ok(states.includes('connected'));
+  session.close();
+});
+
+test('does not request a relay outside the gateway allow-list', async () => {
+  let relayRequested = false;
+  const sockets = [];
+  class FakeWebSocket {
+    constructor() { this.readyState = 1; sockets.push(this); }
+    send() {}
+    close() {}
+  }
+  const fetchImpl = async (path) => {
+    if (path.endsWith('/relay')) relayRequested = true;
+    return { ok: true, status: 201, text: async () => JSON.stringify({
+      session_id: 's1', signal_ticket: 'once', signal_url: 'wss://desk.example/signal',
+      allowed_transports: ['webrtc-direct'],
+    }) };
+  };
+  const notices = [];
+  const session = new WebRemoteSession({
+    deviceId: 'peer-1', fetchImpl, WebSocketImpl: FakeWebSocket,
+    rtcFactory: async () => { throw new Error('no ICE route'); },
+    videoFactory: async () => ({ close() {} }),
+    encodeMessage: () => new Uint8Array(), decodeMessage: () => ({}),
+    onNotice: (value) => notices.push(value),
+  });
+  await session.start({});
+  sockets[0].onopen();
+  await sockets[0].onmessage({ data: JSON.stringify({ type: 'ready' }) });
+  assert.equal(relayRequested, false);
+  assert.equal(session.state, 'failed');
+  assert.match(notices.at(-1), /WSS 中继启动失败/);
+});
+

@@ -12,6 +12,11 @@ This file records commands actually run on the local Windows host. It is compone
 
 ## Rust
 
+The no-default-features check and the two directory tests were rerun on the
+same Windows host at 2026-12-20 01:16 UTC with `VCPKG_ROOT` set to the pinned
+local vcpkg installation. Both completed successfully with the existing
+warning set.
+
 ```text
 cargo check --lib --no-default-features
 exit 0
@@ -43,7 +48,7 @@ The Flutter check is therefore not a complete Windows/Flutter build and no packa
 
 ```text
 node --test web/remote/test/*.mjs
-15 passed, 0 failed
+17 passed, 0 failed
 
 python -m unittest discover -s web/backend/tests -q
 17 passed, 0 failed

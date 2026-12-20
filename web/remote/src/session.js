@@ -1,7 +1,9 @@
 /* Web remote session orchestration.
  * The gateway contract is deliberately narrow: the browser asks for a one-time
- * ticket, then uses WSS only for signaling. Device passwords never leave the
- * browser and are cleared by the caller after the ticket exchange.
+ * ticket, then uses WSS for signaling and, when direct WebRTC is unavailable,
+ * for a separately authorized encrypted byte-stream relay. Device passwords
+ * never leave the browser and are cleared by the caller after the ticket
+ * exchange.
  *
  * This module does not invent a protocol when the gateway is unavailable. The
  * message codec is injected by the deployment that owns the protobuf bundle.
@@ -13,7 +15,7 @@ import { attachInput } from './input.js';
 const DEFAULT_TICKET_PATH = '/api/web/sessions';
 const TICKET_TIMEOUT_MS = 15000;
 
-async function jsonFetch(path, body, { fetchImpl = globalThis.fetch, token = '', timeout = TICKET_TIMEOUT_MS } = {}) {
+async function jsonFetch(path, body, { fetchImpl = globalThis.fetch, token = '', timeout = TICKET_TIMEOUT_MS, requireSession = true } = {}) {
   if (typeof fetchImpl !== 'function') throw new Error('浏览器不支持 fetch');
   if (Object.prototype.hasOwnProperty.call(body || {}, 'password')) throw new Error('禁止向网关发送明文设备密码');
   const controller = new AbortController();
@@ -26,17 +28,96 @@ async function jsonFetch(path, body, { fetchImpl = globalThis.fetch, token = '',
     let data;
     try { data = text ? JSON.parse(text) : {}; } catch (_) { data = { error: text }; }
     if (!response.ok) throw new Error(data?.error || `票据请求失败（HTTP ${response.status}）`);
-    const ticket = data.signal_ticket || data.ticket;
+    const ticket = data.signal_ticket || data.relay_ticket || data.ticket;
     const sessionId = data.session_id || data.id || '';
     const signalUrl = data.signal_url || data.ws_url || '';
-    if (!ticket || (!signalUrl && !sessionId)) throw new Error('网关未返回一次性票据或会话 ID');
+    if (!ticket || (requireSession && !signalUrl && !sessionId)) throw new Error('网关未返回一次性票据或会话 ID');
     // Keep aliases for the old isolated gateway while making the Lux contract
     // explicit to callers. The ticket is sent in the first WSS frame, never URL.
-    return { ...data, signal_ticket: ticket, ticket, session_id: sessionId, signal_url: signalUrl };
+    return {
+      ...data,
+      signal_ticket: data.signal_ticket || ticket,
+      relay_ticket: data.relay_ticket || '',
+      ticket,
+      session_id: sessionId,
+      signal_url: signalUrl,
+    };
   } catch (error) {
     if (error?.name === 'AbortError') throw new Error('票据请求超时');
     throw error;
   } finally { clearTimeout(timer); }
+}
+
+function asBytes(value) {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  return null;
+}
+
+function fromBase64(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    if (typeof atob === 'function') {
+      const raw = atob(value);
+      const out = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+      return out;
+    }
+    return Uint8Array.from(Buffer.from(value, 'base64'));
+  } catch (_) { return null; }
+}
+
+class WebSocketRelayTransport {
+  constructor({ ws, onSocketOpen = () => {}, onReady = () => {}, onFrame = () => {}, onError = () => {}, onClose = () => {} } = {}) {
+    this.ws = ws;
+    this.onSocketOpen = onSocketOpen;
+    this.onReady = onReady;
+    this.onFrame = onFrame;
+    this.onError = onError;
+    this.onClose = onClose;
+    this.closed = false;
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => this.onSocketOpen();
+    ws.onerror = (event) => this.onError(event instanceof Error ? event : Error('WSS 中继连接失败'));
+    ws.onclose = () => { if (!this.closed) this.onClose(); };
+    ws.onmessage = (event) => this._message(event.data);
+  }
+
+  async _message(raw) {
+    try {
+      if (typeof raw === 'string') {
+        const message = JSON.parse(raw);
+        if (message.type === 'error') throw Error(message.message || 'WSS 中继被拒绝');
+        if (message.type === 'ready' || message.type === 'opened') { this.onReady(); return; }
+        if (message.type === 'data' || message.type === 'frame') {
+          const bytes = fromBase64(message.data || message.payload);
+          if (!bytes) throw Error('WSS 中继数据格式错误');
+          this.onFrame(bytes);
+        }
+        return;
+      }
+      if (typeof Blob !== 'undefined' && raw instanceof Blob) raw = await raw.arrayBuffer();
+      const bytes = asBytes(raw);
+      if (!bytes) throw Error('WSS 中继只接受二进制帧');
+      this.onFrame(bytes);
+    } catch (error) { this.onError(error); }
+  }
+
+  send(value) {
+    if (this.closed || this.ws.readyState !== undefined && this.ws.readyState !== 1) throw Error('WSS 中继未连接');
+    const bytes = asBytes(value);
+    if (!bytes) throw TypeError('WSS 中继需要二进制消息');
+    this.ws.send(bytes);
+  }
+
+  buffered() { return Number(this.ws.bufferedAmount) || 0; }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    try { this.ws.close(); } catch (_) {}
+  }
 }
 
 function wsUrl(value) {
@@ -97,6 +178,9 @@ export class WebRemoteSession {
     this._closed = false;
     this._startedAt = 0;
     this._seq = 0;
+    this._ui = null;
+    this._relaySwitching = false;
+    this._relayWs = null;
   }
 
   setState(state, detail = '') { this.state = state; this.onState({ state, detail }); }
@@ -104,6 +188,7 @@ export class WebRemoteSession {
   async start({ canvas, video, surface, keyboard, iceServers, passwordProof } = {}) {
     if (this.state !== 'idle' && this.state !== 'closed') throw new Error('远控会话已启动');
     this._closed = false;
+    this._ui = { canvas, video, surface, keyboard, iceServers };
     this.setState('requesting-ticket');
     const ticketBody = {
       peer_id: this.deviceId,
@@ -153,37 +238,25 @@ export class WebRemoteSession {
       if (message.type === 'route') {
         this.route = message.route === 'relay' ? 'relay' : message.route === 'direct' ? 'direct' : 'unknown';
         this.onStats({ route: this.route, relay: message.relay || null });
+        return;
+      }
+      if (message.type === 'relay_required' || message.type === 'relay') {
+        await this._switchToRelay(ui, message.reason || '网关要求中继');
       }
     } catch (error) { this.fail(error?.message || String(error)); }
   }
 
-  async openTransport(signal, { canvas, video, surface, keyboard, iceServers }) {
-    if (this.transport) return;
-    const sendSignal = (type, payload) => this.sendSignal(type, payload);
-    const selectedIceServers = Array.isArray(iceServers) ? iceServers : (this.ticket?.ice_servers || []);
-    const rtc = await this.rtcFactory({
-      iceServers: selectedIceServers,
-      onCandidate: (candidate) => sendSignal('ice_candidate', { candidate }),
-      onFallback: (reason) => this.onNotice(`WebRTC 直连失败，等待 WSS 中转：${reason}`),
-      onRoute: (route) => {
-        this.route = route;
-        this.onStats({ route, relay: this.ticket?.relay || null });
-      },
-      onOpen: () => {
-        this.setState('connected');
-        this._startedAt = performance.now?.() || Date.now();
-      },
-      onFrame: (bytes) => this._message(bytes),
-    });
-    this.transport = rtc;
-    this.video = await this.videoFactory({
-      canvas, video,
-      send: (misc) => this.sendMessage(misc),
-      paint: (stats) => this.onStats({ ...stats, route: this.route }),
-      notice: this.onNotice,
-      fail: (reason) => this.onNotice(`视频解码失败：${reason}`),
-    });
-    if (surface && keyboard) {
+  async _ensureMedia({ canvas, video, surface, keyboard }) {
+    if (!this.video) {
+      this.video = await this.videoFactory({
+        canvas, video,
+        send: (misc) => this.sendMessage(misc),
+        paint: (stats) => this.onStats({ ...stats, route: this.route }),
+        notice: this.onNotice,
+        fail: (reason) => this.onNotice(`视频解码失败：${reason}`),
+      });
+    }
+    if (!this.input && surface && keyboard) {
       this.input = this.inputFactory({
         surface, keyboard,
         send: (message) => this.sendMessage(message),
@@ -191,7 +264,90 @@ export class WebRemoteSession {
         notice: this.onNotice,
       });
     }
-    sendSignal('offer', { sdp: rtc.offer, session_key: rtc.sessionKey });
+  }
+
+  async _requestRelay() {
+    const allowed = this.ticket?.allowed_transports;
+    if (Array.isArray(allowed) && !allowed.some((value) =>
+      ['websocket-relay', 'wss-relay', 'relay'].includes(String(value)))) {
+      throw new Error('网关未允许 WSS 中继');
+    }
+    const path = `/api/web/sessions/${encodeURIComponent(this.ticket.session_id)}/relay`;
+    return jsonFetch(path, {}, {
+      fetchImpl: this.fetchImpl,
+      token: this.token,
+      requireSession: false,
+    });
+  }
+
+  async _openRelay(ui, reason) {
+    const relay = await this._requestRelay();
+    const signal = relay.relay_url || relay.ws_url ||
+      `/api/web/sessions/${encodeURIComponent(this.ticket.session_id)}/relay`;
+    const ws = new this.WebSocketImpl(wsUrl(signal));
+    this._relayWs = ws;
+    const transport = new WebSocketRelayTransport({
+      ws,
+      onSocketOpen: () => {
+        ws.send(JSON.stringify({ type: 'open', seq: ++this._seq, payload: { relay_ticket: relay.relay_ticket || relay.ticket } }));
+      },
+      onReady: () => {
+        this.route = 'relay';
+        this.onStats({ route: 'relay', relay: relay.relay_id || null, directory_revision: this.ticket.directory_revision || null });
+        this.setState('connected');
+        this._startedAt = performance.now?.() || Date.now();
+      },
+      onFrame: (bytes) => this._message(bytes),
+      onError: (error) => this.fail(error?.message || String(error)),
+      onClose: () => { if (!this._closed) this.fail('WSS 中继已关闭'); },
+    });
+    this.transport = transport;
+    await this._ensureMedia(ui);
+    // A test double may already be open. The first frame is still the
+    // one-time relay ticket, never a URL query parameter.
+    if (ws.readyState === 1) {
+      ws.send(JSON.stringify({ type: 'open', seq: ++this._seq, payload: { relay_ticket: relay.relay_ticket || relay.ticket } }));
+    }
+    this.onNotice(`WebRTC 直连失败，已申请 WSS 中继${reason ? `：${reason}` : ''}，等待网关确认。`);
+  }
+
+  async _switchToRelay(ui, reason) {
+    if (this._closed || this._relaySwitching || this.route === 'relay') return;
+    this._relaySwitching = true;
+    try {
+      this.transport?.close?.();
+      this.transport = null;
+      await this._openRelay(ui, reason);
+    } catch (error) {
+      this.fail(`WSS 中继启动失败：${error?.message || error}`);
+    } finally { this._relaySwitching = false; }
+  }
+
+  async openTransport(signal, { canvas, video, surface, keyboard, iceServers }) {
+    if (this.transport) return;
+    const sendSignal = (type, payload) => this.sendSignal(type, payload);
+    const selectedIceServers = Array.isArray(iceServers) ? iceServers : (this.ticket?.ice_servers || []);
+    try {
+      const rtc = await this.rtcFactory({
+        iceServers: selectedIceServers,
+        onCandidate: (candidate) => sendSignal('ice_candidate', { candidate }),
+        onFallback: (reason) => { void this._switchToRelay({ canvas, video, surface, keyboard }, reason); },
+        onRoute: (route) => {
+          this.route = route;
+          this.onStats({ route, relay: this.ticket?.relay || null, directory_revision: this.ticket?.directory_revision || null });
+        },
+        onOpen: () => {
+          this.setState('connected');
+          this._startedAt = performance.now?.() || Date.now();
+        },
+        onFrame: (bytes) => this._message(bytes),
+      });
+      this.transport = rtc;
+      await this._ensureMedia({ canvas, video, surface, keyboard });
+      sendSignal('offer', { sdp: rtc.offer, session_key: rtc.sessionKey });
+    } catch (error) {
+      await this._switchToRelay({ canvas, video, surface, keyboard }, error?.message || 'WebRTC 不可用');
+    }
   }
 
   sendSignal(type, payload) {
