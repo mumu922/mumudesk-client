@@ -41,6 +41,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
   int? _todayPoints;
   int? _monthPoints;
   int? _activeUsers;
+  double? _probeRttMs;
+  double? _probeKbps;
+  String? _probeScope;
   DateTime? _lastHeartbeat;
   int _heartbeatSequence = 0;
   Timer? _statusTimer;
@@ -116,6 +119,15 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
     }
   }
 
+  void _readProbe(dynamic value) {
+    if (value is! Map) return;
+    final rtt = value['rtt_ms'];
+    final kbps = value['measured_kbps'];
+    _probeRttMs = rtt is num ? rtt.toDouble() : null;
+    _probeKbps = kbps is num ? kbps.toDouble() : null;
+    _probeScope = value['probe_scope'] is String ? value['probe_scope'] as String : null;
+  }
+
   Future<Uri> _server() async {
     final server = Uri.parse(await bind.mainGetApiServer());
     if (server.scheme != 'https' &&
@@ -159,6 +171,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         _todayPoints = body['today_points'] is int ? body['today_points'] as int : null;
         _monthPoints = body['month_points'] is int ? body['month_points'] as int : null;
         _activeUsers = body['active_users'] is int ? body['active_users'] as int : null;
+        _readProbe(body['probe'] ?? body['last_probe']);
         if (body['endpoint'] is String) _endpoint.text = body['endpoint'] as String;
         if (body['public_key'] is String) _publicKey.text = body['public_key'] as String;
         if (body['region'] is String) _region.text = body['region'] as String;
@@ -431,6 +444,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
             : 'live';
         _effective = body?['effective']?.toString() ?? body?['status']?.toString() ?? _effective;
         _revision = body?['revision'] is int ? body!['revision'] as int : _revision;
+        _readProbe(body['probe'] ?? body['last_probe']);
       });
       showToast('自测回执已收到，只有目录发布后才会显示在线');
     } catch (e) {
@@ -544,6 +558,15 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
           Text('本月积分：${_number(_monthPoints, '分')}', style: muMuText(fontSize: 12)),
           Text('当前使用人数：${_activeUsers?.toString() ?? '未知'}', style: muMuText(fontSize: 12)),
         ]),
+        const SizedBox(height: 6),
+        Text(
+          _probeScope == null
+              ? '最近自测：未知'
+              : '最近自测：${_probeRttMs?.toStringAsFixed(2) ?? '未知'} ms · '
+                  '${_probeKbps?.toStringAsFixed(2) ?? '未知'} kbps · '
+                  '范围 ${_probeScope == 'real' ? '真实节点' : _probeScope == 'loopback' ? '本机回环' : _probeScope}',
+          style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted),
+        ),
         const Divider(height: 22, color: MuMuPalette.border),
         _limitRow('上行带宽上限（Mbps，0=服务端上限）', _upload),
         _limitRow('每月流量上限（字节，0=服务端上限）', _monthly),
