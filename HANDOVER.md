@@ -1,6 +1,6 @@
 # 沐木远控交接
 
-更新于 2026-12-20 20:23 UTC。代码提交为 `fc19b75b2`，本文档随后单独提交。生产部署由 Lux 执行，本轮没有修改生产服务器、生产中转或生产静态目录。没有发布正式包、发送真实邮件、使用 GitHub Actions 做功能验收或复测会话 652。录像跳过，HDR 只保留预览能力。
+更新于 2026-12-20 20:26 UTC。代码提交为 `4fbc2a09e`（包含 `fc19b75b2`），本文档随后单独提交。生产部署由 Lux 执行，本轮没有修改生产服务器、生产中转或生产静态目录。没有发布正式包、发送真实邮件、使用 GitHub Actions 做功能验收或复测会话 652。录像跳过，HDR 只保留预览能力。
 
 ## 验收口径
 
@@ -36,7 +36,7 @@
 | 生产控制台静态树 | **未通过（生产部署范围）**。生产资源仍是 Lux 上一版静态树，尚未包含本轮控制台样式、指标卡、空组修复和新增页面。根因是本轮源码未由 Lux 部署。下一步部署本轮静态导出后回读全部资源哈希、CSP 和路由。 |
 | 生产 Web 首帧、键鼠、剪贴板 | **未通过（生产真实会话范围）**。生产账号仍只取得 WSS 101/ready，没有回读包含 `web_invitation` 的 Windows 心跳响应，因此没有真实浏览器首帧、键鼠或剪贴板截图。根因是生产后端尚未向已登录被控端下发一次性邀请，客户端入口已在 `fc19b75b2` 接好。下一步由 Lux 让心跳在有待接入会话时返回契约字段，并提供 hbbs 来源地址证明、relay ticket 和 selected_sid 后再验收。 |
 | Windows 被控网关代理 | **未通过（生产真实会话范围）**。本机代码接入与安全校验专项已通过，`web_agent::accept` 可由受保护 IPC 触发，身份、普通授权、WebRTC/WSS 加密和设备策略校验均有测试。生产真实会话仍未通过，因为生产尚未下发邀请。 |
-| 生产贡献节点与积分 | **未通过（生产接口状态范围）**。真实 GET 返回 `enabled=false,status=stopped`，heartbeat 返回 409“贡献节点未启用”。缺真实自有 endpoint/public_key、heartbeat 200、A/B/C 数据面和积分流水。 |
+| 生产贡献节点与积分 | **未通过（生产接口状态范围）**。真实 GET 返回 `enabled=false,status=stopped`，heartbeat 返回 409“贡献节点未启用”。客户端现在会从本机 `video_conn_count` 读取真实 active_count，缺真实自有 endpoint/public_key、heartbeat 200、A/B/C 数据面和积分流水。 |
 | 生产邀请码奖励与邀请树 | **未通过（生产回执范围）**。页面已接个人邀请码、复制、重置和管理员生成/停用/删除。缺真实延迟奖励、分成流水、邀请树和整线封禁正式接口。 |
 | 地址簿密码网页编辑 | **未通过（网页能力范围）**。网页已支持 ID、备注、分组、删除和远控入口。密码继续由 Windows 加密密码库处理，网页不接收或明文保存设备密码。要实现网页编辑，需要 Lux 提供浏览器端加密密钥与设备客户端互认契约，当前不能伪造完成。 |
 | 管理员生产设备冻结/封禁 | **未通过（真实被控设备范围）**。生产 ban/unban 回执已验证，但测试 ID 未绑定在线被控端，缺真实注册被拒或连接被拒截图。 |
@@ -61,10 +61,11 @@
 - `web/backend/tests/test_api.py` 增加 UUID 去重回归。
 - `src/server.rs`、`src/rendezvous_mediator.rs`、`src/ipc.rs`、`src/flutter_ffi.rs` 接入受保护的 Web 被控端邀请交接，使用同一 host server，不写入长期令牌或设备密码。
 - `flutter/lib/utils/mumudesk_account_reporter.dart` 从 HTTPS Bearer 心跳读取可选 `web_invitation`，按 session 去重后交给服务进程；`flutter/test/mumudesk_account_reporter_test.dart` 覆盖一次性投递。
+- `flutter/lib/desktop/mumudesk/mumudesk_settings.dart` 将贡献心跳的 `active_count` 接到 Rust `video_conn_count`，读取失败时不发送数字；`flutter/test/mumudesk_contributor_test.dart` 3/3 通过。
 
 ## 依赖与构建
 
-Dependabot 最近回执仍为 39 fixed、open 0，未使用 dismiss/ignore。Windows Debug 构建已有历史证据，本轮新增入口已通过 Windows Rust 目标测试编译，但尚未重新做完整 Flutter Windows 构建，正式包未做。既有 Rust warning 不写成清零。
+Dependabot 最近回执仍为 39 fixed、open 0，未使用 dismiss/ignore。Windows Debug 构建已有历史证据，本轮新增入口和贡献回调已通过 Windows Rust/Flutter 针对性测试，但尚未重新做完整 Flutter Windows 构建，正式包未做。既有 Rust warning 不写成清零。
 
 ## 给 Lux 的动作
 
