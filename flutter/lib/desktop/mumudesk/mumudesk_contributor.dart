@@ -506,9 +506,9 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         _limitRow('上行带宽上限（Mbps，0=服务端上限）', _upload),
         _limitRow('每月流量上限（字节，0=服务端上限）', _monthly),
         _limitRow('CPU 上限（百分比，0=服务端上限）', _cpu),
-        _textRow('节点 endpoint', _endpoint, '开启贡献时由服务端确认可达地址'),
-        _textRow('节点公钥', _publicKey, '只提交设备公钥，不提交私钥'),
-        _textRow('地区', _region, '用于目录展示和选路'),
+        _textRow('节点 endpoint', _endpoint, '由服务端确认可达地址，用户不能自填中转节点'),
+        _textRow('节点公钥', _publicKey, '只显示服务端登记的设备公钥，不提交私钥'),
+        _textRow('地区', _region, '由服务端登记，用于目录展示和选路'),
         _scheduleRow(),
         const SizedBox(height: 8),
         Wrap(spacing: 8, children: [
@@ -541,7 +541,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
             Text(label, style: muMuText(fontSize: 12.5)),
             Text(hint, style: muMuText(fontSize: 10.5, color: MuMuPalette.inkMuted)),
           ])),
-          SizedBox(width: 250, child: TextField(controller: controller, enabled: _canEdit, decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()))),
+          SizedBox(width: 250, child: TextField(controller: controller, enabled: _canEdit, readOnly: true, decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()))),
         ]),
       );
 
