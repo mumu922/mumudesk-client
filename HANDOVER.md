@@ -1,6 +1,6 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 11:42 UTC。最新提交 `62db621598c41811960f87e976831d9eae21e66f` 已推送 `origin/main`，当前文档与新增 Windows 直编工作流尚未推送。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。
+更新于 2026-12-20 12:12 UTC。最新提交 `df8db42ba13e70ad5dfa7bc339e05f9726f1669f` 已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。
 
 ### Lux 生产部署状态同步（用户提供，未由本机独立回读）
 
@@ -19,8 +19,9 @@
 - 通过已登录的生产账号 `caseyzj@qq.com` 真实读取 `GET /api/admin/devices`。返回 200，在线设备 `mumu922` 的 `hbbs_enforced=true`、`hbbs_registered=true`，并回传真实来源 IPv6、CPU、内存和改名事件。该列表是生产管理员 API 证据，不是本地模拟。
 - 按 Lux 纠正的路径对未绑定测试 ID `MuMuca940740f225` 调用 `POST /api/admin/devices/{id}/ban`，返回 200，`status=banned`、`hbbs_enforced=true`，响应说明已同步自定义 hbbs 封禁名单。随后调用 `/unban` 返回 200，`status=normal`、`hbbs_enforced=true`。最后 `POST /api/devices/status` 回读 200，状态为 `normal`。这是生产 API 的 ban→unban 真回执，测试 ID 未绑定设备，因此没有把它写成“被控端注册被拒”的截图证据。
 - 真实读取 `GET /api/contributor/me` 返回 200，`source=production`、`enabled=false`、`status=stopped`。按客户端契约发送一次真实 `POST /api/contributor/heartbeat`（`active_count=0`）返回 409 `贡献节点未启用`，所以没有把心跳写成在线或积分通过。
-- 真实 `POST /api/web/sessions` 以当前登录账号和在线设备 ID `mumu922` 返回 201 一次性 `session_id`/`signal_ticket`，未携带设备密码。用该票据连接约定的 `/api/web/sessions/{id}/signal` 返回 HTTP 404，未取得 WSS 信令或首帧。直接打开生产 `https://desk.521015.xyz/remote/` 会重定向到 `/` 设备列表，说明生产前端没有接上仓库中的 `/remote/` 静态入口。仓库本地 `web/backend/app.py` 已有 `/remote/` 特殊静态路由，需 Lux 将包含 `web/remote` 的前端/路由部署到生产后再取真实浏览器首帧、键鼠和剪贴板证据。
+- 真实 `POST /api/web/sessions` 以当前登录账号和在线设备 ID `mumu922` 返回 201 一次性 `session_id`/`signal_ticket`，未携带设备密码。用该票据连接约定的 `/api/web/sessions/{id}/signal` 返回 HTTP 404，未取得 WSS 信令或首帧。2026-12-20 12:07 UTC 再次读取生产 `https://desk.521015.xyz/remote/` 得到账号控制台首页 200，而 `/remote/index.html`、`/remote/remote.css`、`/remote/src/page.js` 均 404，说明生产仍未部署仓库中的 `/remote` 静态树，不能把 SPA 回退首页写成远控页面已接通。仓库已在 `df8db42ba` 前一提交 `6513787f8` 增加 `MUMUDESK_REMOTE_DIR`/`--remote-dir`、本地 `/remote` 静态回归和部署自检命令，需 Lux 用该提交部署远控静态目录与网关后再取真实浏览器首帧、键鼠和剪贴板证据。
 - GitHub Actions 编译工作流 `50620902948` 已真实执行到桥生成阶段后失败。根因是工作流用 Rust minimal profile 安装，未包含 `rustfmt.exe`，日志为 `rustfmt.exe is not installed for toolchain 1.89.0-x86_64-pc-windows-msvc`，因此没有进入 Rust DLL 或 Flutter Windows 编译。已在提交 `688bf969d` 的工作流补装 rustfmt，待重跑。该工作流只安装官方 Flutter/Rust、生成桥、编译 Rust Windows DLL 和 `flutter build windows --debug`，不做功能回环、不连接生产、不发布。完成前不把当前提交写成 Flutter/Windows 编译通过。
+- 直编重跑 `50621857277` 已越过桥生成，但 Rust 编译在 `libs/scrap/build.rs` 以 `Couldn't find VCPKG_ROOT` 失败，未进入 Flutter Windows 编译。`df8db42ba` 已为无外部 action 的直编工作流加入固定 vcpkg commit `9e593bb18ea69cc5095e012465dcd675a822ed0d` 的 bootstrap、manifest 安装和 `VCPKG_ROOT`/`VCPKG_DEFAULT_TRIPLET` 环境，新的直编 `50623497385` 正在运行。完成前不把当前提交写成 Flutter/Windows 编译通过。
 
 ### 2026-12-20 11:06 UTC 本机复核
 
@@ -55,8 +56,8 @@
 | 1A 目录更新与实际路线 | 未通过 | 带 ETag 的条件请求实得 200，每次签发时间、签名和 ETag 均改变。未取得 304，未实测加机后 300 秒自动出现和切入指定节点。需 Lux 配可变测试目录和两台真机 |
 | 1B 分组 | 已真实通过（本地仓库后端、Chrome、两次独立登录） | 测试 A 空读 v0，B 抢先写 v4，A 过时写 HTTP 409，保留草稿并确认重试，B 回读 v5 仍含两方分组与原设备。公网无令牌只读 401。生产双机同步未验 |
 | 1C 设备管理 | 已真实通过（生产管理员 API ban→unban 回执范围） | 已登录生产账号对未绑定测试 ID `MuMuca940740f225` 调用 `/ban` 和 `/unban`，两次均 HTTP 200，分别返回 `status=banned/normal` 与 `hbbs_enforced=true`；`/api/devices/status` 回读为 `normal`。在线设备列表也真实回读 `hbbs_enforced=true`。测试 ID 未绑定设备，未取得“被控端注册被拒”截图，因此不扩展为完整冻结拒绝验收 |
-| 自动验证与依赖 A | 已真实通过（本机 Rust/目录/Web/后端专项） | 本机 Rust 1.89 + LLVM 23.1.7 + 隔离 vcpkg 下 `cargo build --locked --offline --lib --features flutter,hwcodec,vram` 成功，15 条既有警告；目录原生测试 3/3，Web 后端 20 项，Web 组件 39/39。当前提交的 Flutter/Dart Windows 直编尚未取得证据，旧批次的 Flutter 组件构建不能替代它。GitHub Actions #36（run `50620022992`，commit `62db621598c41811960f87e976831d9eae21e66f`）在启动阶段被仓库策略拒绝，未执行任何编译步骤。新增的无外部 action 直编工作流待推送后重跑。GitHub REST 授权回读在最终提交 `ab1a4398c675fca15c83ac2479bd9a1e72820b21` 后于 2026-12-20 10:10:38Z 再次返回 39 条总计、39 fixed、open=0，未使用 dismiss/ignore。无真人桌面、真实中转或系统输入。glib 0.18.5 的 GTK3 约束仍是上游卡点，逐条路径见依赖文档 |
-| 2 Web 远控 | 未通过（生产票据创建范围，前端路由/WSS/首帧缺失） | 生产账号真实 `POST /api/web/sessions` 返回 201 一次性票据，但约定 signal WSS 路径返回 404，`/remote/` 重定向到设备列表。没有真实浏览器首帧、Windows 被控代理、键鼠或剪贴板截图。仓库本地路由存在，需 Lux 部署后继续，不把票据创建写成 Web 远控通过 |
+| 自动验证与依赖 A | 已真实通过（本机 Rust/目录/Web/后端专项） | 本机 Rust 1.89 + LLVM 23.1.7 + 隔离 vcpkg 下 `cargo build --locked --offline --lib --features flutter,hwcodec,vram` 成功，15 条既有警告；目录原生测试 3/3，Web 后端 20 项，Web 组件 39/39。当前提交的 Flutter/Dart Windows 直编尚未取得证据，旧批次的 Flutter 组件构建不能替代它。直编 `50621857277` 已定位为 `VCPKG_ROOT` 缺失，`df8db42ba` 已加入固定 vcpkg 安装，`50623497385` 正在运行。GitHub REST 授权回读在最终依赖提交后返回 39 条总计、39 fixed、open=0，未使用 dismiss/ignore。无真人桌面、真实中转或系统输入。glib 0.18.5 的 GTK3 约束仍是上游卡点，逐条路径见依赖文档 |
+| 2 Web 远控 | 未通过（生产票据创建范围，静态路由/WSS/首帧缺失） | 生产账号真实 `POST /api/web/sessions` 返回 201 一次性票据，但约定 signal WSS 路径返回 404。生产 `/remote/` 当前返回账号控制台首页 200，`/remote/src/page.js` 返回 404，未接上远控静态树。没有真实浏览器首帧、Windows 被控代理、键鼠或剪贴板截图。仓库已补 `--remote-dir` 显式部署入口，需 Lux 部署后继续，不把票据创建或 SPA 回退首页写成 Web 远控通过 |
 | 3 贡献节点与积分 | 未通过（生产状态读取与未启用心跳回执范围） | 生产 `GET /api/contributor/me` 返回 `source=production`、`enabled=false`、`status=stopped`；真实 heartbeat 返回 409 `贡献节点未启用`。没有 production online 节点、usage 对账、积分流水或 A/B/C 真机证据 |
 | 4 邀请码 | 未通过（客户端契约接入、本地页面专项） | Windows 账号页新增紫猫邀请码卡，读取 `/api/account/invite`，支持服务端回执的复制、分享链接和确认后 `POST /api/account/invite/reset`，显示使用时长/600 秒奖励进度。失败显示未知，不在客户端生成奖励。本地后端现有 `/api/account/invite` 与 reset 回归，奖励字段仍明确为未知。没有 Lux 回执、延迟奖励到账或真机截图，不能写成真实可用 |
 | 5 管理员页面 | 未通过（客户端 API 对接、本地回执门禁专项） | 新增总览 `/api/admin/overview`、告警 `/api/admin/alerts`、规则 GET/PUT（要求 `rule_version` 递增）和积分账本 `/api/admin/points/ledger` 标签，用户、设备、目录和邀请码页面保留。用户列表增加服务端确认的积分调账入口，未返回 `ledger_id`、余额或积分字段时不提示成功。所有页面只显示服务端回执，接口缺失显示错误。旧隔离回归中的冻结/封禁曾返回 `hbbs_enforced:false`，仅代表旧本地夹具。Lux 已报告生产定制 hbbs 返回 `hbbs_enforced=true`，但本机尚未使用生产管理员账号取真实回执或被拒截图 |
