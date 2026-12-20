@@ -46,7 +46,7 @@
 - web/remote/src/page.js 使用 mountRemote()，独立页面和账号控制台的 /remote 路由共用。未登录只跳登录页并保留设备 ID，不把密码放 URL。只有真实视频绘制后才显示“已连接”和首帧 FPS。授权、撤权、关闭和 20 秒首帧超时均有明确状态。
 - 文件窗口使用独立第二张 file-transfer 会话，按 Windows 端协议等待第二次普通“接受”，不复用桌面会话的 FileAction。
 - peer.js 已修复空密码错误摘要，并在多 Windows 会话时回传当前 selected_sid。设备签名、目标 ID、DTLS 指纹、中继 kx_version 和端到端挑战均严格校验。
-- web/tools/export_frontend.py 可导出 35 个静态文件、许可证和 SHA256SUMS。示例命令：python -B web/tools/export_frontend.py C:\path\new-output。该导出目录只交 Lux 部署，不包含测试、私密配置或生产令牌。
+- web/tools/export_frontend.py 可导出 35 个静态文件、许可证和 SHA256SUMS。示例命令：python -B web/tools/export_frontend.py C:\\path\\new-output。该导出目录只交 Lux 部署，不包含测试、私密配置或生产令牌。本轮导出回读目录为 C:\\Users\\Administrator\\Downloads\\MuMuDesk-20261220-local\\web-export-final-20261220233944，HTTP 静态资源和登录跳转已检查。
 
 ## Dependabot 与构建
 
