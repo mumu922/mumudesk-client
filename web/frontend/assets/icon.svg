@@ -1,8 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="#0f766e"/>
-  <path d="M48 103 55 47 96 76Q128 65 160 76L201 47 208 103Q221 127 208 165Q189 208 128 213Q67 208 48 165Q35 127 48 103Z" fill="#f0fdfa"/>
-  <path d="m61 65 5 37 21-17zm134 0-26 20 21 17z" fill="#5eead4"/>
-  <circle cx="96" cy="111" r="7" fill="#0f766e"/>
-  <circle cx="160" cy="111" r="7" fill="#0f766e"/>
-  <path d="M128 122v70M91 143h74m-37 0-36 36m36-36 36 36" fill="none" stroke="#0f766e" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4a327f"/><stop offset="1" stop-color="#c368a6"/></linearGradient></defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <path d="M48 103 55 47 96 76Q128 65 160 76L201 47 208 103Q221 127 208 165Q189 208 128 213Q67 208 48 165Q35 127 48 103Z" fill="#fff9ff"/>
+  <path d="m61 65 5 37 21-17zm134 0-26 20 21 17z" fill="#ffb4d6"/>
+  <circle cx="96" cy="111" r="7" fill="#4a327f"/><circle cx="160" cy="111" r="7" fill="#4a327f"/>
+  <path d="M112 141q16 13 32 0M128 122v19" fill="none" stroke="#4a327f" stroke-width="10" stroke-linecap="round"/>
+  <path d="M73 141 42 134m31 18-28 10m140-21 31-7m-31 25 28 10" fill="none" stroke="#ffb4d6" stroke-width="7" stroke-linecap="round"/>
 </svg>

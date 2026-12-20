@@ -311,7 +311,7 @@ function connectionGuideModal({ iconName = 'monitor', title, subtitle, id, rows 
         h('div', { class: 'detail-id-value' }, formatId(id)),
         h('div', { class: 'detail-id-actions' },
           h('button', { class: 'btn btn-primary', type: 'button', onclick: () => copyText(id, '已复制设备 ID') }, icon('copy', 15), '复制设备 ID'),
-          h('a', { class: 'btn btn-outline', href: `/remote/?device_id=${encodeURIComponent(String(id))}` }, icon('monitor', 15), '浏览器远控'),
+          h('a', { class: 'btn btn-outline', href: `/remote/?device=${encodeURIComponent(String(id))}` }, icon('monitor', 15), '浏览器远控'),
         ),
       ),
       rows.length
@@ -368,8 +368,9 @@ function navigate(path, { replace = false } = {}) {
 // Only the local remote desktop and its device ID may survive a login redirect.
 function remoteTarget(path) {
   if (!/^\/remote\/?(?:\?|$)/.test(path)) return '';
-  const id = new URL(path, location.origin).searchParams.get('device_id')?.trim();
-  return id ? '/remote/?device_id=' + encodeURIComponent(id) : '/remote/';
+  const params = new URL(path, location.origin).searchParams;
+  const id = (params.get('device') || params.get('device_id') || '').trim();
+  return id ? '/remote/?device=' + encodeURIComponent(id) : '/remote/';
 }
 
 function loginTarget() {
@@ -905,6 +906,8 @@ function buildSidebar(shell) {
     { path: '/remote/', label: '远程桌面', icon: 'monitor', external: true, active: false },
     { path: '/connections', label: '连接记录', icon: 'clock', active: current === '/connections' },
     { path: '/ab', label: '地址簿', icon: 'book', active: current === '/ab' },
+    { path: '/contributor', label: '贡献节点', icon: 'globe', active: current === '/contributor' },
+    { path: '/points', label: '积分中心', icon: 'stars', active: current === '/points' },
     { path: '/relays', label: '共享中转', icon: 'globe', active: current === '/relays' },
     { path: '/account', label: '账户', icon: 'user', active: current === '/account' },
   ];
@@ -1085,8 +1088,22 @@ function reportStatus(dev) {
 function deviceCard(dev) {
   const name = dev.hostname || '未命名设备';
   const meta = [dev.os, dev.version ? `v${dev.version}` : ''].filter(Boolean).join(' · ') || '沐木远控设备';
+  const online = dev.online === true;
+  const remoteButton = h('a', {
+    class: `btn btn-primary btn-xs device-remote ${online ? '' : 'is-disabled'}`,
+    href: online ? `/remote/?device=${encodeURIComponent(String(dev.id || ''))}` : undefined,
+    'aria-disabled': String(!online),
+    title: online ? '打开浏览器远控' : '设备离线，无法发起 Web 远控',
+    onclick: (e) => {
+      e.stopPropagation();
+      if (!online) {
+        e.preventDefault();
+        toast('设备当前离线，请先启动沐木远控客户端', 'info');
+      }
+    },
+  }, icon('monitor', 13), online ? '远控' : '离线');
   return h('article', {
-    class: `device-card ${dev.online ? 'is-online' : ''}`,
+    class: `device-card ${online ? 'is-online' : ''}`,
     tabindex: '0',
     role: 'button',
     'aria-label': `查看设备 ${name} 详情`,
@@ -1104,8 +1121,8 @@ function deviceCard(dev) {
         h('h3', { class: 'device-name' }, name),
         h('div', { class: 'device-meta' }, meta),
       ),
-      h('span', { class: `status-pill ${dev.online ? 'online' : ''}` },
-        h('span', { class: `dot ${dev.online ? 'online' : ''}` }),
+      h('span', { class: `status-pill ${online ? 'online' : ''}` },
+        h('span', { class: `dot ${online ? 'online' : ''}` }),
         reportStatus(dev),
       ),
     ),
@@ -1127,6 +1144,7 @@ function deviceCard(dev) {
       icon('clock', 13),
       h('span', {}, `最后上报：${relTime(dev.last_seen)}`),
       h('span', { class: 'foot-spacer' }),
+      remoteButton,
       icon('chevronRight', 14),
     ),
   );
@@ -1469,6 +1487,12 @@ async function renderAddressBook(root) {
           h('div', { class: 'peer-sub' }, '地址簿设备'),
         ),
         h('div', { class: 'peer-actions' },
+          h('a', {
+            class: 'btn btn-primary btn-xs',
+            href: `/remote/?device=${encodeURIComponent(id)}`,
+            onclick: (e) => e.stopPropagation(),
+          }, icon('monitor', 13), '远控'),
+          h('button', { class: 'icon-btn', type: 'button', title: '编辑备注', 'aria-label': '编辑备注', onclick: (e) => { e.stopPropagation(); editPeer(peer); } }, icon('edit', 15)),
           h('button', {
             class: 'icon-btn',
             type: 'button',
@@ -1613,6 +1637,23 @@ async function renderAddressBook(root) {
     } catch (err) {
       toast(errText(err), 'error');
     }
+  }
+
+  function editPeer(peer) {
+    const aliasInput = h('input', { class: 'input', type: 'text', maxlength: '40', value: peer.alias || '', placeholder: '备注名称（可选）' });
+    const error = h('div', { class: 'alert alert-error', hidden: true });
+    const note = h('div', { class: 'muted-note' }, '设备密码由 Windows 客户端通过加密密码同步接口保存，网页不会接收或明文保存密码。请在客户端地址簿中修改密码。');
+    const save = h('button', { class: 'btn btn-primary', type: 'button' }, '保存备注');
+    const modal = openModal({ icon: 'edit', title: '编辑地址簿设备', subtitle: formatId(peer.id), body: h('div', { class: 'modal-form' }, error,
+      h('div', { class: 'field' }, h('label', { class: 'field-label' }, '备注名称'), aliasInput), note), footer: [h('button', { class: 'btn btn-outline', type: 'button', onclick: () => modal.close() }, '取消'), save] });
+    save.onclick = async () => {
+      const next = cloneJson(ab);
+      next.peers = next.peers.map((item) => String(item.id) === String(peer.id) ? { ...item, alias: aliasInput.value.trim() } : item);
+      save.disabled = true;
+      try { await saveAb(next, '地址簿备注已保存'); modal.close(); }
+      catch (err) { showAlert(error, errText(err)); save.disabled = false; }
+    };
+    setTimeout(() => aliasInput.focus(), 30);
   }
 
   addBtn.addEventListener('click', () => {
@@ -1790,7 +1831,7 @@ async function renderAccount(root) {
     ],
   }));
 
-  /* 我的邀请码 */
+  /* 我的邀请码。只展示服务端返回的个人码，不在浏览器生成或猜测。 */
   const inviteBody = h('div', {}, loadingBlock('正在加载邀请码…'));
   grid.appendChild(sectionCard({
     icon: 'ticket',
@@ -1800,15 +1841,44 @@ async function renderAccount(root) {
     children: inviteBody,
   }));
 
-  api('GET', '/api/account/invite_codes').then((data) => {
+  async function loadPersonalInvite() {
+    const data = await api('GET', '/api/account/invite');
     if (cancelled || !inviteBody.isConnected) return;
-    const codes = (data && data.codes) || [];
-    if (!codes.length) {
-      inviteBody.replaceChildren(h('div', { class: 'muted-note' }, '暂未分配邀请码。如需邀请朋友注册，请联系管理员为你分配。'));
+    if (!data || !data.code) {
+      inviteBody.replaceChildren(
+        h('div', { class: 'muted-note' }, '暂未分配个人邀请码，管理员分配后会自动显示。'),
+      );
       return;
     }
-    inviteBody.replaceChildren(h('div', { class: 'invite-list' }, codes.map(inviteRow)));
-  }).catch((err) => {
+    const link = String(data.link || `${location.origin}/register?invite=${encodeURIComponent(data.code)}`);
+    const copyLink = h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => copyText(link, '邀请链接已复制') }, icon('link', 14), '复制邀请链接');
+    const reset = h('button', { class: 'btn btn-outline btn-sm', type: 'button' }, icon('refresh', 14), '重置邀请码');
+    reset.onclick = async () => {
+      if (!await confirmDialog({ title: '重置个人邀请码', message: '旧邀请码会立即失效，已使用旧码注册的账号不受影响。确定重置吗？', confirmText: '重置邀请码', danger: true })) return;
+      setButtonBusy(reset, true, '重置邀请码', '重置中…', 'refresh');
+      try {
+        const next = await api('POST', '/api/account/invite/reset', { request_id: crypto.randomUUID() });
+        if (!next?.code) throw new Error('服务端未返回新邀请码');
+        toast('个人邀请码已重置');
+        await loadPersonalInvite();
+      } catch (err) {
+        toast(errText(err), 'error');
+      } finally {
+        setButtonBusy(reset, false, '重置邀请码', undefined, 'refresh');
+      }
+    };
+    inviteBody.replaceChildren(
+      h('div', { class: 'invite-item invite-personal' },
+        h('div', { class: 'invite-personal-code' }, h('span', { class: 'invite-code' }, data.code), h('button', { class: 'icon-btn', type: 'button', title: '复制邀请码', onclick: () => copyText(data.code, '已复制邀请码') }, icon('copy', 14))),
+        h('div', { class: 'invite-meta' },
+          h('span', { class: 'invite-note' }, `已邀请 ${Number(data.invited_count || 0)} 人`),
+          data.max_uses != null ? h('span', { class: 'invite-note' }, `剩余 ${Math.max(0, Number(data.max_uses) - Number(data.invited_count || 0))} 次`) : null,
+        ),
+        h('div', { class: 'form-actions' }, copyLink, reset),
+      ),
+    );
+  }
+  loadPersonalInvite().catch((err) => {
     if (cancelled || !inviteBody.isConnected) return;
     inviteBody.replaceChildren(h('div', { class: 'alert alert-error', style: { marginBottom: '0' } }, icon('alert', 16), h('span', {}, errText(err))));
   });
@@ -1821,7 +1891,7 @@ async function renderAdmin(root) {
   const { content } = buildShell(root);
   content.appendChild(pageHead('管理后台', '管理用户、设备、中转目录与邀请码。'));
 
-  const state = { active: 'overview', users: [], userSearch: '', deviceSearch: '' };
+  const state = { active: 'users', users: [], userSearch: '', deviceSearch: '' };
   const tabBar = h('div', { class: 'tabs' });
   const pane = h('div', { class: 'tab-pane' });
   content.append(tabBar, pane);
@@ -1836,6 +1906,7 @@ async function renderAdmin(root) {
     { key: 'devices', label: '设备总览', icon: 'monitor' },
     { key: 'directory', label: '中转目录', icon: 'globe' },
     { key: 'invites', label: '邀请码管理', icon: 'ticket' },
+    { key: 'announcements', label: '公告', icon: 'info' },
   ];
 
   function renderTabs() {
@@ -1865,7 +1936,8 @@ async function renderAdmin(root) {
       else if (state.active === 'users') await loadUsersTab(gen);
       else if (state.active === 'devices') await loadDevicesTab(gen);
       else if (state.active === 'directory') await directoryTools(gen).relays();
-      else await loadInvitesTab(gen);
+      else if (state.active === 'invites') await loadInvitesTab(gen);
+      else await loadAnnouncementsTab(gen);
     } catch (err) {
       if (gen !== paneGen) return;
       if (err.status === 403) {
@@ -2257,8 +2329,8 @@ async function renderAdmin(root) {
   async function loadDevicesTab(gen) {
     const data = await api('GET', '/api/admin/devices');
     if (gen !== paneGen) return;
-    if (data?.schema === 2 || data?.hbbs_enforced != null || data?.devices?.some?.(d =>
-        d?.device_ref != null || d?.status != null || d?.hbbs_registered != null || d?.hbbs_enforced != null)) {
+    if (data?.schema === 2 || data?.devices?.some?.(d =>
+        d?.status != null || d?.hbbs_registered != null)) {
       directoryTools(gen).devices(data, state);
       return;
     }
@@ -2337,13 +2409,14 @@ async function renderAdmin(root) {
     const codes = (inviteData && inviteData.codes) || [];
 
     const noteInput = h('input', { class: 'input', type: 'text', maxlength: '100', placeholder: '备注（可选）' });
-    const countInput = h('input', { class: 'input', type: 'number', min: '1', max: '200', value: '1' });
-    const maxInput = h('input', { class: 'input', type: 'number', min: '1', max: '10000', value: '1' });
+    const countInput = h('input', { id: 'invite-count', class: 'input', type: 'number', min: '1', max: '200', value: '1' });
+    const maxInput = h('input', { id: 'invite-max-uses', class: 'input', type: 'number', min: '1', max: '10000', value: '1' });
     const ownerSelect = h('select', { class: 'input' },
       h('option', { value: '' }, '不指定（仅管理员可见）'),
       ...state.users.map((u) => h('option', { value: String(u.id) }, `${u.display_name || u.username} (@${u.username})`)),
     );
     const createBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus', 15), '生成邀请码');
+    const assignBtn = h('button', { class: 'btn btn-outline', type: 'button' }, icon('key', 15), '分配/重置个人码');
     const createForm = h('form', {
       class: 'invite-form',
       onsubmit: (e) => {
@@ -2357,6 +2430,22 @@ async function renderAdmin(root) {
       h('div', { class: 'field' }, h('label', { class: 'field-label' }, '归属用户'), ownerSelect),
       createBtn,
     );
+    assignBtn.onclick = async () => {
+      const owner = ownerSelect.value;
+      if (!owner) { toast('请先选择要分配邀请码的用户', 'error'); return; }
+      const target = state.users.find((u) => String(u.id) === owner);
+      if (!target || !await confirmDialog({ title: '分配个人邀请码', message: `为 ${target.display_name || target.username} 失效旧个人码并生成新码？`, confirmText: '生成新码', danger: true })) return;
+      assignBtn.disabled = true;
+      try {
+        const existing = codes.filter((c) => String(c.owner_user_id ?? c.owner_id ?? '') === owner && !c.disabled);
+        for (const code of existing) await api('POST', `/api/admin/invite_codes/${encodeURIComponent(code.code)}/disable`, { disabled: true });
+        const resp = await api('POST', '/api/admin/invite_codes', { note: '个人邀请码', count: 1, max_uses: 1, owner_user_id: Number(owner) });
+        if (!Array.isArray(resp?.codes) || !resp.codes[0]?.code) throw new Error('服务端未返回个人邀请码');
+        toast(`已为 ${target.display_name || target.username} 分配 ${resp.codes[0].code}`);
+        await loadPane();
+      } catch (err) { toast(errText(err), 'error'); }
+      finally { assignBtn.disabled = false; }
+    };
 
     const tbody = h('tbody');
     if (!codes.length) {
@@ -2370,6 +2459,7 @@ async function renderAdmin(root) {
     );
     pane.replaceChildren(
       h('div', { class: 'card card-pad', style: { marginBottom: '14px' } }, createForm),
+      h('div', { class: 'toolbar' }, assignBtn, h('span', { class: 'cell-sub' }, '重置个人码会先停用该用户当前未停用的邀请码。')),
       h('div', { class: 'table-card' }, h('div', { class: 'table-wrap' }, table)),
     );
 
@@ -2462,6 +2552,36 @@ async function renderAdmin(root) {
         toast(errText(err), 'error');
       }
     }
+  }
+
+  async function loadAnnouncementsTab(gen) {
+    const data = await api('GET', '/api/admin/announcements');
+    if (gen !== paneGen) return;
+    const items = Array.isArray(data?.items) ? data.items : Array.isArray(data?.announcements) ? data.announcements : [];
+    const title = h('input', { class: 'input', maxlength: '120', placeholder: '公告标题' });
+    const message = h('textarea', { class: 'input', maxlength: '2000', rows: '4', placeholder: '公告内容' });
+    const publish = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('plus', 14), '发布公告');
+    publish.onclick = async () => {
+      if (!title.value.trim() || !message.value.trim()) { toast('请填写公告标题和内容', 'error'); return; }
+      publish.disabled = true;
+      try {
+        const reply = await api('POST', '/api/admin/announcements', { title: title.value.trim(), message: message.value.trim(), request_id: crypto.randomUUID() });
+        if (!reply || reply.ok === false) throw new Error('服务端未确认公告发布');
+        toast('公告已由服务端确认发布');
+        await loadPane();
+      } catch (err) { toast(errText(err), 'error'); }
+      finally { publish.disabled = false; }
+    };
+    const list = items.length ? items.map((item) => h('article', { class: 'mm-device' },
+      h('div', { class: 'mm-line' }, h('strong', { class: 'mm-grow' }, item.title || '公告'), h('span', { class: 'cell-sub' }, fullTime(item.created_at || item.at))),
+      h('p', { class: 'mm-note' }, item.message || item.body || '服务端未提供正文'))) : [h('div', { class: 'table-empty' }, '暂无公告')];
+    pane.replaceChildren(
+      h('div', { class: 'card card-pad', style: { marginBottom: '14px' } }, h('div', { class: 'form-grid' },
+        h('div', { class: 'field' }, h('label', { class: 'field-label' }, '标题'), title),
+        h('div', { class: 'field', style: { gridColumn: '1 / -1' } }, h('label', { class: 'field-label' }, '内容'), message),
+        h('div', { class: 'form-actions', style: { gridColumn: '1 / -1' } }, publish))),
+      h('div', { class: 'mm-stack' }, list),
+    );
   }
 
   renderTabs();
@@ -2557,6 +2677,140 @@ async function renderConnections(root) {
     } catch (err) { pane.replaceChildren(errorBlock(errText(err), () => load())); }
     finally { refresh.disabled = false; }
   }
+  await load();
+}
+
+/* ------------------------------------------------------------------ contributor and points pages */
+
+function contributorStatusLabel(data) {
+  const state = String(data?.effective || data?.status || 'unknown');
+  return ({ online: '在线', starting: '正在上线', stopping: '正在停止', stopped: '已停止',
+    offline: '离线', limited: '受限', frozen: '已冻结', unknown: '状态未知' })[state] || '状态未知';
+}
+
+async function renderContributor(root) {
+  document.title = '贡献节点 · 沐木远控控制台';
+  const { content } = buildShell(root);
+  const refresh = h('button', { class: 'btn btn-outline btn-sm', type: 'button' }, icon('refresh', 15), '刷新');
+  content.append(pageHead('贡献节点', '自愿贡献闲置上行，服务端确认后才会进入官方目录。', [refresh]));
+  const body = h('div');
+  content.append(body);
+  let state = null;
+
+  function metric(label, value, note) {
+    return h('div', { class: 'card dashboard-metric' }, h('span', {}, label), h('strong', {}, value), h('small', {}, note));
+  }
+  function render(data) {
+    state = data;
+    const enabled = data?.enabled === true;
+    const online = String(data?.effective || data?.status) === 'online';
+    const status = contributorStatusLabel(data);
+    const error = data?.error_code ? h('div', { class: 'alert alert-error' }, icon('alert', 16), h('span', {}, `服务端原因：${data.error_code}`)) : null;
+    const toggle = h('input', { type: 'checkbox', class: 'switch-input', checked: enabled, 'aria-label': '开启贡献节点' });
+    const save = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('check', 15), '保存设置');
+    const upload = h('input', { class: 'input', type: 'number', min: '0', max: '100000', step: '1', value: String(data?.upload_limit_mbps ?? data?.limits?.upload_limit_mbps ?? 0) });
+    const monthly = h('input', { class: 'input', type: 'number', min: '0', step: '1', value: String(data?.monthly_limit_bytes ?? data?.limits?.monthly_limit_bytes ?? 0) });
+    const cpu = h('input', { class: 'input', type: 'number', min: '0', max: '100', step: '1', value: String(data?.cpu_limit_percent ?? data?.limits?.cpu_limit_percent ?? 0) });
+    const note = h('div', { class: 'muted-note' }, '0 表示使用服务端允许的上限。关闭后必须收到服务端停止回执，页面才会显示已停止。');
+    const controls = h('div', { class: 'contributor-controls' },
+      h('label', { class: 'switch-row' }, toggle, h('span', {}, '允许本机成为贡献节点')),
+      h('span', { class: `badge ${online ? 'badge-ok' : enabled ? 'badge-warn' : ''}` }, status),
+      h('span', { class: 'cell-sub' }, data?.last_heartbeat_at ? `最近心跳 ${relTime(data.last_heartbeat_at)}` : '尚未收到心跳回执'),
+    );
+    save.onclick = async () => {
+      if (save.disabled) return;
+      setButtonBusy(save, true, '保存设置', '提交中…', 'check');
+      try {
+        const response = await api('PUT', '/api/contributor/me', {
+          enabled: toggle.checked,
+          upload_limit_mbps: Number(upload.value) || 0,
+          monthly_limit_bytes: Number(monthly.value) || 0,
+          cpu_limit_percent: Number(cpu.value) || 0,
+          schedule: data?.schedule || { windows: [] },
+          revision: Number.isInteger(data?.revision) ? data.revision : undefined,
+          request_id: crypto.randomUUID(),
+        }, { withStatus: true });
+        if (![200, 202].includes(response.status) || !response.data || typeof response.data !== 'object') throw new Error('服务端未返回贡献配置回执');
+        render(response.data);
+        toast(response.status === 202 ? '设置已提交，等待服务端上线确认' : '贡献设置已保存');
+      } catch (err) {
+        toast(err.status === 409 ? '配置已被其他会话修改，请刷新后再保存' : errText(err), 'error');
+      } finally { setButtonBusy(save, false, '保存设置', undefined, 'check'); }
+    };
+    const selfTest = h('button', { class: 'btn btn-outline btn-sm', type: 'button', disabled: !enabled }, icon('globe', 14), '发起真实自检');
+    selfTest.onclick = () => toast('真实带宽自检由 Windows 贡献节点发起，网页不会伪造 loopback 数字。', 'info');
+    body.replaceChildren(
+      error,
+      h('div', { class: 'card card-pad contributor-hero' },
+        h('div', { class: 'card-head' }, h('div', { class: 'card-head-icon' }, icon('globe', 18)), h('div', {}, h('h3', { class: 'card-title' }, '贡献节点状态'), h('p', { class: 'card-sub' }, '只显示服务端回执，开启并不等于已经在线。'))),
+        controls,
+        h('div', { class: 'form-grid contributor-form' },
+          h('div', { class: 'field' }, h('label', { class: 'field-label' }, '上行带宽上限（Mbps）'), upload),
+          h('div', { class: 'field' }, h('label', { class: 'field-label' }, '每月流量上限（字节）'), monthly),
+          h('div', { class: 'field' }, h('label', { class: 'field-label' }, 'CPU 上限（百分比）'), cpu),
+          h('div', { class: 'field contributor-actions' }, note, h('div', { class: 'form-actions' }, selfTest, save)),
+        ),
+      ),
+      h('div', { class: 'device-overview' },
+        metric('今日贡献流量', data?.today_bytes == null ? '未知' : `${Number(data.today_bytes).toLocaleString()} B`, '服务端计量'),
+        metric('本月贡献流量', data?.month_bytes == null ? '未知' : `${Number(data.month_bytes).toLocaleString()} B`, '服务端计量'),
+        metric('今日赚取积分', data?.today_points == null ? '未知' : `${Number(data.today_points).toLocaleString()} 分`, '服务端账本'),
+        metric('当前使用人数', data?.active_users == null ? '未知' : String(data.active_users), '仅显示数量，不显示身份'),
+      ),
+    );
+  }
+  async function load() {
+    refresh.disabled = true;
+    body.replaceChildren(loadingBlock('正在读取贡献节点状态…'));
+    try {
+      const data = await api('GET', '/api/contributor/me');
+      if (!data || typeof data !== 'object') throw new Error('服务端未返回贡献节点状态');
+      render(data);
+    } catch (err) { body.replaceChildren(errorBlock(errText(err), load)); }
+    finally { refresh.disabled = false; }
+  }
+  refresh.onclick = load;
+  await load();
+}
+
+async function renderPoints(root) {
+  document.title = '积分中心 · 沐木远控控制台';
+  const { content } = buildShell(root);
+  const refresh = h('button', { class: 'btn btn-outline btn-sm', type: 'button' }, icon('refresh', 15), '刷新');
+  content.append(pageHead('积分中心', '余额、服务端账本和可兑换产品均以生产接口回执为准。', [refresh]));
+  const body = h('div');
+  content.append(body);
+  async function load() {
+    refresh.disabled = true;
+    body.replaceChildren(loadingBlock('正在读取积分账本…'));
+    try {
+      const [balance, ledger] = await Promise.all([
+        api('GET', '/api/points/balance'),
+        api('GET', '/api/points/ledger'),
+      ]);
+      if (!balance || typeof balance !== 'object' || !Array.isArray(ledger?.items)) throw new Error('服务端未返回完整积分回执');
+      const items = ledger.items;
+      const rows = items.length ? items.map((row) => h('tr', {},
+        h('td', { 'data-label': '时间' }, fullTime(row.at)),
+        h('td', { 'data-label': '连接' }, row.connection_id || row.ledger_id || '—'),
+        h('td', { 'data-label': '方向' }, row.kind === 'credit' ? '入账' : row.kind === 'debit' ? '扣除' : row.kind || '异常'),
+        h('td', { 'data-label': '积分' }, String(row.points ?? '未知')),
+        h('td', { 'data-label': '路线' }, row.route || '—'),
+        h('td', { 'data-label': '状态' }, row.status || '未知'),
+      )) : [h('tr', {}, h('td', { colspan: '6' }, h('div', { class: 'table-empty' }, '暂无积分流水')))];
+      const value = balance.balance_points == null ? '状态未知' : `${Number(balance.balance_points).toLocaleString()} 分`;
+      body.replaceChildren(
+        h('div', { class: 'device-overview' },
+          h('div', { class: 'card dashboard-metric points-primary' }, h('span', {}, '可用余额'), h('strong', {}, value), h('small', {}, balance.observed_at ? `回读于 ${fullTime(balance.observed_at)}` : '服务端未提供时间')),
+          h('div', { class: 'card dashboard-metric' }, h('span', {}, '冻结中'), h('strong', {}, balance.reserved_points == null ? '未知' : `${Number(balance.reserved_points).toLocaleString()} 分`), h('small', {}, '服务端保留积分')),
+          h('div', { class: 'card dashboard-metric' }, h('span', {}, '规则版本'), h('strong', {}, balance.rules_revision ?? '未知'), h('small', {}, '由服务端决定汇率')),
+        ),
+        h('div', { class: 'card card-pad' }, h('div', { class: 'card-head' }, h('div', { class: 'card-head-icon' }, icon('stars', 18)), h('div', {}, h('h3', { class: 'card-title' }, '积分流水'), h('p', { class: 'card-sub' }, '连接引用使用不透明 ID，异常结算保留服务端状态。'))), h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' }, h('thead', {}, h('tr', {}, ['时间', '连接', '方向', '积分', '路线', '状态'].map((x) => h('th', {}, x)))), h('tbody', {}, rows)))),
+      );
+    } catch (err) { body.replaceChildren(errorBlock(errText(err), load)); }
+    finally { refresh.disabled = false; }
+  }
+  refresh.onclick = load;
   await load();
 }
 
@@ -2710,6 +2964,8 @@ const ROUTES = {
   '/devices': { render: renderDevices },
   '/remote': { render: renderRemote },
   '/connections': { render: renderConnections },
+  '/contributor': { render: renderContributor },
+  '/points': { render: renderPoints },
   '/relays': { render: renderRelays },
   '/ab': { render: renderAddressBook },
   '/account': { render: renderAccount },

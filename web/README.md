@@ -1,6 +1,6 @@
 # 沐木远控网页控制台
 
-`desk.521015.xyz` 的前后端源码，视觉与沐木远控 Windows 客户端保持同一套品牌（猫/木元素、forest/cream 配色）。
+`desk.521015.xyz` 的前后端源码，视觉与沐木远控 Windows 客户端保持同一套紫色/粉色猫咪品牌。
 
 - **后端**：纯 Python 标准库（`http.server.ThreadingHTTPServer` + `sqlite3` + `smtplib` + `urllib`），**零第三方依赖**，单进程同时提供 API、静态文件和 SPA 路由回退。
 - **前端**：原生 ES Module（无构建步骤、无 npm 依赖），由后端直接托管 `frontend/`。
@@ -16,12 +16,14 @@
 | --- | --- | --- |
 | 登录 | `/login` | 邮箱（或用户名）+ 密码，支持 `?email=` 预填 |
 | 注册 | `/register` | 邮箱验证码（仅 `gmail.com` / `qq.com`）+ 密码 + 邀请码 + Cloudflare Turnstile |
-| 我的设备（仪表盘） | `/devices`（`/` 同页） | 按设备 ID 展示最近上报时间，前台每 15 秒刷新。刷新失败保留上次列表，状态变为未知。点击卡片可复制 ID 或查看连接说明。 |
+| 我的设备（仪表盘） | `/devices`（`/` 同页） | 按设备 ID 展示最近上报时间，前台每 15 秒刷新。在线设备显示真实 Web 远控入口并跳转 `/remote/?device=<ID>`，离线设备按钮置灰并说明原因。 |
 | 连接记录 | `/connections` | Windows 中手动确认上传筛选内的已结束记录。按时间、线路、类型、设备尾号筛选，查看七日趋势、时长和方向。网页副本可独立清空。 |
 | 共享中转 | `/relays` | 贡献者登记或撤回，管理员核准或暂停。上报的本机端口状态与累计转发流量分开显示。 |
-| 地址簿 | `/ab` | 与客户端地址簿（`/api/ab/get`、`/api/ab`）同一份数据，支持添加、删除、复制 ID、连接说明 |
-| 账户 | `/account` | 头像 / 昵称 / 邮箱、修改密码、我的邀请码 |
-| 管理员 | `/admin` | 仅管理员可见，可在用户列表添加用户、禁用/启用、设为/取消管理员、重置密码，查看设备总览和管理邀请码（生成、停用、删除） |
+| 地址簿 | `/ab` | 与客户端地址簿（`/api/ab/get`、`/api/ab`）同一份数据，支持增删改、分组、复制 ID 和 Web 远控入口。密码只走 Windows 加密密码库，网页不接收明文。 |
+| 账户 | `/account` | 头像 / 昵称 / 邮箱、修改密码、个人邀请码的显示/复制/分享/重置 |
+| 贡献节点 | `/contributor` | 读取并更新贡献开关、带宽/流量/CPU 上限、心跳状态和服务端统计。自检按钮不编造本机测量值。 |
+| 积分中心 | `/points` | 读取服务端余额、流水、规则版本和可兑换产品。接口缺失时显示错误，不显示假余额。 |
+| 管理员 | `/admin` | 仅管理员可见，包含用户、设备 freeze/ban/unbind/force-offline、积分账本、规则、目录、邀请码分配/批量生成/停用/删除、公告。所有动作等待服务端回执。 |
 
 响应式：≤900px 侧栏变为抽屉，≤860px 表格转为卡片，≤560px 单列布局，手机浏览器无横向滚动。
 
@@ -192,12 +194,16 @@ node tests/e2e_console.mjs \
 - `POST /api/register/send_code`（别名 `/api/register/code`）、`POST /api/register`
 - `GET /api/console/devices`
 - `POST /api/account/profile`、`POST /api/account/password`、`GET /api/account/invite_codes`
+- `GET /api/account/invite`、`POST /api/account/invite/reset`
 - `GET /api/admin/users`、`POST /api/admin/users/<id>/status`、`POST /api/admin/users/<id>/password`、`POST /api/admin/users/<id>/admin`
 - `POST /api/admin/users` 仅限管理员。提交 `email`、`password` 和可选布尔值 `is_admin`（默认 `false`）。沿用注册邮箱域名和密码长度限制，无需验证码或邀请码。成功返回 201 和用户信息，邮箱已占用返回 409。
 - `GET /api/admin/devices`
 - `GET|POST /api/admin/invite_codes`、`POST /api/admin/invite_codes/<code>/disable`、`DELETE /api/admin/invite_codes/<code>`
+- `GET /api/contributor/me`、`PUT /api/contributor/me`、`POST /api/contributor/heartbeat`
+- `GET /api/points/balance`、`GET /api/points/ledger`
+- `GET|POST /api/admin/announcements`（由生产后端提供时启用，未返回回执时前端显示错误）
 
-前端路由 `/login` `/register` `/` `/devices` `/ab` `/account` `/admin` 由后端 SPA 回退返回 `index.html`。
+前端路由 `/login` `/register` `/` `/devices` `/ab` `/account` `/contributor` `/points` `/admin` 由后端 SPA 回退返回 `index.html`。`/remote/` 使用独立静态树。
 
 ### Web 远控部署检查
 

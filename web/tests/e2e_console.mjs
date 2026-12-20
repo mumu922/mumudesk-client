@@ -636,7 +636,7 @@ async function main() {
 
     // Create an invite code through the form
     await page.typeInto('.invite-form input[type=text]', 'ui 创建的邀请码');
-    await page.typeInto('.invite-form input[type=number]', '3');
+    await page.typeInto('#invite-max-uses', '3');
     await page.evaluate(`(() => { const sel = document.querySelector('.invite-form select'); sel.value = ${JSON.stringify(String(testUser.id))}; sel.dispatchEvent(new Event('change', { bubbles: true })); return sel.value; })()`);
     await page.clickByText('生成邀请码', '.invite-form button');
     await page.waitFor("document.querySelector('#toasts').textContent.includes('已生成邀请码')", 'invite created toast', 15000);
@@ -644,7 +644,8 @@ async function main() {
     await page.screenshot('18-admin-invite-created.png');
     const invList = await apiCall('GET', '/api/admin/invite_codes', undefined, adminToken);
     const uiInvite = invList.codes.find((c) => c.note === 'ui 创建的邀请码');
-    check(Boolean(uiInvite) && uiInvite.max_uses === 3 && uiInvite.owner_username === 'e2euser', '管理员页面创建邀请码成功（归属 e2euser，次数 3）');
+    check(Boolean(uiInvite) && uiInvite.max_uses === 3 && uiInvite.owner_username === testUser.username,
+      `管理员页面创建邀请码成功（归属 ${testUser.username}，次数 3）`);
 
     // Disable then delete that invite through row buttons
     if (uiInvite) {

@@ -17,7 +17,7 @@ const defaultInfo = '密码仅用于本次端到端验证。';
 const clipInfo = '授权后可双向传送文本。';
 
 function login(device) {
-  const next = '/remote/' + (device ? '?device_id=' + encodeURIComponent(device) : '');
+  const next = '/remote/' + (device ? '?device=' + encodeURIComponent(device) : '');
   location.replace('/login?next=' + encodeURIComponent(next));
 }
 
@@ -32,7 +32,8 @@ export function mountRemote(root) {
   const empty = find('.surface-empty');
   const display = byId('display'), quality = byId('quality');
   const signal = new AbortController();
-  id.value = new URLSearchParams(location.search).get('device_id')?.trim() || '';
+  const query = new URLSearchParams(location.search);
+  id.value = (query.get('device') || query.get('device_id') || '').trim();
   let active, lastDevice = '', ready = false, closing;
   const fit = () => byId('view-mode').value === 'fit';
   function status(state, title, detail) {
@@ -359,6 +360,7 @@ export function mountRemote(root) {
       if (!account.user || typeof account.user !== 'object') throw Error('控制台未返回有效的登录信息。');
       ready = true;
       finish();
+      if (id.value && !signal.signal.aborted) void connect();
     } catch (error) {
       if (signal.signal.aborted) return;
       if (error.status === 401 || error.status === 400) {
