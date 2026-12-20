@@ -11,6 +11,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = BACKEND_DIR.parent
 DEFAULT_DB_PATH = WEB_DIR / "data" / "mumudesk.db"
 DEFAULT_FRONTEND_DIR = WEB_DIR / "frontend"
+DEFAULT_REMOTE_DIR = WEB_DIR / "remote"
 
 
 def _parse_dotenv(path: Path) -> None:
@@ -59,6 +60,10 @@ class Config:
     port: int = 8080
     db_path: str = str(DEFAULT_DB_PATH)
     frontend_dir: str = str(DEFAULT_FRONTEND_DIR)
+    # The remote desktop is deployed as a separate static tree.  Keeping this
+    # explicit avoids a production install silently serving the console SPA
+    # when the frontend and remote trees are packaged separately.
+    remote_dir: str = str(DEFAULT_REMOTE_DIR)
     dev_mode: bool = False
 
     # Public site
@@ -121,6 +126,7 @@ class Config:
             port=_as_int(os.environ.get("MUMUDESK_PORT"), 8080),
             db_path=os.environ.get("MUMUDESK_DB", str(DEFAULT_DB_PATH)),
             frontend_dir=os.environ.get("MUMUDESK_FRONTEND_DIR", str(DEFAULT_FRONTEND_DIR)),
+            remote_dir=os.environ.get("MUMUDESK_REMOTE_DIR", str(DEFAULT_REMOTE_DIR)),
             dev_mode=_as_bool(os.environ.get("MUMUDESK_DEV_MODE"), False),
             site_name=os.environ.get("MUMUDESK_SITE_NAME", "沐木远控"),
             public_url=os.environ.get("MUMUDESK_PUBLIC_URL", "https://desk.521015.xyz").rstrip("/"),

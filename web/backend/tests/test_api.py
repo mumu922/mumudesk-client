@@ -37,13 +37,15 @@ from migrate import run_migration  # noqa: E402
 
 
 class ServerHarness:
-    def __init__(self, tmpdir: str, *, frontend_dir: str | None = None):
+    def __init__(self, tmpdir: str, *, frontend_dir: str | None = None, remote_dir: str | None = None):
         self.cfg = Config()
         self.cfg.host = "127.0.0.1"
         self.cfg.port = 0
         self.cfg.db_path = os.path.join(tmpdir, "test.db")
         if frontend_dir:
             self.cfg.frontend_dir = frontend_dir
+        if remote_dir:
+            self.cfg.remote_dir = remote_dir
         self.cfg.dev_mode = True
         self.cfg.email_code_cooldown = 0
         self.cfg.bootstrap_admin_email = "admin@gmail.com"
@@ -99,8 +101,13 @@ class ApiFlowTest(unittest.TestCase):
         os.makedirs(os.path.join(frontend, "assets"), exist_ok=True)
         Path(frontend, "index.html").write_text("<!doctype html><title>MuMuDesk</title>", encoding="utf-8")
         Path(frontend, "assets", "icon.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+        remote = os.path.join(cls.tmp.name, "remote")
+        os.makedirs(os.path.join(remote, "src"), exist_ok=True)
+        Path(remote, "index.html").write_text("<!doctype html><title>MuMuDesk Web Remote</title>", encoding="utf-8")
+        Path(remote, "src", "page.js").write_text("export const remotePage = true;", encoding="utf-8")
         cls.frontend = frontend
-        cls.srv = ServerHarness(cls.tmp.name, frontend_dir=frontend)
+        cls.remote = remote
+        cls.srv = ServerHarness(cls.tmp.name, frontend_dir=frontend, remote_dir=remote)
 
     @classmethod
     def tearDownClass(cls):
@@ -451,6 +458,12 @@ class ApiFlowTest(unittest.TestCase):
         self.assertIn("MuMuDesk", text)
         status, _, _ = self.srv.call("GET", "/assets/icon.svg")
         self.assertEqual(status, 200)
+        status, _, text = self.srv.call("GET", "/remote/")
+        self.assertEqual(status, 200)
+        self.assertIn("Web Remote", text)
+        status, _, text = self.srv.call("GET", "/remote/src/page.js")
+        self.assertEqual(status, 200)
+        self.assertIn("remotePage", text)
         status, _, _ = self.srv.call("GET", "/../backend/app.py")
         self.assertEqual(status, 404)
         status, _, _ = self.srv.call("POST", "/api/register")

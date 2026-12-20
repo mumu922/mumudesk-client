@@ -127,7 +127,8 @@ node tests/e2e_console.mjs \
 | `MUMUDESK_HOST` | `127.0.0.1` | 监听地址（生产应只监听回环，由 nginx 反代） |
 | `MUMUDESK_PORT` | `8080` | 监听端口 |
 | `MUMUDESK_DB` | `web/data/mumudesk.db` | SQLite 数据库路径 |
-| `MUMUDESK_FRONTEND_DIR` | `web/frontend` | 前端静态目录 |
+| `MUMUDESK_FRONTEND_DIR` | `web/frontend` | 账号控制台静态目录 |
+| `MUMUDESK_REMOTE_DIR` | `web/remote` | Web 远控静态目录，必须与部署包一起提供 |
 | `MUMUDESK_DEV_MODE` | `0` | `1/true/yes/on` 开启开发模式（见上） |
 | `MUMUDESK_SITE_NAME` | `沐木远控` | `/api/config` 返回的站点名 |
 | `MUMUDESK_PUBLIC_URL` | `https://desk.521015.xyz` | 对外地址 |
@@ -276,7 +277,7 @@ python backend/migrate.py --old-db /path/old.db --new-db /path/mumudesk.db
    Group=mumudesk
    WorkingDirectory=/opt/mumudesk-console/backend
    EnvironmentFile=/etc/mumudesk/mumudesk.env
-   ExecStart=/usr/bin/python3 /opt/mumudesk-console/backend/app.py
+   ExecStart=/usr/bin/python3 /opt/mumudesk-console/backend/app.py --frontend-dir /opt/mumudesk-console/frontend --remote-dir /opt/mumudesk-console/remote
    Restart=on-failure
    RestartSec=3
    NoNewPrivileges=true
@@ -293,6 +294,8 @@ python backend/migrate.py --old-db /path/old.db --new-db /path/mumudesk.db
    sudo systemctl daemon-reload
    sudo systemctl enable --now mumudesk-console
    curl -s http://127.0.0.1:8080/api/health
+   curl -fsS http://127.0.0.1:8080/remote/ >/dev/null
+   curl -fsS http://127.0.0.1:8080/remote/src/page.js >/dev/null
    ```
 
 5. **nginx**（在现有 `desk.521015.xyz` 站点上把上游切到新服务；注意保留 HTTPS 与 `X-Forwarded-For`）：

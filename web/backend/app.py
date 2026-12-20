@@ -101,7 +101,7 @@ def static_response(cfg: Config, path: str) -> Response:
     index = os.path.join(front, "index.html")
     # The remote desktop is a separate ES-module application. Keep it outside
     # the account-console bundle so a failed WebRTC adapter cannot affect login.
-    remote_root = os.path.abspath(os.path.join(front, os.pardir, "remote"))
+    remote_root = os.path.abspath(cfg.remote_dir)
     if path in ("/remote", "/remote/"):
         remote_index = os.path.join(remote_root, "index.html")
         resp = _file_response(remote_index)
@@ -309,6 +309,7 @@ def main(argv=None) -> int:
     parser.add_argument("--port", type=int, help="bind port (default: MUMUDESK_PORT or 8080)")
     parser.add_argument("--db", help="SQLite path (default: MUMUDESK_DB or web/data/mumudesk.db)")
     parser.add_argument("--frontend-dir", help="frontend directory (default: web/frontend)")
+    parser.add_argument("--remote-dir", help="remote desktop static directory (default: web/remote)")
     parser.add_argument("--dev", action="store_true", help="enable dev mode (no SMTP/Turnstile needed locally)")
     parser.add_argument("--init-only", action="store_true", help="initialize DB and bootstrap admin, then exit")
     args = parser.parse_args(argv)
@@ -322,6 +323,8 @@ def main(argv=None) -> int:
         cfg.db_path = args.db
     if args.frontend_dir:
         cfg.frontend_dir = args.frontend_dir
+    if args.remote_dir:
+        cfg.remote_dir = args.remote_dir
     if args.dev:
         cfg.dev_mode = True
 
