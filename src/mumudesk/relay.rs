@@ -51,6 +51,37 @@ fn allowed(n: &Node, shared: bool) -> bool {
     n.kind == "official" || shared && n.online_until.is_some_and(|t| directory::now() < t)
 }
 
+pub(crate) const PREFERRED_NODE_OPTION: &str = "mumudesk-relay-node";
+
+fn preferred_node(view: &View, shared: bool) -> Option<Node> {
+    let selected = crate::get_local_option(PREFERRED_NODE_OPTION);
+    if selected.is_empty() || selected == "auto" {
+        return None;
+    }
+    view.nodes
+        .iter()
+        .find(|node| node.id == selected && node.kind == "official" && allowed(node, shared))
+        .cloned()
+}
+
+/// Return the user's selected official directory endpoint, if it is still
+/// present in the last verified snapshot. An arbitrary endpoint is never
+/// accepted from local settings.
+pub(crate) fn selected_endpoint() -> Option<String> {
+    let shared = Config::get_option("allow-mumudesk-shared-relay") == "Y";
+    preferred_node(&directory::current(), shared).map(|node| node.endpoint)
+}
+
+pub(crate) fn bandwidth_mbps(relay: &str) -> Option<u32> {
+    let endpoint = crate::check_port(relay, RELAY_PORT);
+    directory::current()
+        .nodes
+        .into_iter()
+        .find(|node| node.endpoint == endpoint)
+        .map(|node| node.bandwidth_mbps)
+        .filter(|value| *value > 0)
+}
+
 async fn directory() -> View {
     tokio::task::spawn_blocking(|| directory::load(false))
         .await
@@ -99,7 +130,8 @@ pub(crate) async fn ranked() -> Vec<String> {
     let view = directory().await;
     let mut nodes: Vec<_> = view
         .nodes
-        .into_iter()
+        .iter()
+        .cloned()
         .filter(|n| allowed(n, shared))
         .collect();
     nodes.sort_by_key(|n| (n.kind != "official", std::cmp::Reverse(n.weight)));
@@ -123,7 +155,13 @@ pub(crate) async fn ranked() -> Vec<String> {
     if view.expires.is_some_and(|t| directory::now() >= t) {
         return Vec::new();
     }
-    rank(tests)
+    let mut ranked = rank(tests);
+    if let Some(preferred) = preferred_node(&view, shared) {
+        let endpoint = preferred.endpoint;
+        ranked.retain(|candidate| candidate != &endpoint);
+        ranked.insert(0, endpoint);
+    }
+    ranked
 }
 
 pub(crate) async fn inbound(requested: String, initiate: bool) -> hbb_common::ResultType<String> {

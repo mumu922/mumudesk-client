@@ -213,10 +213,12 @@ class ServerModel with ChangeNotifier {
       }
 
       if (desktopType == DesktopType.cm) {
-        final res = await bind.cmCheckClientsLength(length: _clients.length);
-        if (res != null) {
-          debugPrint("clients not match!");
-          updateClientState(res);
+        final inspect = isMuMuDeskWindows && _clients.isNotEmpty;
+        final res = inspect
+            ? await bind.cmGetClientsState()
+            : await bind.cmCheckClientsLength(length: _clients.length);
+        if (res != null && (!inspect || !syncCmDisconnects(res))) {
+          await updateClientState();
         } else {
           if (_clients.isEmpty) {
             hideCmWindow();
@@ -226,7 +228,9 @@ class ServerModel with ChangeNotifier {
             }
           } else {
             _zeroClientLengthCounter = 0;
-            if (!hideCm) showCmWindow();
+            if (!hideCm && (!inspect || _clients.any((c) => !c.disconnected))) {
+              showCmWindow();
+            }
           }
         }
       }
@@ -549,8 +553,34 @@ class ServerModel with ChangeNotifier {
     notifyListeners();
   }
 
-  // force
-  updateClientState([String? json]) async {
+  // A retained chat/transfer row can disconnect without changing the count.
+  // Keep its tab and unread messages. A changed set of IDs needs a fresh read.
+  bool syncCmDisconnects(String snapshot) {
+    final statuses = <int, bool>{};
+    try {
+      for (final row in jsonDecode(snapshot) as List) {
+        statuses[row['id'] as int] = row['disconnected'] as bool;
+      }
+    } catch (_) {
+      debugPrint('Unable to read connection manager status');
+      return false;
+    }
+    if (statuses.length != _clients.length ||
+        !_clients.every((client) => statuses.containsKey(client.id))) {
+      return false;
+    }
+    var changed = false;
+    for (final client in _clients) {
+      if (!client.disconnected && statuses[client.id] == true) {
+        client.disconnected = true;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+    return true;
+  }
+
+  updateClientState() async {
     if (isTest) return;
     var res = await bind.cmGetClientsState();
     List<dynamic> clientsJson;
@@ -581,7 +611,8 @@ class ServerModel with ChangeNotifier {
         showCmWindow();
       }
     }
-    if (_clients.length != oldClientLenght) {
+    if (_clients.length != oldClientLenght ||
+        (desktopType == DesktopType.cm && isMuMuDeskWindows)) {
       notifyListeners();
       if (isAndroid) androidUpdatekeepScreenOn();
     }

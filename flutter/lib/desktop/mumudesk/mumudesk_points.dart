@@ -26,12 +26,14 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
   Map<String, String> get _headers => {
         'Accept': 'application/json',
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer ${bind.mainGetLocalOption(key: 'access_token')}',
+        'Authorization':
+            'Bearer ${bind.mainGetLocalOption(key: 'access_token')}',
       };
 
   Future<Uri> _server() async {
     final uri = Uri.parse(await bind.mainGetApiServer());
-    if (uri.scheme != 'https' && !(uri.scheme == 'http' && uri.host == '127.0.0.1')) {
+    if (uri.scheme != 'https' &&
+        !(uri.scheme == 'http' && uri.host == '127.0.0.1')) {
       throw const FormatException('积分接口需要 HTTPS 连接');
     }
     return uri;
@@ -46,39 +48,68 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
     }
   }
 
+  dynamic _first(Map<String, dynamic> body, List<String> keys) {
+    for (final key in keys) {
+      if (body.containsKey(key) && body[key] != null) return body[key];
+    }
+    return null;
+  }
+
   Future<void> _refresh() async {
     if (MuMuDeskCredential.currentLogin == null) return;
-    setState(() { _loading = true; _error = null; });
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final server = await _server();
-      final balanceResponse = await http.get(server.resolve('/api/points/balance'), headers: _headers);
+      final balanceResponse = await http
+          .get(server.resolve('/api/points/balance'), headers: _headers);
       final balance = _body(balanceResponse);
       if (balanceResponse.statusCode != 200 || balance == null) {
         throw FormatException(balance?['error']?.toString() ?? '余额读取失败');
       }
-      final ledgerResponse = await http.get(server.resolve('/api/points/ledger'), headers: _headers);
+      final ledgerResponse = await http
+          .get(server.resolve('/api/points/ledger'), headers: _headers);
       final ledger = _body(ledgerResponse);
       if (ledgerResponse.statusCode != 200 || ledger == null) {
         throw FormatException(ledger?['error']?.toString() ?? '积分流水读取失败');
       }
-      final productsResponse = await http.get(server.resolve('/api/points/products'), headers: _headers);
+      final productsResponse = await http
+          .get(server.resolve('/api/points/products'), headers: _headers);
       final products = _body(productsResponse);
       if (productsResponse.statusCode != 200 || products == null) {
         throw FormatException(products?['error']?.toString() ?? '兑换商品读取失败');
       }
       if (!mounted) return;
       setState(() {
-        _balance = balance['balance_points'] is num ? (balance['balance_points'] as num).toInt() : null;
-        _reserved = balance['reserved_points'] is num ? (balance['reserved_points'] as num).toInt() : null;
-        _ledger = (ledger['items'] is List)
-            ? (ledger['items'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        final balanceValue = _first(balance,
+            const ['balance_points', 'balance', 'points', 'available_points']);
+        final reservedValue =
+            _first(balance, const ['reserved_points', 'reserved']);
+        final ledgerValue =
+            _first(ledger, const ['items', 'entries', 'ledger']);
+        final productsValue = _first(products, const ['items', 'products']);
+        _balance = balanceValue is num ? balanceValue.toInt() : null;
+        _reserved = reservedValue is num ? reservedValue.toInt() : null;
+        _ledger = (ledgerValue is List)
+            ? ledgerValue
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
             : const [];
-        _products = (products['items'] is List)
-            ? (products['items'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        _products = (productsValue is List)
+            ? productsValue
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
             : const [];
       });
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString().replaceFirst('FormatException: ', ''));
+      if (mounted) {
+        setState(
+            () => _error = e.toString().replaceFirst('FormatException: ', ''));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -91,7 +122,10 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
       final response = await http.post(
         (await _server()).resolve('/api/points/redeem'),
         headers: _headers,
-        body: jsonEncode({'product_id': id, 'request_id': 'desktop-${DateTime.now().microsecondsSinceEpoch}'}),
+        body: jsonEncode({
+          'product_id': id,
+          'request_id': 'desktop-${DateTime.now().microsecondsSinceEpoch}'
+        }),
       );
       final body = _body(response);
       if (response.statusCode != 200 && response.statusCode != 201) {
@@ -117,10 +151,13 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
       icon: Icons.stars_rounded,
       title: '贡献与积分',
       subtitle: loggedIn ? '余额、流水和兑换均以服务端回执为准。' : '登录后查看积分状态。',
-      trailing: IconButton(onPressed: _loading || !loggedIn ? null : _refresh, icon: const Icon(Icons.refresh_rounded, size: 18)),
+      trailing: IconButton(
+          onPressed: _loading || !loggedIn ? null : _refresh,
+          icon: const Icon(Icons.refresh_rounded, size: 18)),
       children: [
         if (!loggedIn)
-          Text('请先登录账号，客户端不会显示本地伪造余额。', style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted))
+          Text('请先登录账号，客户端不会显示本地伪造余额。',
+              style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted))
         else ...[
           Row(children: [
             _metric('可用余额', _balance == null ? '未知' : '${_balance!} 分'),
@@ -129,18 +166,22 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
           ]),
           if (_error != null) ...[
             const SizedBox(height: 8),
-            Text(_error!, style: muMuText(fontSize: 11.5, color: MuMuPalette.coral)),
+            Text(_error!,
+                style: muMuText(fontSize: 11.5, color: MuMuPalette.coral)),
           ],
           const SizedBox(height: 12),
-          Text('最近流水', style: muMuText(fontSize: 13, fontWeight: FontWeight.w700)),
+          Text('最近流水',
+              style: muMuText(fontSize: 13, fontWeight: FontWeight.w700)),
           const SizedBox(height: 5),
           if (_ledger.isEmpty)
-            Text('暂无服务端流水', style: muMuText(fontSize: 11.5, color: MuMuPalette.inkMuted))
+            Text('暂无服务端流水',
+                style: muMuText(fontSize: 11.5, color: MuMuPalette.inkMuted))
           else
             ..._ledger.take(5).map((entry) => _ledgerRow(entry)),
           if (_products.isNotEmpty) ...[
             const Divider(height: 22, color: MuMuPalette.border),
-            Text('可兑换项目', style: muMuText(fontSize: 13, fontWeight: FontWeight.w700)),
+            Text('可兑换项目',
+                style: muMuText(fontSize: 13, fontWeight: FontWeight.w700)),
             const SizedBox(height: 5),
             ..._products.take(4).map((product) => _productRow(product)),
           ],
@@ -152,38 +193,52 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
   Widget _metric(String label, String value) => Expanded(
         child: Container(
           padding: const EdgeInsets.all(11),
-          decoration: BoxDecoration(color: MuMuPalette.cream, borderRadius: BorderRadius.circular(12)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(label, style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
+          decoration: BoxDecoration(
+              color: MuMuPalette.cream,
+              borderRadius: BorderRadius.circular(12)),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label,
+                style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
             const SizedBox(height: 4),
-            Text(value, style: muMuText(fontSize: 16, fontWeight: FontWeight.w800)),
+            Text(value,
+                style: muMuText(fontSize: 16, fontWeight: FontWeight.w800)),
           ]),
         ),
       );
 
   Widget _ledgerRow(Map<String, dynamic> entry) {
     final points = entry['points'] ?? entry['delta'];
-    final kind = entry['kind']?.toString() ?? entry['status']?.toString() ?? 'unknown';
+    final kind =
+        entry['kind']?.toString() ?? entry['status']?.toString() ?? 'unknown';
     final route = entry['route']?.toString() ?? '—';
+    final session = entry['session_id']?.toString() ?? '';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(children: [
-        Expanded(child: Text('$kind · $route', style: muMuText(fontSize: 11.5))),
-        Text(points == null ? '未知' : '$points 分', style: muMuText(fontSize: 11.5, fontWeight: FontWeight.w700)),
+        Expanded(
+            child: Text('$kind · $route${session.isEmpty ? '' : ' · $session'}',
+                style: muMuText(fontSize: 11.5))),
+        Text(points == null ? '未知' : '$points 分',
+            style: muMuText(fontSize: 11.5, fontWeight: FontWeight.w700)),
       ]),
     );
   }
 
   Widget _productRow(Map<String, dynamic> product) {
-    final title = product['name']?.toString() ?? product['title']?.toString() ?? '服务端商品';
+    final title =
+        product['name']?.toString() ?? product['title']?.toString() ?? '服务端商品';
     final points = product['points'] ?? product['price_points'];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(children: [
         Expanded(child: Text(title, style: muMuText(fontSize: 11.5))),
-        Text(points == null ? '价格未知' : '$points 分', style: muMuText(fontSize: 11.5, color: MuMuPalette.inkMuted)),
+        Text(points == null ? '价格未知' : '$points 分',
+            style: muMuText(fontSize: 11.5, color: MuMuPalette.inkMuted)),
         const SizedBox(width: 7),
-        TextButton(onPressed: _loading ? null : () => _redeem(product), child: const Text('兑换')),
+        TextButton(
+            onPressed: _loading ? null : () => _redeem(product),
+            child: const Text('兑换')),
       ]),
     );
   }

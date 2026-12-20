@@ -1275,13 +1275,13 @@ async fn handle(data: Data, stream: &mut Connection) {
         }
         #[cfg(windows)]
         Data::ControlledSessionCount(_) => {
-            allow_err!(
-                stream
-                    .send(&Data::ControlledSessionCount(
-                        crate::Connection::alive_conns().len()
-                    ))
-                    .await
-            );
+            let count = if crate::mumudesk::is_windows_client() {
+                // A transport that is still handshaking has no control permission.
+                crate::server::AUTHED_CONNS.lock().unwrap().len()
+            } else {
+                crate::Connection::alive_conns().len()
+            };
+            allow_err!(stream.send(&Data::ControlledSessionCount(count)).await);
         }
         #[cfg(target_os = "macos")]
         Data::HasNoActiveConns(None) => {

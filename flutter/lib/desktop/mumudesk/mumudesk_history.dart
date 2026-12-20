@@ -52,11 +52,10 @@ class _Entry {
         started = DateTime.fromMillisecondsSinceEpoch(data['started'] as int),
         seconds = data['seconds'] as int?;
 
-  String get details => [
-        if (incoming) '被控授权' else '主动连接',
-        _kinds[kindCode] ?? '其他连接',
-        if (direct != null) direct! ? '直连' : '中转',
-      ].join(' · ');
+  String get activity =>
+      '${incoming ? '被控授权' : '主动连接'} · ${_kinds[kindCode] ?? '其他连接'}';
+
+  String get route => direct == null ? '线路未知' : direct! ? '直连' : '中转';
 
   Map<String, dynamic> get summary => {
         'key': key.split('-').last,
@@ -216,98 +215,193 @@ class _HistoryDialogState extends State<_HistoryDialog> {
     }
   }
 
+  Widget _record(_Entry entry) {
+    final incoming = entry.incoming;
+    final muted = muMuText(fontSize: 12, color: MuMuPalette.inkMuted);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+      decoration: BoxDecoration(
+        color: MuMuPalette.surface,
+        border: Border.all(color: MuMuPalette.border),
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: Row(children: [
+        MuMuBadge(
+          incoming ? Icons.south_west_rounded : Icons.north_east_rounded,
+          color: incoming ? const Color(0xFFA73C62) : MuMuPalette.tealDark,
+          tint: incoming ? MuMuPalette.coralSoft : MuMuPalette.mint,
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Tooltip(
+                  message: entry.peer,
+                  child: Text(entry.peer,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: muMuText(
+                          fontSize: 15, fontWeight: FontWeight.w700, mono: true)),
+                ),
+                Text(entry.activity, style: muted),
+              ],
+            ),
+            const SizedBox(height: 5),
+            Wrap(spacing: 12, runSpacing: 3, children: [
+              Text(entry.localTime, style: muted),
+              Text(entry.duration, style: muted),
+            ]),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: MuMuPalette.cream,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(entry.route,
+              style: muMuText(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: entry.direct == null
+                      ? MuMuPalette.inkMuted
+                      : MuMuPalette.tealDark)),
+        ),
+        IconButton(
+          tooltip: '删除记录',
+          icon: const Icon(Icons.delete_outline_rounded, size: 18),
+          color: MuMuPalette.inkMuted,
+          onPressed: _busy ? null : () => _confirm(entry),
+        ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final visible = _entries
         .where((entry) =>
-            '${entry.peer} ${entry.details} ${entry.localTime}'
+            '${entry.peer} ${entry.activity} ${entry.route} ${entry.localTime}'
                 .toLowerCase()
                 .contains(_query))
         .toList();
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      backgroundColor: MuMuPalette.surfaceMuted,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: MuMuPalette.border)),
       child: SizedBox(
-        width: 590,
+        width: 654,
         height: 510,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
+              const MuMuCat(size: 40, paws: true),
+              const SizedBox(width: 10),
               Expanded(
-                  child: Text('连接记录',
-                      style: Theme.of(context).textTheme.titleLarge)),
-              IconButton(
-                tooltip: '上传筛选内的已结束记录到网页控制台',
-                onPressed:
-                    _busy || visible.isEmpty ? null : () => _upload(visible),
-                icon: const Icon(Icons.cloud_upload_outlined),
+                child: Wrap(
+                  spacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('连接记录',
+                        style: muMuText(
+                            fontSize: 18, fontWeight: FontWeight.w800)),
+                    if (!_busy && _error == null)
+                      Text(
+                          _query.isEmpty
+                              ? '本机 ${_entries.length} 条'
+                              : '匹配 ${visible.length} / ${_entries.length} 条',
+                          style: muMuText(
+                              fontSize: 12, color: MuMuPalette.inkMuted)),
+                  ],
+                ),
               ),
               IconButton(
                 tooltip: '刷新记录',
                 onPressed: _busy ? null : _refresh,
-                icon: const Icon(Icons.refresh),
-              ),
-              IconButton(
-                tooltip: '清空全部记录',
-                onPressed: _busy || _entries.isEmpty ? null : () => _confirm(),
-                icon: const Icon(Icons.delete_sweep_outlined),
+                icon: const Icon(Icons.refresh_rounded, size: 19),
+                color: MuMuPalette.tealDark,
               ),
               IconButton(
                 tooltip: '关闭',
                 onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close),
+                icon: const Icon(Icons.close_rounded, size: 20),
+                color: MuMuPalette.ink,
               ),
             ]),
-            const Text('本机保留最近 200 次连接与授权。只有手动上传的已结束记录会出现在网页控制台。',
-                style: TextStyle(fontSize: 12)),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             TextField(
-              decoration: const InputDecoration(
+              style: muMuText(fontSize: 13),
+              decoration: InputDecoration(
                 isDense: true,
-                prefixIcon: Icon(Icons.search, size: 20),
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                prefixIconConstraints:
+                    const BoxConstraints(minWidth: 38, minHeight: 38),
+                filled: true,
+                fillColor: MuMuPalette.surface,
+                contentPadding: const EdgeInsets.symmetric(vertical: 11),
                 hintText: '搜索设备 ID、方向、类型、线路或日期',
-                border: OutlineInputBorder(),
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14)),
               ),
               onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
             ),
+            const SizedBox(height: 10),
             if (_error != null)
               Text(_error!,
                   style: TextStyle(color: Theme.of(context).colorScheme.error)),
             if (_busy) const LinearProgressIndicator(),
             Expanded(
-                child: visible.isEmpty
-                    ? Center(
-                        child: Text(_busy || _error != null
-                            ? ''
-                            : _query.isEmpty
-                                ? '暂无连接记录'
-                                : '没有匹配的记录'))
-                    : ListView.separated(
-                        itemCount: visible.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (_, index) {
-                          final entry = visible[index];
-                          return ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(
-                                entry.incoming
-                                    ? Icons.call_received
-                                    : Icons.call_made,
-                                color: MuMuPalette.teal),
-                            title: Text(entry.peer,
-                                overflow: TextOverflow.ellipsis),
-                            isThreeLine: true,
-                            subtitle: Text(
-                                '${entry.details}\n${entry.localTime} · ${entry.duration}'),
-                            trailing: IconButton(
-                              tooltip: '删除记录',
-                              icon: const Icon(Icons.delete_outline, size: 18),
-                              onPressed: _busy ? null : () => _confirm(entry),
-                            ),
-                          );
-                        },
-                      )),
+              child: visible.isEmpty
+                  ? Center(
+                      child: _busy || _error != null
+                          ? null
+                          : Column(mainAxisSize: MainAxisSize.min, children: [
+                              const MuMuCat(size: 54, sleepy: true),
+                              const SizedBox(height: 8),
+                              Text(_query.isEmpty ? '暂无连接记录' : '没有匹配的记录',
+                                  style: muMuText(
+                                      fontSize: 13, color: MuMuPalette.inkMuted)),
+                            ]))
+                  : ListView.separated(
+                      itemCount: visible.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 7),
+                      itemBuilder: (_, index) => _record(visible[index]),
+                    ),
+            ),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                child: Text('本机保留最近 200 条。只有手动上传的已结束记录会出现在网页控制台。',
+                    style: muMuText(
+                        fontSize: 12, color: MuMuPalette.inkMuted, height: 1.45)),
+              ),
+              const SizedBox(width: 10),
+              Tooltip(
+                message: '上传筛选内的已结束记录到网页控制台',
+                child: OutlinedButton.icon(
+                  onPressed: _busy || !visible.any((e) => e.seconds != null)
+                      ? null
+                      : () => _upload(visible),
+                  icon: const Icon(Icons.cloud_upload_outlined, size: 17),
+                  label: const Text('上传记录'),
+                ),
+              ),
+              IconButton(
+                tooltip: '清空全部记录',
+                onPressed: _busy || _entries.isEmpty ? null : () => _confirm(),
+                icon: const Icon(Icons.delete_sweep_outlined, size: 20),
+                color: const Color(0xFFA73C62),
+              ),
+            ]),
           ]),
         ),
       ),

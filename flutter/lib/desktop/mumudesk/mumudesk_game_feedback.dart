@@ -1,5 +1,30 @@
 import 'dart:convert';
 
+/// Turns bridge/session failures into a useful message for the game panel.
+/// The native bridge may surface a closed-session Option value as the generic
+/// `Bad state`, which tells the user neither whether the session is reconnecting
+/// nor whether retrying is safe.
+String muMuGameErrorText(Object error) {
+  final text = error.toString().trim();
+  final stateMessage = text.startsWith('Bad state:')
+      ? text.substring('Bad state:'.length).trim()
+      : text;
+  if ((text.contains('Bad state') &&
+          (stateMessage.isEmpty ||
+              stateMessage == 'No element' ||
+              stateMessage == 'null' ||
+              stateMessage == 'Bad state' ||
+              text.contains('No element'))) ||
+      text.contains('No session') ||
+      text.contains('会话已关闭') ||
+      text.contains('会话已断开') ||
+      text.contains('正在重连')) {
+    return '会话已关闭或正在重连，请确认连接状态后再刷新';
+  }
+  if (text.startsWith('Bad state:')) return stateMessage;
+  return text.replaceFirst(RegExp(r'^(?:\w+Error|\w+Exception):\s*'), '');
+}
+
 /// A queued command, a confirmed change and a legacy send are separate states.
 class MuMuGameFeedback {
   final String status;
@@ -37,7 +62,7 @@ class MuMuGameFeedback {
 
   factory MuMuGameFeedback.parse(String? raw) {
     if (raw == null || raw.isEmpty) {
-      throw StateError('会话已断开或已更换，请重新打开游戏模式');
+      throw StateError('会话已断开或正在重连，请重新打开游戏模式');
     }
     final reply = MuMuGameFeedback._(jsonDecode(raw) as Map<String, dynamic>);
     if (reply.status == 'pending' && (reply.requestId ?? 0) <= 0) {

@@ -105,7 +105,7 @@ fn make_tray() -> hbb_common::ResultType<()> {
 
         let title = format!(
             "沐木远控   v{}",
-            option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.0")
+            option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.2")
         );
         let heading = MenuItem::new(title, false, None);
         let open = IconMenuItem::with_id(
@@ -120,13 +120,11 @@ fn make_tray() -> hbb_common::ResultType<()> {
     } else {
         tray_menu.append_items(&[&open_i]).ok();
     }
-    let tooltip = move |count: usize| {
+    let tooltip = move |count: Option<usize>| {
         if mumu {
-            if count == 0 {
-                return "沐木远控 · 打开主窗口查看服务状态".to_owned();
-            }
-            return format!("沐木远控 · {count} 个被控会话");
+            return mumudesk_session_tooltip(count);
         }
+        let count = count.unwrap_or_default();
         if count == 0 {
             format!(
                 "{} {}",
@@ -147,7 +145,7 @@ fn make_tray() -> hbb_common::ResultType<()> {
     let menu_channel = MenuEvent::receiver();
     let tray_channel = TrayEvent::receiver();
     #[cfg(windows)]
-    let (ipc_sender, ipc_receiver) = std::sync::mpsc::channel::<Data>();
+    let (ipc_sender, ipc_receiver) = std::sync::mpsc::channel::<Option<usize>>();
 
     let open_func = move || {
         if cfg!(not(feature = "flutter")) {
@@ -202,7 +200,7 @@ fn make_tray() -> hbb_common::ResultType<()> {
             let mut builder = TrayIconBuilder::new()
                 .with_id(crate::get_app_name().to_lowercase())
                 .with_menu(Box::new(tray_menu.clone()))
-                .with_tooltip(tooltip(0))
+                .with_tooltip(tooltip(None))
                 .with_icon(icon.clone());
             #[cfg(target_os = "macos")]
             {
@@ -293,28 +291,31 @@ fn make_tray() -> hbb_common::ResultType<()> {
         }
 
         #[cfg(windows)]
-        if let Ok(data) = ipc_receiver.try_recv() {
-            match data {
-                Data::ControlledSessionCount(count) => {
-                    _tray_icon
-                        .lock()
-                        .unwrap()
-                        .as_mut()
-                        .map(|t| t.set_tooltip(Some(tooltip(count))));
-                }
-                _ => {}
+        if let Ok(count) = ipc_receiver.try_recv() {
+            if let Some(tray) = _tray_icon.lock().unwrap().as_mut() {
+                allow_err!(tray.set_tooltip(Some(tooltip(count))));
             }
         }
     });
 }
 
+fn mumudesk_session_tooltip(count: Option<usize>) -> String {
+    match count {
+        Some(0) => "沐木远控 · 当前没有被控会话".into(),
+        Some(n) => format!("沐木远控 · {n} 个被控会话"),
+        None => "沐木远控 · 被控会话状态未知，请检查本机服务".into(),
+    }
+}
+
 #[cfg(windows)]
 #[tokio::main(flavor = "current_thread")]
-async fn start_query_session_count(sender: std::sync::mpsc::Sender<Data>) {
-    let mut last_count = 0;
+async fn start_query_session_count(sender: std::sync::mpsc::Sender<Option<usize>>) {
+    let mumu = crate::mumudesk::is_windows_client();
+    let mut last_count = None;
     loop {
         if let Ok(mut c) = crate::ipc::connect(1000, "").await {
             let mut timer = crate::rustdesk_interval(tokio::time::interval(Duration::from_secs(1)));
+            let mut last_reply = std::time::Instant::now();
             loop {
                 tokio::select! {
                     res = c.next() => {
@@ -325,9 +326,12 @@ async fn start_query_session_count(sender: std::sync::mpsc::Sender<Data>) {
                             }
 
                             Ok(Some(Data::ControlledSessionCount(count))) => {
-                                if count != last_count {
-                                    last_count = count;
-                                    sender.send(Data::ControlledSessionCount(count)).ok();
+                                last_reply = std::time::Instant::now();
+                                if last_count != Some(count) {
+                                    last_count = Some(count);
+                                    if sender.send(last_count).is_err() {
+                                        return;
+                                    }
                                 }
                             }
                             _ => {}
@@ -335,10 +339,20 @@ async fn start_query_session_count(sender: std::sync::mpsc::Sender<Data>) {
                     }
 
                     _ = timer.tick() => {
-                        c.send(&Data::ControlledSessionCount(0)).await.ok();
+                        if mumu && last_reply.elapsed() >= Duration::from_secs(3) {
+                            log::trace!("No controlled session count from local service");
+                            break;
+                        }
+                        if let Err(err) = c.send(&Data::ControlledSessionCount(0)).await {
+                            log::trace!("Session count request failed: {err}");
+                            break;
+                        }
                     }
                 }
             }
+        }
+        if mumu && last_count.take().is_some() && sender.send(None).is_err() {
+            return;
         }
         hbb_common::sleep(1.).await;
     }

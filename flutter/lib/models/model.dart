@@ -17,6 +17,7 @@ import 'package:flutter_hbb/models/chat_model.dart';
 import 'package:flutter_hbb/models/cm_file_model.dart';
 import 'package:flutter_hbb/models/file_model.dart';
 import 'package:flutter_hbb/models/group_model.dart';
+import 'package:flutter_hbb/models/mumudesk_session_issue.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/printer_model.dart';
@@ -326,6 +327,9 @@ class FfiModel with ChangeNotifier {
     cachedPeerData.streamType = streamType;
     _secure = secure;
     _direct = direct;
+    if (isMuMuDeskWindows && parent.target?.connType == ConnType.defaultConn) {
+      parent.target?.qualityMonitorModel.clearSessionStats();
+    }
     try {
       var connectionType = ConnectionTypeState.find(peerId);
       connectionType.setSecure(secure);
@@ -1093,6 +1097,13 @@ class FfiModel with ChangeNotifier {
     final title = evt['title'];
     final text = evt['text'];
     final link = evt['link'];
+    if (isMuMuDeskWindows &&
+        parent.target?.connType == ConnType.defaultConn &&
+        (title == 'Connection Error' ||
+            (title == 'Login Error' && type == 'error'))) {
+      parent.target?.qualityMonitorModel
+          .clearSessionStats(issue: muMuConnectionIssue(text));
+    }
 
     // The peer-gone detector reconnects under `restarting-show` rather than an error title, so
     // it needs naming here too. By its own title, not the type: an explicitly restarted remote
@@ -1306,7 +1317,11 @@ class FfiModel with ChangeNotifier {
           closeConnection();
         };
       }
-      msgBox(sessionId, type, title, text, link, dialogManager,
+      final issue = isMuMuDeskWindows && title == 'Connection Error'
+          ? parent.target?.qualityMonitorModel.data.issue
+          : null;
+      msgBox(sessionId, type, title,
+          issue == null ? text : '${translate(text)}\n\n$issue', link, dialogManager,
           hasCancel: hasCancel,
           reconnect: hasRetry ? reconnect : null,
           reconnectTimeout: hasRetry ? _reconnects : null,
@@ -1358,9 +1373,10 @@ class FfiModel with ChangeNotifier {
     if (isWindows && appName == 'MuMuDesk') {
       timerScreenshot?.cancel();
       timerScreenshot = null;
-      parent.target?.qualityMonitorModel.clearFrameSample();
+      cachedPeerData.muMuRoute = '';
       _direct = null;
       _secure = null;
+      parent.target?.qualityMonitorModel.clearSessionStats();
       notifyListeners();
     }
     clearPermissions();
@@ -1586,6 +1602,7 @@ class FfiModel with ChangeNotifier {
 
   /// Handle the peer info event based on [evt].
   handlePeerInfo(Map<String, dynamic> evt, String peerId, bool isCache) async {
+    final quality = isMuMuDeskWindows ? parent.target?.qualityMonitorModel.data : null;
     parent.target?.chatModel.voiceCallStatus.value = VoiceCallStatus.notStarted;
 
     _queryAuditGuid(peerId);
@@ -1747,6 +1764,7 @@ class FfiModel with ChangeNotifier {
           sessionId: sessionId, arg: kOptionToggleShowMyCursor));
     }
     _pi.isSet.value = true;
+    quality?.peerReady = true;
     stateGlobal.resetLastResolutionGroupValues(peerId);
 
     if (isDesktop || isWebDesktop) {
@@ -4166,6 +4184,8 @@ class CursorModel with ChangeNotifier {
 }
 
 class QualityMonitorData {
+  String? issue;
+  bool peerReady = false;
   String? speed;
   String? fps;
   String? delay;
@@ -4179,7 +4199,7 @@ class QualityMonitorModel with ChangeNotifier {
 
   QualityMonitorModel(this.parent);
   var _show = false;
-  final _data = QualityMonitorData();
+  var _data = QualityMonitorData();
   Timer? _frameExpiry;
   int? _sampledDisplay;
   final _samples = <int, (int, (double, double, int, int, double))>{};
@@ -4225,6 +4245,40 @@ class QualityMonitorModel with ChangeNotifier {
     _data.fps = null;
   }
 
+  void clearSessionStats({String? issue}) {
+    clearFrameSample();
+    _data = QualityMonitorData()..issue = issue;
+    notifyListeners();
+  }
+
+  String? get sessionHint {
+    final ffi = parent.target;
+    if (ffi == null || ffi.closed) return '会话已结束';
+    if (_data.issue != null) return _data.issue;
+    if (ffi.ffiModel.direct == null) return '正在建立连接，请确认对方设备在线。';
+    if (!_data.peerReady) return '传输已建立，正在等待身份验证或对方接受。';
+    if (ffi.ffiModel.waitForFirstImage.value) {
+      return '等待首帧。若持续无画面，请检查被控端显示器。';
+    }
+    if (currentDecodedFps == null) return '暂无当前屏幕的帧率样本。若画面停住，请刷新画面。';
+    return null;
+  }
+
+  Map<String, String> get sessionSamples {
+    final ffi = parent.target;
+    if (ffi == null || ffi.closed || ffi.ffiModel.direct == null ||
+        _data.issue != null) return const {};
+    final fps = currentDecodedFps;
+    return {
+      if (_data.delay != null) '网络延迟': '${_data.delay} ms',
+      if (fps != null) '解码帧率': '$fps FPS',
+      if (_data.speed != null) '接收速率': _data.speed!,
+      if (_data.targetBitrate != null) '目标码率': '${_data.targetBitrate} kbps',
+      if (_data.codecFormat != null) '编码格式': _data.codecFormat!,
+      if (_data.chroma != null && _data.chroma != '-') '色度采样': _data.chroma!,
+    };
+  }
+
   void _sampleWindowsDisplays(PeerInfo pi, Map<String, dynamic> fps) {
     clearFrameSample();
     _sampledDisplay = pi.currentDisplay;
@@ -4240,9 +4294,11 @@ class QualityMonitorModel with ChangeNotifier {
       }
     }
     _data.fps = currentDecodedFps;
-    if (_samples.isEmpty) return;
     _frameExpiry = Timer(const Duration(seconds: 4), () {
       clearFrameSample();
+      _data.delay = null;
+      _data.speed = null;
+      _data.targetBitrate = null;
       if (parent.target?.closed == false) notifyListeners();
     });
   }
@@ -4516,7 +4572,6 @@ class FFI {
         password = MuMuDeskCredential.forDevice(id)?.read();
         windowsCredential = password != null && password.isNotEmpty;
       }
-      // ignore: unused_local_variable
       final addRes = bind.sessionAddSync(
         sessionId: sessionId,
         id: id,
@@ -4532,6 +4587,11 @@ class FFI {
         connToken: connToken,
         loginMethod: windowsCredential ? 'mumudesk-credential' : loginMethod,
       );
+      if (isMuMuDeskWindows && connType == ConnType.defaultConn && addRes.isNotEmpty) {
+        this.id = id;
+        qualityMonitorModel.clearSessionStats(issue: muMuConnectionIssue(addRes));
+        return;
+      }
     } else if (display != null) {
       if (displays == null) {
         debugPrint(
@@ -4632,6 +4692,9 @@ class FFI {
         if (message is EventToUI_Event) {
           if (message.field0 == "close") {
             closed = true;
+            if (isMuMuDeskWindows && connType == ConnType.defaultConn) {
+              qualityMonitorModel.clearSessionStats();
+            }
             debugPrint('Exit session event loop');
             return;
           }
@@ -4676,7 +4739,14 @@ class FFI {
           onEvent2UIRgba();
         }
       }();
-    });
+    }, onError: isMuMuDeskWindows && connType == ConnType.defaultConn
+        ? (Object error) {
+            if (closed) return;
+            const issue = '本机会话通道异常，请关闭此窗口后重新连接。';
+            qualityMonitorModel.clearSessionStats(issue: issue);
+            msgBox(sessionId, 'error', 'Connection Error', issue, '', dialogManager);
+          }
+        : null);
     // every instance will bind a stream
     this.id = id;
   }

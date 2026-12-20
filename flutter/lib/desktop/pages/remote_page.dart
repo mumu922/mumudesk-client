@@ -236,6 +236,16 @@ class _RemotePageState extends State<RemotePage>
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      if (isMuMuDeskWindows) {
+        if (!mounted || _ffi.closed) return;
+        final issue = _ffi.qualityMonitorModel.data.issue;
+        if (issue != null) {
+          msgBox(sessionId, 'error', 'Connection Error', issue, '',
+              _ffi.dialogManager);
+          return;
+        }
+        if (_ffi.ffiModel.direct != null) return;
+      }
       _ffi.dialogManager
           .showLoading(translate('Connecting...'), onCancel: closeConnection);
     });

@@ -467,6 +467,8 @@ async function main() {
     // 6) Address book: empty state, add two devices, delete one
     await page.navigate(`${BASE}/ab`);
     await page.waitFor("document.querySelector('.empty-state, .peer-grid')", 'address book page');
+    check(await page.evaluate("document.querySelectorAll('.ab-pending .peer-title').length === 2 && !document.querySelector('.peer-card')"),
+      '两台账号设备待同步，云端地址簿仍为空');
     await page.screenshot('08-ab-empty.png');
 
     await page.clickByText('添加第一台设备', 'button');
@@ -477,11 +479,15 @@ async function main() {
     await page.waitFor("document.querySelectorAll('.peer-card').length === 1", 'first peer card');
     await page.screenshot('09-ab-added-first.png');
 
-    await page.clickByText('添加设备', 'button');
-    await page.waitFor("document.querySelector('#ab-peer-id')", 'add device modal 2');
-    await page.typeInto('#ab-peer-id', '556677889');
-    await page.typeInto('#ab-peer-alias', '家里的台式机');
-    await page.clickByText('保存设备', 'button');
+    await page.evaluate(`(async () => {
+      const { api } = await import('/js/api.js');
+      const { etag } = await api('POST', '/api/ab/get', {}, { withETag: true });
+      await api('POST', '/api/ab', { data: JSON.stringify({ peers: [{ id: '123456789', alias: '工作电脑' }] }) }, { ifMatch: etag });
+    })()`);
+    await page.clickByText('全部同步到地址簿', '.ab-pending button');
+    await page.waitFor("document.querySelector('.peer-card .peer-name')?.textContent === '工作电脑'", 'address book conflict refresh');
+    check(await page.evaluate("document.querySelectorAll('.peer-card').length === 1"), '同步版本冲突时保留另一端备注，不覆盖或自动重试');
+    await page.click('.ab-pending .peer-title + button');
     await page.waitFor("document.querySelectorAll('.peer-card').length === 2", 'second peer card');
     await page.screenshot('10-ab-two-devices.png');
 
@@ -493,7 +499,7 @@ async function main() {
       const data = typeof json.data === 'string' ? JSON.parse(json.data) : json.data;
       return { status: resp.status, peers: (data && data.peers || []).map((p) => p.id + ':' + p.alias) };
     })()`);
-    check(abCheck.status === 200 && abCheck.peers.includes('123456789:公司电脑') && abCheck.peers.includes('556677889:家里的台式机'),
+    check(abCheck.status === 200 && abCheck.peers.length === 2 && abCheck.peers.includes('123456789:工作电脑') && abCheck.peers.includes('998877665:MuMu-Studio-Desktop'),
       `地址簿通过 /api/ab/get 可被客户端读取 (${abCheck.peers.join(', ')})`);
 
     await page.clickByText('新建分组');
@@ -503,7 +509,7 @@ async function main() {
     await page.typeInto('.peer-card .ab-group', '工作');
     await page.waitFor("document.querySelector('.peer-card .ab-group')?.value === '工作'", 'peer moved');
     await page.typeInto('#ab-group-filter', '工作');
-    check(await page.evaluate("document.querySelectorAll('.peer-card').length === 1 && document.querySelector('.peer-name').textContent === '公司电脑'"), '分组只显示已移入的设备');
+    check(await page.evaluate("document.querySelectorAll('.peer-card').length === 1 && document.querySelector('.peer-name').textContent === '工作电脑'"), '分组只显示已移入的设备');
     await page.clickByText('重命名分组');
     await page.typeInto('#ab-group-name', '办公');
     await page.clickByText('保存分组');
@@ -519,7 +525,7 @@ async function main() {
     // Delete second device through the confirmation dialog
     const deleteClicked = await page.evaluate(`(() => {
       const cards = [...document.querySelectorAll('.peer-card')];
-      const card = cards.find((c) => c.textContent.includes('家里的台式机'));
+      const card = cards.find((c) => c.textContent.includes('MuMu-Studio-Desktop'));
       if (!card) return false;
       const btn = card.querySelector('.icon-btn.danger');
       if (!btn) return false;
@@ -531,6 +537,10 @@ async function main() {
     await page.screenshot('11-ab-delete-confirm.png');
     await page.click('.modal .btn-danger-solid');
     await page.waitFor("document.querySelectorAll('.peer-card').length === 1", 'peer deleted');
+    await page.navigate(`${BASE}/ab`);
+    await page.waitFor("document.querySelector('.peer-card')", 'address book after delete and reload');
+    check(await page.evaluate("document.querySelectorAll('.peer-card').length === 1 && document.querySelectorAll('.ab-pending .peer-title').length === 2"),
+      '已移除的账号设备刷新后仅在待同步区显示');
     await page.screenshot('12-ab-after-delete.png');
     const abCheck2 = await page.evaluate(`(async () => {
       const token = localStorage.getItem('mumudesk_console_token');

@@ -16,7 +16,11 @@ import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart'
     show setPasswordDialog;
 import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart'
-    show DesktopSettingPage, DesktopPrinterSettings, SettingsTabKey, changeSocks5Proxy;
+    show
+        DesktopSettingPage,
+        DesktopPrinterSettings,
+        SettingsTabKey,
+        changeSocks5Proxy;
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart'
     show kUseTemporaryPassword, kUsePermanentPassword, kUseBothPasswords;
@@ -140,29 +144,29 @@ class MuMuDeskSettingsPage extends StatelessWidget {
             ? requested
             : MuMuSettingsTab.values.firstWhere(_available);
         final pages = IndexedStack(
-                index: current.index,
-                sizing: StackFit.expand,
-                children: [
-                  if (_available(MuMuSettingsTab.general))
-                    const _GeneralTab()
-                  else
-                    const SizedBox.shrink(),
-                  if (current == MuMuSettingsTab.safety)
-                    const _SafetyTab()
-                  else
-                    const SizedBox.shrink(),
-                  if (current == MuMuSettingsTab.network)
-                    const _NetworkTab()
-                  else
-                    const SizedBox.shrink(),
-                  const _DisplayTab(),
-                  if (current == MuMuSettingsTab.printer)
-                    const DesktopPrinterSettings()
-                  else
-                    const SizedBox.shrink(),
-                  const _AboutTab(),
-                ],
-              );
+          index: current.index,
+          sizing: StackFit.expand,
+          children: [
+            if (_available(MuMuSettingsTab.general))
+              const _GeneralTab()
+            else
+              const SizedBox.shrink(),
+            if (current == MuMuSettingsTab.safety)
+              const _SafetyTab()
+            else
+              const SizedBox.shrink(),
+            if (current == MuMuSettingsTab.network)
+              const _NetworkTab()
+            else
+              const SizedBox.shrink(),
+            const _DisplayTab(),
+            if (current == MuMuSettingsTab.printer)
+              const DesktopPrinterSettings()
+            else
+              const SizedBox.shrink(),
+            const _AboutTab(),
+          ],
+        );
         return LayoutBuilder(builder: (context, bounds) {
           final compact = bounds.maxWidth < 870;
           final nav = _SettingsHeader(
@@ -220,14 +224,18 @@ class _SettingsHeader extends StatelessWidget {
               children: [
                 const SizedBox(height: 6),
                 const Center(child: MuMuCat(size: 64, paws: true)),
-                Text('设置中心', textAlign: TextAlign.center,
+                Text('设置中心',
+                    textAlign: TextAlign.center,
                     style: muMuText(fontWeight: FontWeight.w800, fontSize: 17)),
                 const SizedBox(height: 18),
                 for (final button in items)
-                  Padding(padding: const EdgeInsets.only(bottom: 6), child: button),
+                  Padding(
+                      padding: const EdgeInsets.only(bottom: 6), child: button),
                 const Divider(height: 30, color: MuMuPalette.border),
-                Text('v$kMuMuAppVersion', textAlign: TextAlign.center,
-                    style: muMuText(fontSize: 12, mono: true, color: MuMuPalette.inkMuted)),
+                Text('v$kMuMuAppVersion',
+                    textAlign: TextAlign.center,
+                    style: muMuText(
+                        fontSize: 12, mono: true, color: MuMuPalette.inkMuted)),
               ],
             ),
     );
@@ -335,7 +343,8 @@ class _MuMuSwitchRow extends StatelessWidget {
       onTap: enabled ? () => onChanged!(!value) : null,
       borderRadius: BorderRadius.circular(12),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 5),
+        padding: EdgeInsets.symmetric(
+            horizontal: 4, vertical: subtitle == null ? 4 : 10),
         child: Row(
           children: [
             Expanded(
@@ -365,7 +374,7 @@ class _MuMuSwitchRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            Switch(
+            MuMuSettingSwitch(
               value: value,
               onChanged: onChanged,
             ),
@@ -499,6 +508,7 @@ class _SafetyTabState extends State<_SafetyTab> {
     void unlocked() {
       if (mounted) setState(() => _locked = false);
     }
+
     final pin = bind.mainGetUnlockPin();
     if (pin.isNotEmpty && !isUnlockPinDisabled()) {
       checkUnlockPinDialog(pin, unlocked);
@@ -539,7 +549,8 @@ class _SafetyTabState extends State<_SafetyTab> {
       ];
 
   Future<void> _write(String key, String value) async {
-    if (_locked || _writing || isOptionFixed(key) || bind.isDisableSettings()) return;
+    if (_locked || _writing || isOptionFixed(key) || bind.isDisableSettings())
+      return;
     final model = gFFI.serverModel;
     setState(() {
       _writing = true;
@@ -556,8 +567,10 @@ class _SafetyTabState extends State<_SafetyTab> {
           _notice = '本机服务未返回设置，未执行修改。';
           return;
         }
-        if (key == kOptionVerificationMethod && value == kUsePermanentPassword &&
-            before.password != 'local' && before.password != 'preset') {
+        if (key == kOptionVerificationMethod &&
+            value == kUsePermanentPassword &&
+            before.password != 'local' &&
+            before.password != 'preset') {
           if (isChangePermanentPasswordDisabled()) {
             _notice = '固定密码尚未就绪，当前策略不允许设置。';
             return;
@@ -655,13 +668,18 @@ class _SafetyTabState extends State<_SafetyTab> {
         String option(String key) => isWindows
             ? host.options[key] ?? ''
             : bind.mainGetOptionSync(key: key);
-        bool fixed(String key) => _writing || isOptionFixed(key) ||
+        bool fixed(String key) =>
+            _writing ||
+            isOptionFixed(key) ||
             (isWindows && !host.options.containsKey(key));
         final rawMode = option(kOptionAccessMode);
-        final mode = rawMode == 'full' || rawMode == 'view' ? rawMode : 'custom';
+        final mode =
+            rawMode == 'full' || rawMode == 'view' ? rawMode : 'custom';
         final rawMethod = option(kOptionVerificationMethod);
-        final method = [kUsePermanentPassword, kUseTemporaryPassword].contains(rawMethod)
-            ? rawMethod : kUseBothPasswords;
+        final method =
+            [kUsePermanentPassword, kUseTemporaryPassword].contains(rawMethod)
+                ? rawMethod
+                : kUseBothPasswords;
         const lengthKey = 'temporary-password-length';
         final length = option(lengthKey);
         final methodFixed = fixed(kOptionVerificationMethod);
@@ -678,8 +696,7 @@ class _SafetyTabState extends State<_SafetyTab> {
         final usePassword = currentApprove != 'click';
         final showOneTime = usePassword && method != kUsePermanentPassword;
         final showPermanent = usePassword && method != kUseTemporaryPassword;
-        final otpNumericFixed =
-            fixed(kOptionAllowNumericOneTimePassword);
+        final otpNumericFixed = fixed(kOptionAllowNumericOneTimePassword);
         final permanentFixed = _writing || isChangePermanentPasswordDisabled();
         final accessFixed = fixed(kOptionAccessMode);
         final perms = _permissionDefs;
@@ -688,76 +705,78 @@ class _SafetyTabState extends State<_SafetyTab> {
           if (_notice != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: Text(_notice!, style: const TextStyle(color: MuMuPalette.coral)),
+              child: Text(_notice!,
+                  style: const TextStyle(color: MuMuPalette.coral)),
             ),
-          if (!isChangeIdDisabled()) MuMuSettingsCard(
-            title: '设备 ID',
-            subtitle: '本机的唯一标识，对方连接时需要输入此 ID。',
-            icon: Icons.fingerprint_rounded,
-            children: [
-              AnimatedBuilder(
-                animation: gFFI.serverModel,
-                builder: (context, _) {
-                  final rawId = gFFI.serverModel.deviceId;
-                  final online = gFFI.serverModel.connectStatus == 1;
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                rawId.isEmpty ? '正在获取…' : rawId,
-                                style: muMuText(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                  color: MuMuPalette.ink,
-                                  letterSpacing: 1.0,
-                                  mono: true,
+          if (!isChangeIdDisabled())
+            MuMuSettingsCard(
+              title: '设备 ID',
+              subtitle: '本机的唯一标识，对方连接时需要输入此 ID。',
+              icon: Icons.fingerprint_rounded,
+              children: [
+                AnimatedBuilder(
+                  animation: gFFI.serverModel,
+                  builder: (context, _) {
+                    final rawId = gFFI.serverModel.deviceId;
+                    final online = gFFI.serverModel.connectStatus == 1;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  rawId.isEmpty ? '正在获取…' : rawId,
+                                  style: muMuText(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w700,
+                                    color: MuMuPalette.ink,
+                                    letterSpacing: 1.0,
+                                    mono: true,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                online ? '服务在线，可以更改 ID' : '服务未就绪时无法更改 ID',
-                                style: muMuText(
-                                  fontSize: 11.5,
-                                  color: online
-                                      ? MuMuPalette.inkMuted
-                                      : MuMuPalette.coral,
+                                const SizedBox(height: 2),
+                                Text(
+                                  online ? '服务在线，可以更改 ID' : '服务未就绪时无法更改 ID',
+                                  style: muMuText(
+                                    fontSize: 11.5,
+                                    color: online
+                                        ? MuMuPalette.inkMuted
+                                        : MuMuPalette.coral,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        OutlinedButton.icon(
-                          onPressed: online ? () => changeIdDialog() : null,
-                          icon: const Icon(Icons.edit_outlined, size: 15),
-                          label: Text(
-                            '更改 ID',
-                            style: muMuText(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: MuMuPalette.forest,
+                              ],
                             ),
                           ),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 6),
-                            minimumSize: const Size(0, 34),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          const SizedBox(width: 12),
+                          OutlinedButton.icon(
+                            onPressed: online ? () => changeIdDialog() : null,
+                            icon: const Icon(Icons.edit_outlined, size: 15),
+                            label: Text(
+                              '更改 ID',
+                              style: muMuText(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: MuMuPalette.forest,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 6),
+                              minimumSize: const Size(0, 34),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
           MuMuSettingsCard(
             title: '连接验证与密码',
             subtitle: '设置对方连接本机时的确认方式、一次性密码和固定密码。',
@@ -808,7 +827,8 @@ class _SafetyTabState extends State<_SafetyTab> {
                         MuMuSelectOption(value: '10', label: '10 位'),
                       ],
                       onChanged: fixed(lengthKey)
-                          ? null : (value) => _write(lengthKey, value),
+                          ? null
+                          : (value) => _write(lengthKey, value),
                     ),
                     hint: '修改长度后会自动刷新当前的一次性密码。',
                   ),
@@ -818,8 +838,10 @@ class _SafetyTabState extends State<_SafetyTab> {
                     value: option(kOptionAllowNumericOneTimePassword) == 'Y',
                     onChanged: otpNumericFixed
                         ? null
-                        : (value) => _write(kOptionAllowNumericOneTimePassword,
-                            bool2option(kOptionAllowNumericOneTimePassword, value)),
+                        : (value) => _write(
+                            kOptionAllowNumericOneTimePassword,
+                            bool2option(
+                                kOptionAllowNumericOneTimePassword, value)),
                   ),
                 ],
                 if (showPermanent)
@@ -842,7 +864,9 @@ class _SafetyTabState extends State<_SafetyTab> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                isWindows ? host.passwordLabel : '保存在本机的长期登录密码。',
+                                isWindows
+                                    ? host.passwordLabel
+                                    : '保存在本机的长期登录密码。',
                                 style: muMuText(
                                   fontSize: 11.5,
                                   color: MuMuPalette.inkMuted,
@@ -891,19 +915,23 @@ class _SafetyTabState extends State<_SafetyTab> {
                     MuMuSelectOption(value: 'full', label: '完全访问'),
                     MuMuSelectOption(value: 'view', label: '仅查看屏幕'),
                   ],
-                  onChanged: accessFixed ? null : (v) => _write(kOptionAccessMode, v),
+                  onChanged:
+                      accessFixed ? null : (v) => _write(kOptionAccessMode, v),
                 ),
                 hint: '自定义模式按下方开关逐项允许，实际连接还受服务端策略约束。',
               ),
               const SizedBox(height: 4),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final twoColumns = constraints.maxWidth >= 460;
-                  final forced = mode == 'full'
-                      ? true
-                      : (mode == 'view' ? false : null);
+                  final labelWidth =
+                      MediaQuery.textScalerOf(context).scale(14) * 10;
+                  final twoColumns =
+                      constraints.maxWidth >= 2 * (110 + labelWidth);
+                  final forced =
+                      mode == 'full' ? true : (mode == 'view' ? false : null);
                   final tiles = perms.map((def) {
-                    final value = forced ?? option2bool(def.key, option(def.key));
+                    final value =
+                        forced ?? option2bool(def.key, option(def.key));
                     final enabled = forced == null && !fixed(def.key);
                     return SizedBox(
                       width: twoColumns
@@ -913,7 +941,8 @@ class _SafetyTabState extends State<_SafetyTab> {
                         title: def.label,
                         value: value,
                         onChanged: enabled
-                            ? (next) => _write(def.key, bool2option(def.key, next))
+                            ? (next) =>
+                                _write(def.key, bool2option(def.key, next))
                             : null,
                       ),
                     );
@@ -931,9 +960,12 @@ class _SafetyTabState extends State<_SafetyTab> {
               !isTcpTunnelingMenuHidden() &&
               !bind.isDisableSettings())
             MuMuUsbHost(
-                canShare: !_writing && (mode == 'full' ||
-                    (mode == 'custom' && host.options.containsKey(kOptionEnableTunnel) &&
-                        option2bool(kOptionEnableTunnel, option(kOptionEnableTunnel))))),
+                canShare: !_writing &&
+                    (mode == 'full' ||
+                        (mode == 'custom' &&
+                            host.options.containsKey(kOptionEnableTunnel) &&
+                            option2bool(kOptionEnableTunnel,
+                                option(kOptionEnableTunnel))))),
         ]);
       },
     );
@@ -987,7 +1019,9 @@ class _GeneralTabState extends State<_GeneralTab> {
         final host = gFFI.serverModel.host;
         final installed = isWindows && bind.mainIsInstalled();
         final stopped = isWindows
-            ? installed ? host.needsStart : host.stopped
+            ? installed
+                ? host.needsStart
+                : host.stopped
             : mainGetBoolOptionSync(kOptionStopService);
         final status = gFFI.serverModel.connectStatus;
         final issue = gFFI.serverModel.localServiceIssue;
@@ -1020,35 +1054,38 @@ class _GeneralTabState extends State<_GeneralTab> {
           title: '本机服务',
           subtitle: '$kMuMuAppDisplayName服务负责接受其他设备的远程控制。',
           icon: Icons.dns_outlined,
-          trailing: !serviceActionAllowed(host, stopped) ? null : SizedBox(
-            height: 36,
-            child: stopped
-                ? ElevatedButton.icon(
-                    onPressed: _serviceBusy ? null : () => _toggleService(true),
-                    icon: const Icon(Icons.play_arrow_rounded, size: 17),
-                    label: Text(
-                      _serviceBusy ? '处理中…' : '启动服务',
-                      style: muMuText(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                  )
-                : OutlinedButton.icon(
-                    onPressed:
-                        _serviceBusy ? null : () => _toggleService(false),
-                    icon: const Icon(Icons.stop_rounded, size: 17),
-                    label: Text(
-                      _serviceBusy ? '处理中…' : '停止服务',
-                      style: muMuText(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: MuMuPalette.ink,
-                      ),
-                    ),
-                  ),
-          ),
+          trailing: !serviceActionAllowed(host, stopped)
+              ? null
+              : SizedBox(
+                  height: 36,
+                  child: stopped
+                      ? ElevatedButton.icon(
+                          onPressed:
+                              _serviceBusy ? null : () => _toggleService(true),
+                          icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                          label: Text(
+                            _serviceBusy ? '处理中…' : '启动服务',
+                            style: muMuText(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        )
+                      : OutlinedButton.icon(
+                          onPressed:
+                              _serviceBusy ? null : () => _toggleService(false),
+                          icon: const Icon(Icons.stop_rounded, size: 17),
+                          label: Text(
+                            _serviceBusy ? '处理中…' : '停止服务',
+                            style: muMuText(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: MuMuPalette.ink,
+                            ),
+                          ),
+                        ),
+                ),
           children: [
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
@@ -1101,17 +1138,21 @@ class _GeneralTabState extends State<_GeneralTab> {
               const SizedBox(height: 10),
               Row(
                 children: [
-                  Expanded(child: Text(installed
-                      ? 'Windows 服务 · ${host.serviceLabel}\n开机自启 · ${host.startupLabel}'
-                      : '便携运行 · Windows 服务 ${host.serviceLabel}\n开机自启 · ${host.startupLabel}')),
+                  Expanded(
+                      child: Text(installed
+                          ? 'Windows 服务 · ${host.serviceLabel}\n开机自启 · ${host.startupLabel}'
+                          : '便携运行 · Windows 服务 ${host.serviceLabel}\n开机自启 · ${host.startupLabel}')),
                   IconButton(
                     tooltip: '重新读取本机服务',
                     icon: const Icon(Icons.refresh_rounded, size: 18),
-                    onPressed: _serviceBusy ? null : () => gFFI.serverModel.readHostStatus(),
+                    onPressed: _serviceBusy
+                        ? null
+                        : () => gFFI.serverModel.readHostStatus(),
                   ),
                 ],
               ),
-              Text('无人值守 · ${host.unattended(installed: installed, online: status == 1)}',
+              Text(
+                  '无人值守 · ${host.unattended(installed: installed, online: status == 1)}',
                   style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
             ],
             const SizedBox(height: 10),
@@ -1410,10 +1451,18 @@ class _NetworkTabState extends State<_NetworkTab> {
   Future<int?> _readContributorActiveCount(String nodeId) async {
     if (nodeId.isEmpty) return null;
     try {
-      final raw = await bind.mainGetConnectStatus();
+      // Desktop video sessions are not contributor relay usage. Only a
+      // managed hbbr worker may provide this count through the dedicated
+      // status channel. Until that worker is running, do not send a made-up
+      // heartbeat count to production.
+      final raw =
+          await bind.mainGetCommon(key: 'mumudesk-contributor-active-count');
       final value = jsonDecode(raw);
-      if (value is! Map || value['video_conn_count'] is! num) return null;
-      final count = (value['video_conn_count'] as num).toInt();
+      if (value is! Map ||
+          value['source'] != 'hbbr' ||
+          value['node_id']?.toString() != nodeId ||
+          value['active_count'] is! num) return null;
+      final count = (value['active_count'] as num).toInt();
       return count >= 0 ? count : null;
     } catch (_) {
       return null;
@@ -1510,7 +1559,7 @@ class _NetworkTabState extends State<_NetworkTab> {
           MuMuSettingsCard(
             icon: Icons.settings_ethernet_rounded,
             title: '代理与传输',
-            subtitle: _locked ? '修改以下设置前需要验证身份。' : null,
+            subtitle: _locked ? '解锁后可修改本机的网络设置。' : null,
             trailing: _locked
                 ? OutlinedButton.icon(
                     onPressed: _unlock,
@@ -1520,41 +1569,85 @@ class _NetworkTabState extends State<_NetworkTab> {
                 : null,
             children: [
               if (proxy)
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 2),
-                  title: Text('SOCKS5 / HTTP(S) 代理',
-                      style: muMuText(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: _locked
-                              ? MuMuPalette.inkFaint
-                              : MuMuPalette.ink)),
-                  subtitle: Text('使用代理时，远程连接将通过中转。',
-                      style: muMuText(
-                          fontSize: 11.5, color: MuMuPalette.inkMuted)),
-                  trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-                  enabled: !_locked,
-                  onTap: _locked ? null : changeSocks5Proxy,
-                ),
+                MuMuProxyRow(onTap: _locked ? null : changeSocks5Proxy),
               if (webSocket)
                 _option(kOptionAllowWebSocket, '使用 WebSocket',
-                    '适用于网络受限的环境，需服务器支持。常规连接将使用中转。'),
+                    '网络受限时使用，需服务器支持。常规连接将使用中转。'),
               FutureBuilder<bool>(
                 future: _usingPublicServer,
                 builder: (context, snapshot) {
                   if (snapshot.data != false) return const SizedBox.shrink();
                   return Column(children: [
+                    if (webSocket) const Divider(height: 1),
+                    if (!bind.isOutgoingOnly()) ...[
+                      _option(kOptionDisableUdp, '仅用 TCP 连接 ID 服务器',
+                          '仅停用与 ID 服务器的 UDP 通信，保留设备的 UDP 打洞偏好。'),
+                      const Divider(height: 1),
+                    ],
                     _option(kOptionAllowInsecureTLSFallback, '允许不安全的 TLS 回退',
                         '证书验证失败时仍继续连接，存在安全风险。建议保持关闭。'),
-                    if (!bind.isOutgoingOnly())
-                      _option(kOptionDisableUdp, '仅用 TCP 连接 ID 服务器',
-                          '停用与 ID 服务器的 UDP 通信，保留设备的 UDP 打洞偏好。'),
                   ]);
                 },
               ),
             ],
           ),
       ]),
+    );
+  }
+}
+
+class MuMuProxyRow extends StatelessWidget {
+  final VoidCallback? onTap;
+  const MuMuProxyRow({super.key, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: MuMuPalette.surfaceMuted,
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: MuMuPalette.border),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('SOCKS5 / HTTP(S) 代理',
+                      style: muMuText(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  Text('使用代理时，远程连接将通过中转。',
+                      style: muMuText(
+                          fontSize: 12,
+                          color: MuMuPalette.inkMuted,
+                          height: 1.45)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(onTap == null ? '已锁定' : '配置',
+                style: muMuText(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: onTap == null
+                        ? MuMuPalette.inkMuted
+                        : MuMuPalette.tealDark)),
+            const SizedBox(width: 4),
+            Icon(
+                onTap == null
+                    ? Icons.lock_outline_rounded
+                    : Icons.chevron_right_rounded,
+                color:
+                    onTap == null ? MuMuPalette.inkMuted : MuMuPalette.tealDark,
+                size: 18),
+          ]),
+        ),
+      ),
     );
   }
 }

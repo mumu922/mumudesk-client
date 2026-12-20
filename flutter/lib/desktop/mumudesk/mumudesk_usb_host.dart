@@ -109,43 +109,134 @@ class _MuMuUsbHostState extends State<MuMuUsbHost> {
   @override
   Widget build(BuildContext context) => MuMuSettingsCard(
         title: '本机 USB/IP 共享',
-        subtitle:
-            '由已安装的 usbipd-win 管理。共享后，请在另一台电脑通过“USB/IP 外设”接入。关闭程序不会停止系统共享。',
+        subtitle: '在此共享本机设备，再从另一台电脑的「USB/IP 外设」接入。',
         icon: Icons.usb_rounded,
         children: [
-          const Text('共享端安装程序会添加系统服务和局域网防火墙规则。请仅在可信网络使用。'),
-          OutlinedButton.icon(
+          Container(
+            decoration: BoxDecoration(
+              color: MuMuPalette.amberSoft,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            padding: const EdgeInsets.all(12),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.shield_outlined, size: 17, color: MuMuPalette.amber),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '安装 usbipd-win 会添加系统服务和局域网防火墙规则。仅在可信网络共享，退出沐木远控后共享仍会继续。',
+                  style: muMuText(fontSize: 12, height: 1.5),
+                ),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 12),
+          Wrap(spacing: 10, runSpacing: 8, children: [
+            FilledButton.icon(
+              onPressed: _busy ? null : () => _refresh(),
+              icon: const Icon(Icons.refresh_rounded, size: 17),
+              label: Text(_busy ? '读取中…' : '读取本机 USB 设备'),
+            ),
+            OutlinedButton.icon(
               onPressed: _busy ? null : installUsbServer,
               icon: const Icon(Icons.extension_rounded, size: 17),
-              label: const Text('安装本机共享端 usbipd-win')),
-          if (!widget.canShare) const Text('当前未允许 TCP 隧道，仍可在这里停止已有共享。'),
-          if (_devices.any((device) => !device.canIdentify))
-            const Text('部分设备缺少实例标识，请更新 usbipd-win 后重试。'),
-          Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                onPressed: _busy ? null : () => _refresh(),
-                icon: const Icon(Icons.refresh_rounded, size: 17),
-                label: Text(_busy ? '读取中…' : '读取本机 USB 设备'),
-              )),
-          if (_message != null) Text(_message!),
+              label: const Text('安装共享端 usbipd-win'),
+            ),
+          ]),
+          if (_busy)
+            const Padding(
+              padding: EdgeInsets.only(top: 10),
+              child: LinearProgressIndicator(),
+            ),
+          for (final hint in [
+            if (!widget.canShare) '当前未允许 TCP 隧道，仍可在这里停止已有共享。',
+            if (_devices.any((device) => !device.canIdentify))
+              '部分设备缺少实例标识，请更新 usbipd-win 后重试。',
+            if (_message != null) _message!,
+          ])
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(hint, style: muMuText(fontSize: 13, height: 1.45)),
+            ),
           for (final device in _devices)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(device.description,
-                  maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text(
-                  '总线 ${device.busId} · ${device.attached ? "使用中" : device.shared ? "已共享" : "未共享"}'),
-              trailing: OutlinedButton(
-                onPressed: _busy ||
-                        !device.canIdentify ||
-                        device.attached ||
-                        (!device.shared && !widget.canShare)
-                    ? null
-                    : () => _confirm(device),
-                child: Text(device.shared ? '停止共享' : '共享'),
-              ),
+            MuMuUsbDeviceTile(
+              description: device.description,
+              busId: device.busId,
+              status: device.attached ? '使用中' : device.shared ? '已共享' : '未共享',
+              action: device.shared ? '停止共享' : '共享',
+              onPressed: _busy ||
+                      !device.canIdentify ||
+                      device.attached ||
+                      (!device.shared && !widget.canShare)
+                  ? null
+                  : () => _confirm(device),
             ),
         ],
       );
+}
+
+class MuMuUsbDeviceTile extends StatelessWidget {
+  final String description;
+  final String busId;
+  final String status;
+  final String action;
+  final VoidCallback? onPressed;
+
+  const MuMuUsbDeviceTile({
+    super.key,
+    required this.description,
+    required this.busId,
+    required this.status,
+    required this.action,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final details = Row(children: [
+      const Icon(Icons.usb_rounded, size: 20, color: MuMuPalette.teal),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Tooltip(
+              message: description,
+              child: Text(description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: muMuText(fontSize: 13, fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(height: 4),
+            Text('总线 $busId · $status',
+                style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
+          ],
+        ),
+      ),
+    ]);
+    final button = OutlinedButton(onPressed: onPressed, child: Text(action));
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: MuMuPalette.surfaceMuted,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: MuMuPalette.border),
+      ),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final labelWidth = MediaQuery.textScalerOf(context).scale(13) * 18;
+        if (constraints.maxWidth < 96 + labelWidth) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            details,
+            const SizedBox(height: 8),
+            button,
+          ]);
+        }
+        return Row(children: [
+          Expanded(child: details),
+          const SizedBox(width: 12),
+          button,
+        ]);
+      }),
+    );
+  }
 }

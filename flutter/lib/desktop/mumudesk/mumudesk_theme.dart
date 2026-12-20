@@ -52,7 +52,7 @@ class MuMuPalette {
 }
 
 const String kMuMuMonoFontFamily = 'Cascadia Mono';
-const String kMuMuAppVersion = '1.1.0';
+const String kMuMuAppVersion = '1.1.2';
 const String kMuMuAppDisplayName = '沐木远控';
 const String kMuMuTextScaleKey = 'mumudesk-text-scale';
 const double kMuMuMinTextScale = 0.85;
@@ -223,17 +223,36 @@ ThemeData mumuThemeData() {
       ),
     ),
     switchTheme: SwitchThemeData(
-      thumbColor: MaterialStateProperty.resolveWith(
-        (states) => states.contains(MaterialState.selected)
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
             ? Colors.white
-            : MuMuPalette.surface,
+            : MuMuPalette.inkMuted,
       ),
-      trackColor: MaterialStateProperty.resolveWith(
-        (states) => states.contains(MaterialState.selected)
-            ? MuMuPalette.teal
+      thumbIcon: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? const Icon(Icons.check_rounded,
+                color: MuMuPalette.tealDark, size: 16)
+            : const Icon(Icons.remove_rounded, color: Colors.white, size: 16),
+      ),
+      trackColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? states.contains(WidgetState.disabled)
+                ? MuMuPalette.inkMuted
+                : MuMuPalette.teal
             : MuMuPalette.creamDeep,
       ),
-      trackOutlineColor: MaterialStateProperty.all(Colors.transparent),
+      trackOutlineColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? Colors.transparent
+            : MuMuPalette.inkFaint,
+      ),
+      trackOutlineWidth: const WidgetStatePropertyAll(1.2),
+      overlayColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.pressed)) return const Color(0x336A56CE);
+        if (states.contains(WidgetState.focused)) return const Color(0x296A56CE);
+        if (states.contains(WidgetState.hovered)) return const Color(0x1F6A56CE);
+        return null;
+      }),
     ),
     sliderTheme: const SliderThemeData(
       activeTrackColor: MuMuPalette.teal,
@@ -655,6 +674,38 @@ class _MuMuConnectingViewState extends State<MuMuConnectingView>
         color: MuMuPalette.teal.withOpacity((1 - t) * 0.035),
       ),
     );
+  }
+}
+
+class MuMuSettingSwitch extends StatelessWidget {
+  static final _base = ThemeData.light(useMaterial3: true);
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  const MuMuSettingSwitch({super.key, required this.value, this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onChanged != null;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      ExcludeSemantics(
+        child: AnimatedDefaultTextStyle(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          style: muMuText(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: value && enabled ? MuMuPalette.tealDark : MuMuPalette.inkMuted,
+          ),
+          child: Text(value ? '开' : '关'),
+        ),
+      ),
+      const SizedBox(width: 5),
+      Theme(
+        data: _base.copyWith(switchTheme: SwitchTheme.of(context)),
+        child: Switch(value: value, onChanged: onChanged),
+      ),
+    ]);
   }
 }
 

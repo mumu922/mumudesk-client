@@ -271,6 +271,7 @@ struct UserData {
     delay: UserDelay,
     record: bool,
     joined_at: Option<Instant>, // set by on_connection_open; the start-up guard's clock
+    relay_bandwidth_mbps: Option<u32>,
 }
 
 #[cfg(windows)]
@@ -356,6 +357,8 @@ pub struct VideoQoS {
     bitrate_store: u32,
     adjust_ratio_instant: Instant,
     abr_config: bool,
+    /// The most restrictive signed-directory relay cap among active viewers.
+    relay_bandwidth_mbps: Option<u32>,
     first_reply_adjusts_ratio: bool, // false on Linux, where it can create vaapi twice
     #[cfg(test)]
     test_now: Option<Instant>,
@@ -371,6 +374,7 @@ impl Default for VideoQoS {
             bitrate_store: 0,
             adjust_ratio_instant: Instant::now(),
             abr_config: true,
+            relay_bandwidth_mbps: None,
             first_reply_adjusts_ratio: !cfg!(target_os = "linux"),
             #[cfg(test)]
             test_now: None,
@@ -430,6 +434,13 @@ impl VideoQoS {
         if self.ratio < BR_MIN_HIGH_RESOLUTION || self.ratio > BR_MAX {
             self.ratio = BR_BALANCED;
         }
+        if let Some(mbps) = self.relay_bandwidth_mbps {
+            let cap_kbps = mbps.saturating_mul(800);
+            if self.bitrate_store > cap_kbps {
+                let scale = cap_kbps as f32 / self.bitrate_store as f32;
+                self.ratio = (self.ratio * scale).max(BR_MIN_HIGH_RESOLUTION);
+            }
+        }
         self.ratio
     }
 
@@ -478,6 +489,19 @@ impl VideoQoS {
         // The stream follows the remaining viewers at once; a departed viewer's
         // start-up guard left with its entry.
         self.adjust_fps();
+        self.relay_bandwidth_mbps = self.users.values().filter_map(|u| u.relay_bandwidth_mbps).min();
+    }
+
+    /// Attach a signed relay-directory bandwidth cap to an authenticated viewer.
+    /// `None` means direct transport or an old directory entry without a cap.
+    pub fn set_user_relay_bandwidth(&mut self, id: i32, mbps: Option<u32>) {
+        if let Some(user) = self.users.get_mut(&id) {
+            user.relay_bandwidth_mbps = mbps.filter(|value| *value > 0);
+            self.relay_bandwidth_mbps = self.users.values().filter_map(|u| u.relay_bandwidth_mbps).min();
+            if self.relay_bandwidth_mbps.is_some() {
+                self.adjust_ratio(false);
+            }
+        }
     }
 
     pub fn user_custom_fps(&mut self, id: i32, fps: u32) {
@@ -1126,6 +1150,20 @@ mod tests {
             delay.add_delay(sample);
         }
         assert_eq!(delay.delay_history.len(), HISTORY_DELAY_LEN);
+    }
+
+    #[test]
+    fn signed_relay_bandwidth_cap_reduces_encoder_ratio() {
+        let mut qos = VideoQoS::default();
+        qos.on_connection_open(1);
+        qos.set_user_relay_bandwidth(1, Some(3));
+        qos.store_bitrate(4000);
+        let ratio = qos.ratio();
+        assert!(ratio < BR_BALANCED);
+        assert!(ratio >= BR_MIN_HIGH_RESOLUTION);
+        qos.on_connection_close(1);
+        qos.store_bitrate(4000);
+        assert_eq!(qos.ratio(), BR_BALANCED);
     }
 
     #[test]

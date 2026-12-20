@@ -1071,6 +1071,7 @@ class LegacyAb extends BaseAb {
 
   bool get readyForCurrentLogin => initialized && !abPulling && !_pushing &&
       _loadedFor != null && _loadedFor == _login;
+  String? get revisionTag => _etag;
 
   bool get emtpy => peers.isEmpty && tags.isEmpty;
   // licensedDevices is obtained from personal ab, shared ab restrict it in server
@@ -1374,6 +1375,7 @@ class LegacyAb extends BaseAb {
           a.alias == b.alias;
     }
 
+    final previous = _verifyWrites ? peers.map(Peer.copy).toList() : null;
     bool needSync = false;
     for (var i = 0; i < recents.length; i++) {
       var r = recents[i];
@@ -1392,7 +1394,8 @@ class LegacyAb extends BaseAb {
       }
     }
     if (needSync) {
-      await pushAb(toastIfSucc: false, toastIfFail: false);
+      final saved = await pushAb(toastIfSucc: false, toastIfFail: false);
+      if (!saved && previous != null) peers.assignAll(previous);
       gFFI.abModel._refreshTab();
     }
     // Pull cannot be used for sync to avoid cyclic sync.

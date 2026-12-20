@@ -13,6 +13,7 @@ import 'package:get/get.dart';
 import '../../common/widgets/vigem_installer_stub.dart'
     if (dart.library.io) '../../common/widgets/vigem_installer_io.dart';
 import 'mumudesk_theme.dart';
+import 'mumudesk_usb_host.dart' show MuMuUsbDeviceTile;
 
 class MuMuTunnels extends StatelessWidget {
   final FFI ffi;
@@ -403,24 +404,26 @@ class _UsbPanelState extends State<_UsbPanel> {
                 child: LinearProgressIndicator()),
           if (_message != null)
             Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(_message!)),
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(_message!, style: muMuText(fontSize: 13, height: 1.45)),
+            ),
           if (_readAt != null)
-            Text('上次读取 ${_readAt.toString().substring(11, 19)}，插拔设备后请刷新。'),
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text('上次读取 ${_readAt.toString().substring(11, 19)}，插拔设备后请刷新。',
+                  style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
+            ),
           for (final entry in devices.entries)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(entry.value,
-                  maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text(
-                  '总线 ${entry.key}${_attached[entry.key] == null ? "" : " · 已接入端口 ${_attached[entry.key]}"}'),
-              trailing: OutlinedButton(
-                onPressed: _busy
-                    ? null
-                    : () =>
-                        _change(entry.key, !_attached.containsKey(entry.key)),
-                child: Text(_attached.containsKey(entry.key) ? '断开' : '接入'),
-              ),
+            MuMuUsbDeviceTile(
+              description: entry.value,
+              busId: entry.key,
+              status: _attached[entry.key] == null
+                  ? '未接入'
+                  : '已接入端口 ${_attached[entry.key]}',
+              action: _attached.containsKey(entry.key) ? '断开' : '接入',
+              onPressed: _busy
+                  ? null
+                  : () => _change(entry.key, !_attached.containsKey(entry.key)),
             ),
         ],
       ),

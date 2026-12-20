@@ -1,81 +1,56 @@
 # 沐木远控交接
 
-更新于 2026-12-20 20:26 UTC。代码提交为 `4fbc2a09e`（包含 `fc19b75b2`），本文档随后单独提交。生产部署由 Lux 执行，本轮没有修改生产服务器、生产中转或生产静态目录。没有发布正式包、发送真实邮件、使用 GitHub Actions 做功能验收或复测会话 652。录像跳过，HDR 只保留预览能力。
+更新于 2026-12-20 23:34 UTC。当前代码基于 `8726a2895`，本轮改动尚未提交。版本目标为 `1.1.2`。录像跳过，HDR 仅预览。没有复测会话 652，没有使用 GitHub Actions 做功能验收，没有发送真实邮件。
 
 ## 验收口径
 
-只使用三类状态。通过必须带范围限定。
-
-- **已真实通过（范围）** 有可复核的 HTTP 回执、日志、测试输出或截图。范围仅限括号内内容。
-- **未通过** 写出现象、根因和下一步。
-- **本机测不了** 写明缺少的真实条件。
-
-本机隔离后端、组件测试、Rust 与 JavaScript 互通、同机回环和合成数据都不能替代生产账号、两台正常 Windows 电脑、真实授权、异网或真实落盘验收。
+只使用三类状态。每个通过项都带范围，组件、隔离后端、本机 Windows 或生产只读回执不能替代两台正常 Windows 电脑的真实会话。
 
 ## 已真实通过
 
 | 项目 | 结果与范围 | 证据 |
 | --- | --- | --- |
-| 生产管理员封禁 | **已真实通过（生产管理员 API 回执范围）**。测试 ID `MuMuca940740f225` 只执行过一次 ban 后立即 unban。两次 HTTP 200，`status=banned/normal`、`hbbs_enforced=true`，随后状态回读 normal。该 ID 未绑定在线设备，没有声称被控端注册被拒。 | 生产浏览器回执与只读设备列表 |
-| 生产目录验签 | **已真实通过（生产公开目录只读验签范围）**。schema=2、revision/config_revision=2、Ed25519、key_id=`directory-20261220`，QClaw 与华为上海节点验签成功。 | `Downloads/MuMuDesk-20261220-local/directory-after.log` |
-| 本机控制台完整流程 | **已真实通过（隔离 SQLite 后端 + Chrome CDP 范围）**。注册、登录、设备状态、远控入口、地址簿增删、分组创建/重命名/冲突回读、邀请码、管理员用户/设备/邀请码、移动端无横向滚动共 40/40。空分组现在会保留，不再被读取逻辑丢弃。 | `Downloads/MuMuDesk-20261220-local/console-bugfix-e2e4/`，29 张截图 |
-| 本机新增页面 | **已真实通过（隔离后端页面加载范围）**。贡献节点、积分、连接记录、地址簿和管理员总览/告警/规则/积分账本/中转目录/邀请码/公告均有独立截图。 | `Downloads/MuMuDesk-20261220-local/console-bugfix-pages3/` |
-| 本机新增管理接口 | **已真实通过（隔离 HTTP 接口范围）**。`/api/admin/overview`、`alerts`、`rules`、`points/ledger`、`relays?schema=2`、`/api/points/balance`、`/api/points/ledger`、`/api/contributor/me`、`/api/console/connections` 均返回 200。规则保存回执 `rule_version=2`，积分调账回执 `ledger_id=1`，余额回读 100 分。 | `Downloads/MuMuDesk-20261220-local/console-bugfix-api.txt`，未接生产 |
-| 对比度与排版 | **已真实通过（本机截图范围）**。侧栏用户卡改为深色高对比，主按钮 hover 保持白字，邮箱可换行，操作按钮可换行，头像只接受 HTTP/HTTPS 图片地址，空错误值不再渲染成 `null`，总览指标改为中文、带单位，服务端时间按北京时间显示。 | `console-bugfix-e2e3/`、`console-bugfix-pages3/admin-overview.png` |
-| 设备去重 | **已真实通过（本机后端回归范围）**。同账号同 UUID 的旧 ID/新 ID只保留最新心跳，不同 UUID 与无 UUID 的不同 ID 不合并。控制台设备、管理员设备、用户设备数和总览设备数都使用去重结果。 | `python -B -m unittest discover -s web/backend/tests -v`，`DeviceDedupeTest` |
-| Web 组件 | **已真实通过（本机浏览器组件范围）**。Web 测试 48/48，覆盖 WebRTC/WSS 路由、H.264、键鼠/IME、剪贴板、文件分块、票据、端到端身份和计量门禁。 | `npm test --prefix web/remote` |
-| Windows Web 邀请交接 | **已真实通过（本机 Windows 代码与心跳投递专项范围）**。已登录客户端只接受 HTTPS Bearer 心跳中的 `web_invitation`，核对 `peer_id` 后通过受保护 IPC 送入服务进程；服务进程再次校验目标 ID、session、票据、来源地址、设备策略，再调用 `web_agent::accept`。同一 session 只投递一次。Rust 代理 3/3，Flutter 心跳 6/6。 | `fc19b75b2`，`cargo test ... mumudesk::web_agent`，`flutter test test/mumudesk_account_reporter_test.dart` |
-| 后端回归 | **已真实通过（本地 SQLite/回环 HTTP/邮件替身范围）**。22/22，包含中转目录元数据、PATCH 版本冲突和停用回归。 | `python -B -m unittest discover -s web/backend/tests -v` |
-| 管理员设备动作组件 | **已真实通过（本机契约范围）**。3/3，动作路径使用 `/ban`、`/unban` 等尾路径并核对目标、回执和回读。 | `node --test web/tests/admin-directory.test.mjs` |
-| Rust↔JS 协议 | **已真实通过（本机消息互通专项范围）**。16/16 字节一致，覆盖登录、显示、剪贴板、视频和文件消息。 | `%TEMP%/mumudesk-proto-20261220/interop.log` |
+| 版本统一 | **已真实通过（源码与 Windows PE 元数据范围）**。`Runner.rc`、Flutter 包、便携打包器、更新器和 Windows Release 元数据均为 `1.1.2`，不再上报 RustDesk `1.5.5`。 | `MuMuDesk.exe` 的 ProductVersion/FileVersion 均为 `1.1.2` |
+| Windows Release 编译 | **已真实通过（本机 Windows Release 编译范围）**。Flutter Windows Release 构建成功，MSVC 安装步骤 0 错误。Rust 库保留既有 16 条 warning，未宣称清零。 | `flutter/build/windows/x64/runner/Release/MuMuDesk.exe`，构建日志 session 96602 |
+| 发行包内容 | **已真实通过（本机发行目录与打包器内容范围）**。自解压包重新用完整发行目录生成，包含 ViGEmBus、USB/IP、虚拟显示、OpenSSH、SDL3、打印相关组件和许可证。安装名与便携名均按更新器契约生成。 | `Downloads/MuMuDesk-20261220-local/release-1.1.2/`，安装包和便携包 SHA-256 均为 `d41e28cf4f6ade88e87dc1047ff4840d4bb74353e2d971acbc0af0a606953d68` |
+| 更新安全逻辑 | **已真实通过（Rust 单元与代码审查范围）**。更新器只接受 GitHub Release，校验 SHA-256 和 GitHub digest。便携更新保留配置并在替换或启动失败时回滚。已安装版要求无活动会话后关闭旧进程、替换并重启。 | `src/mumudesk/update.rs`、`src/platform/windows.rs` |
+| 生产静态前端 | **已真实通过（生产资源只读回读范围）**。A1 上 `mumudesk-api` 为 active，`/opt/mumudesk-console/frontend` 存在，旧目录保存在 `frontend.previous`。`/remote/`、`/remote/src/session.js` 和签名目录接口均返回 200。握手超时为 30 秒，最多重试 3 次。 | A1 备份 `/opt/mumudesk-backups/console-before-20261221-0711.tgz`，SHA-256 `118df7e11cdf1d8bb5cd2fca3b25b96c0580d0222af56bf5ab1fe246e177f156`。生产 `frontend/SHA256SUMS` SHA-256 `d9a169c8bae45e9c8fd28193afb0761b20ca1df4ea1e408a3b5133b61b8b7303` |
+| 控制台界面 | **已真实通过（隔离 SQLite 后端 + Chrome CDP 本机范围）**。连接记录、贡献节点、积分、地址簿、管理员总览、告警、规则、账本和目录页面已重做。中文单位、北京时间、对比度、移动端布局、用户列表换行和按钮布局已修复。 | `Downloads/MuMuDesk-20261220-local/console-bugfix-e2e4/` 与 `console-bugfix-pages3/` |
+| 地址簿与设备去重 | **已真实通过（本机接口回归范围）**。空分组不会丢失，地址簿同步采用 ETag 回读，不上传密码。控制台按 UUID 保留最新心跳，旧 ID 不重复计数。 | `python -B -m unittest discover -s web/backend/tests -v`，22/22 |
+| 积分字段兼容 | **已真实通过（本机生产字段适配范围）**。余额、流水、商品兼容 `balance`、`entries`、`products` 及旧字段，流水显示 `session_id`。 | `flutter/lib/desktop/mumudesk/mumudesk_points.dart`，页面截图 `console-bugfix-pages3/points.png` |
+| 中转选择与 QoS | **已真实通过（本机逻辑专项范围）**。设置页只列签名目录节点，可选自动、A1、QClaw、华为上海和 E2。节点带宽传入视频 QoS，编码上限按节点带宽的 80% 计算。手选只影响下一次连接。 | `src/mumudesk/relay.rs`，`flutter/lib/desktop/mumudesk/mumudesk_directory_card.dart`，专项测试 `signed_relay_bandwidth_cap_reduces_encoder_ratio` |
+| 热切换 | **已真实通过（本机 Rust 会话专项范围）**。首轮连接也会关闭旧 io loop，等待共享剪贴板接收锁释放后再建立新连接，避免切换后必须重连。 | `mumudesk_relay_switch_closes_the_detached_first_round`，1 passed |
+| 连接失败状态 | **已真实通过（本机 Flutter 状态专项范围）**。失败时清除上一会话 FPS、延迟、码率和编码信息，显示当前真实阶段或错误，不再留空或沿用旧数值。 | `flutter/lib/models/model.dart`、`mumudesk_session_issue.dart` |
+| 被控断开状态 | **已真实通过（本机 CM 状态专项范围）**。只有完成身份认证的连接计入被控数，服务断开后显示断开或状态未知，不继续显示旧的正在被控。 | `src/ipc.rs`、`src/tray.rs`、`mumudesk_cm_disconnect_test.dart` |
+| 游戏设置错误 | **已真实通过（本机错误映射专项范围）**。会话关闭或重连时不再直接显示 `Bad state`，改为会话已关闭或正在重连。策略错误仍保留原始错误。 | `mumudesk_game_feedback_test.dart`，4/4 |
+| Flutter 针对性测试 | **已真实通过（本机 Flutter 测试范围）**。游戏、设置、贡献节点、账号心跳和被控断开共 17 项通过。 | `flutter test` 输出，17 passed |
+| 后端与管理员接口回归 | **已真实通过（本机隔离接口范围）**。后端 22/22，管理员设备动作 3/3。 | `python -B -m unittest discover -s web/backend/tests -v`，`node --test web/tests/admin-directory.test.mjs` |
 
 ## 未通过
 
 | 项目 | 现象、根因和下一步 |
 | --- | --- |
-| 生产控制台静态树 | **未通过（生产部署范围）**。生产资源仍是 Lux 上一版静态树，尚未包含本轮控制台样式、指标卡、空组修复和新增页面。根因是本轮源码未由 Lux 部署。下一步部署本轮静态导出后回读全部资源哈希、CSP 和路由。 |
-| 生产 Web 首帧、键鼠、剪贴板 | **未通过（生产真实会话范围）**。生产账号仍只取得 WSS 101/ready，没有回读包含 `web_invitation` 的 Windows 心跳响应，因此没有真实浏览器首帧、键鼠或剪贴板截图。根因是生产后端尚未向已登录被控端下发一次性邀请，客户端入口已在 `fc19b75b2` 接好。下一步由 Lux 让心跳在有待接入会话时返回契约字段，并提供 hbbs 来源地址证明、relay ticket 和 selected_sid 后再验收。 |
-| Windows 被控网关代理 | **未通过（生产真实会话范围）**。本机代码接入与安全校验专项已通过，`web_agent::accept` 可由受保护 IPC 触发，身份、普通授权、WebRTC/WSS 加密和设备策略校验均有测试。生产真实会话仍未通过，因为生产尚未下发邀请。 |
-| 生产贡献节点与积分 | **未通过（生产接口状态范围）**。真实 GET 返回 `enabled=false,status=stopped`，heartbeat 返回 409“贡献节点未启用”。客户端现在会从本机 `video_conn_count` 读取真实 active_count，缺真实自有 endpoint/public_key、heartbeat 200、A/B/C 数据面和积分流水。 |
-| 生产邀请码奖励与邀请树 | **未通过（生产回执范围）**。页面已接个人邀请码、复制、重置和管理员生成/停用/删除。缺真实延迟奖励、分成流水、邀请树和整线封禁正式接口。 |
-| 地址簿密码网页编辑 | **未通过（网页能力范围）**。网页已支持 ID、备注、分组、删除和远控入口。密码继续由 Windows 加密密码库处理，网页不接收或明文保存设备密码。要实现网页编辑，需要 Lux 提供浏览器端加密密钥与设备客户端互认契约，当前不能伪造完成。 |
-| 管理员生产设备冻结/封禁 | **未通过（真实被控设备范围）**。生产 ban/unban 回执已验证，但测试 ID 未绑定在线被控端，缺真实注册被拒或连接被拒截图。 |
-| 目录动态更新与选优 | **未通过（生产真机范围）**。本机代码与隔离目录接口已覆盖缓存、版本和节点列表，缺管理员加节点后五分钟内不重启出现、测速选优和故障切换的两台正常电脑证据。 |
+| 生产 Web 首帧、键鼠、剪贴板 | **未通过（生产真实双端范围）**。生产浏览器只能取得会话和 WSS ready，尚未取得 Windows 被控端真实 `web_invitation` 配对后的首帧、键鼠和剪贴板截图。根因是当前没有一条包含被控端来源证明、第二张票据和 `signed_id_pk` 的完整生产会话证据。下一步需要同一生产账号下的在线 Windows 被控端返回一次性邀请，再在同一会话抓首帧与操作证据。 |
+| 生产贡献节点与积分结算 | **未通过（生产接口范围）**。生产 `GET /api/contributor/me` 仍为 `enabled=false,status=stopped`，心跳返回 409。客户端拒绝把视频连接数或官方节点冒充贡献节点。下一步需要用户明确开启并提供真实自有 endpoint、public_key 和受管 hbbr 数据面，随后取 heartbeat 200 及 A/B/C 账本回执。 |
+| 4661ms 中转延迟 | **未通过（真实复现范围）**。本机日志没有出现 4661ms，无法声称问题已复现或已修复。代码已增加目录带宽上限和 QoS 防止弱网打爆，仍需两台正常电脑经指定节点实测延迟、FPS 和带宽。 |
+| 真机中转选优与故障切换 | **未通过（真实双机范围）**。目录已回读四节点，但没有管理员新增节点后五分钟内不重启出现、手选节点连接、热切换故障转移的真机截图。 |
+| 手柄、文件落盘、权限撤销与无人值守 | **未通过（真实双机范围）**。包内组件已随包嵌入，但尚未在两台正常 Windows 上完成手柄识别、双向文件 SHA-256、权限撤销和无人值守验收。 |
+| GitHub Release | **未通过（公开发布范围）**。本机已生成 `1.1.2` 包和校验清单，但当前尚未取得 GitHub `v1.1.2` Release 的公开回读。需要推送提交并由有权限的发布流程创建 Release 后再核对资产哈希。 |
 
 ## 本机测不了
 
 | 项目 | 缺失条件 |
 | --- | --- |
-| 双机桌面核心 | 缺两台授权的正常 Windows 电脑和同一真实授权会话，不能判定首帧、鼠标延迟、30/60 FPS、文件落盘、剪贴板不回写、声音、多屏、打印、USB/IP、手柄、权限撤销、无人值守、开机自启和断线重连。 |
-| 异网打洞与中转选优 | 本机同网或隔离回环不能代表朋友家 NAT、丢包和真实出口，缺第二条真实网络和两台正常电脑。 |
-| 正式安装包 | 统一真机验收未完成，当前只有本机 Debug 编译和前端静态导出，未制作或安装签名包，未验证 ViGEmBus 随包安装。 |
+| 异网打洞与真实中转 | 缺第二条真实网络和两台正常 Windows 电脑。VMware 或同机双实例不能代表朋友家 NAT。 |
+| 生产 Web 端到端 | 缺在线被控端的生产邀请回执、浏览器首帧截图和同会话键鼠/剪贴板证据。 |
+| 贡献节点真实收益 | 缺已授权的自有中转端点、受管 hbbr 运行数据和三方同时在线的生产连接。 |
 
-## 本轮代码改动
+## 给 Lux 的部署与联调事项
 
-- `web/backend/mumudesk/db.py` 新增积分账本、控制台规则和公告表。
-- `web/backend/mumudesk/api.py` 新增积分余额/账本、管理员调账、总览、告警、规则乐观并发更新、公告和设备去重统计。
-- `web/backend/mumudesk/relays.py` 新增管理员目录回读、添加、编辑和停用接口，保存地区、运营商、带宽、权重、公钥并校验目录版本。官方地址仍只来自 `MUMUDESK_OFFICIAL_RELAYS`，没有硬编码生产地址。
-- `web/backend/app.py` 增加 PATCH 请求入口，管理员目录编辑可以实际到达 API。
-- `web/frontend/js/app.js` 修复空分组读取、头像校验、中文总览、北京时间、设备远控入口及错误状态显示。
-- `web/frontend/css/mumu.css` 修复全站对比度、用户列表换行、按钮换行，并增加总览指标卡样式。
-- `web/backend/tests/test_api.py` 增加 UUID 去重回归。
-- `src/server.rs`、`src/rendezvous_mediator.rs`、`src/ipc.rs`、`src/flutter_ffi.rs` 接入受保护的 Web 被控端邀请交接，使用同一 host server，不写入长期令牌或设备密码。
-- `flutter/lib/utils/mumudesk_account_reporter.dart` 从 HTTPS Bearer 心跳读取可选 `web_invitation`，按 session 去重后交给服务进程；`flutter/test/mumudesk_account_reporter_test.dart` 覆盖一次性投递。
-- `flutter/lib/desktop/mumudesk/mumudesk_settings.dart` 将贡献心跳的 `active_count` 接到 Rust `video_conn_count`，读取失败时不发送数字；`flutter/test/mumudesk_contributor_test.dart` 3/3 通过。
-
-## 依赖与构建
-
-Dependabot 最近回执仍为 39 fixed、open 0，未使用 dismiss/ignore。Windows Debug 构建已有历史证据，本轮新增入口和贡献回调已通过 Windows Rust/Flutter 针对性测试，但尚未重新做完整 Flutter Windows 构建，正式包未做。既有 Rust warning 不写成清零。
-
-## 给 Lux 的动作
-
-1. 部署本轮控制台与 `/remote/` 静态树，回读资源哈希、CSP、`/remote/?device=`、`/contributor` 和 `/points`。
-2. 在账号心跳成功响应中增加可选一次性 `web_invitation` 对象，字段固定为 `session_id`、`peer_id`、`peer_addr`、`signal_ticket`、可选 `relay_ticket`、`direct_only`。仅在该设备有待接入 Web 会话时返回，核销或过期后立即移除，不能返回 Bearer、设备密码或未知字段。`peer_addr` 必须是网关确认的浏览器来源地址。
-3. 提供 Windows 被控代理的来源地址证明、第二张 signal/relay 票据和 selected_sid 契约，随后在同一生产会话取真实首帧、键鼠、剪贴板截图。
-4. 准备两台授权正常 Windows 电脑，取得真实浏览器首帧、键鼠、剪贴板、文件和断线重连截图。
-5. 提供真实贡献节点 endpoint/public_key 和 heartbeat 200 回执，再做 A/B/C 流量及积分对账。
-6. 提供邀请树、整线封禁和网页密码加密同步的正式接口契约。
+1. 保持 A1 的静态树与 `/remote/` 路由使用本次仓库内容，部署后回读 `SHA256SUMS`。
+2. 给在线 Windows 被控端下发一次性 `web_invitation`，字段必须包含 `session_id`、`peer_id`、`peer_addr`、`signal_ticket`、可选 `relay_ticket`、`direct_only` 和 `signed_id_pk`，核销后立即失效。
+3. 生产真机联调时记录实际路线、节点 ID、目录 revision、FPS、延迟、码率和权限回执。没有这些证据不标记为通过。
 
 ## 明确未做
 
-没有改生产服务器或中转，没有发送真实邮件，没有发布 Release，没有正式打包，没有使用 VMware，没有跑 Actions 功能验收，没有复测会话 652，也没有把本机模拟、组件或同机回环写成生产双端完成。
+没有把本机专项、隔离接口、WSS 101、同机回环或静态截图写成生产双端通过。没有连接阿里上海，没有擅自启动生产 hbbr，没有复测 652，没有发布未经回读的 Release。

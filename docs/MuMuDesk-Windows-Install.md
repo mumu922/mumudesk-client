@@ -6,12 +6,12 @@
 
 ## 安装
 
-双击 `MuMuDesk-1.1.1-windows-x86_64-install.exe`，安装页勾选“安装 ViGEmBus 手柄驱动”即可随沐木远控一起安装。该选项会调用 Windows 已提升的安装流程，用户仍会看到 Windows 的授权提示，拒绝授权会保留沐木远控本体并显示真实失败原因。
+双击 `MuMuDesk-1.1.2-windows-x86_64-install.exe`，安装页勾选“安装 ViGEmBus 手柄驱动”即可随沐木远控一起安装。该选项会调用 Windows 已提升的安装流程，用户仍会看到 Windows 的授权提示，拒绝授权会保留沐木远控本体并显示真实失败原因。
 
 无人值守安装可以使用：
 
 ```text
-MuMuDesk-1.1.1-windows-x86_64-install.exe --silent-install vigembus=1
+MuMuDesk-1.1.2-windows-x86_64-install.exe --silent-install vigembus=1
 ```
 
 该参数只选择驱动安装，不绕过 Windows 的系统授权策略。需要完全不安装驱动时省略 `vigembus=1`。
@@ -40,7 +40,7 @@ QClaw 是客户端内置首选中转。华为上海不写死在包内，由生�
 
 设置中心的“客户端更新”直接读取 `mumu922/mumudesk-client` 的 GitHub Release。检查结果会显示版本号、发布日期、Release 说明和安装包大小。下载阶段读取同一 Release 的 `SHA256SUMS.txt`，校验完整安装包后才允许进入“空闲时安装”。有活动远控、文件、终端或端口会话时，安装会延后，不会中断当前连接。安装启动后由 Windows 更新流程替换程序并重启客户端。
 
-便携版不会静默替换正在运行的程序。它会把已校验的安装包留在更新目录，退出客户端后手动打开该文件即可完成升级。
+便携版更新会先校验下载包，备份当前可执行文件为 `.previous`，关闭当前客户端和关联服务进程，替换原启动文件并自动启动新版。替换或启动失败时恢复 `.previous`。配置目录、地址簿和账号数据保留在原位置，不随更新包覆盖。便携版不要求用户另找下载目录或手动定位新文件。
 
 ## 界面
 

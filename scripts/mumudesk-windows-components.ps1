@@ -12,7 +12,18 @@ New-Item -ItemType Directory -Path $drivers,$ssh,$notices,$Downloads -Force | Ou
 function Get-MuMuComponent([string]$Url, [string]$Hash, [string]$Name) {
     $file = Join-Path $Downloads $Name
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) {
-        Invoke-WebRequest -Uri $Url -OutFile $file -MaximumRetryCount 3 -RetryIntervalSec 4
+        $downloaded = $false
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+                Invoke-WebRequest -Uri $Url -OutFile $file -UseBasicParsing -ErrorAction Stop
+                $downloaded = $true
+                break
+            } catch {
+                if ($attempt -eq 3) { throw }
+                Start-Sleep -Seconds 4
+            }
+        }
+        if (!$downloaded) { throw "Download failed for $Name" }
     }
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Hash) {
         throw "SHA-256 mismatch for $Name"

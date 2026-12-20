@@ -1,6 +1,5 @@
 use super::{validate_install_app_name, CursorData, ResultType};
 use crate::{
-    common::PORTABLE_APPNAME_RUNTIME_ENV_KEY,
     custom_server::*,
     ipc,
     privacy_mode::win_topmost_window::{self, WIN_TOPMOST_INJECTED_PROCESS_EXE},
@@ -3707,13 +3706,16 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
 chcp 65001
 sc stop {app_name}
 taskkill /F /IM {app_name}.exe{filter}
+copy /B /Y \"{exe}\" \"{exe}.previous\" || exit /b 1
 {reg_cmd}
 {copy_exe}
+if errorlevel 1 (copy /B /Y \"{exe}.previous\" \"{exe}\" > nul & exit /b 1)
 {rename_exe}
 {remove_meta_toml}
 {restore_service_cmd}
 {uninstall_printer_cmd}
 {install_printer_cmd}
+del /F /Q \"{exe}.previous\" > nul 2>&1
 {sleep}
     ",
         app_name = app_name,
@@ -3786,6 +3788,59 @@ taskkill /F /IM {app_name}.exe{filter}
     log::info!("Update completed.");
 
     Ok(())
+}
+
+/// Replace a portable package in place without asking the user to locate or
+/// reopen a downloaded file.  The wrapper path is supplied by the portable
+/// launcher through `MUMUDESK_LAUNCH_PACKAGE`, so configuration remains in the
+/// same per-user data directory.  The old package is retained until the new
+/// wrapper starts successfully and is restored on any copy or launch error.
+pub fn update_portable_to_verified(
+    file: &str,
+    expected_sha256: &str,
+    expected_size: u64,
+) -> ResultType<()> {
+    let package = std::env::var("MUMUDESK_LAUNCH_PACKAGE")
+        .map_err(|_| anyhow!("便携版启动路径不可用，请从原便携包启动后再更新"))?;
+    let package_path = PathBuf::from(package);
+    validate_install_value(
+        package_path
+            .to_str()
+            .ok_or_else(|| anyhow!("便携版启动路径无效"))?,
+    )?;
+    let metadata = fs::metadata(file)?;
+    if !metadata.is_file() || metadata.len() != expected_size {
+        bail!("便携版更新文件大小校验失败");
+    }
+    let update = copy_and_verify_update_file_sha256(file, expected_sha256)?;
+    let source = match update.path_str() {
+        Ok(path) => path.to_owned(),
+        Err(err) => {
+            update.cleanup();
+            return Err(err);
+        }
+    };
+    let package = package_path.to_string_lossy().to_string();
+    let backup = format!("{package}.previous");
+    let pid = std::process::id();
+    let source = installer_shell::path_for_cmd_environment(Path::new(&source))?;
+    let package_cmd = installer_shell::path_for_cmd_environment(Path::new(&package))?;
+    let backup_cmd = installer_shell::path_for_cmd_environment(Path::new(&backup))?;
+    let commands = format!(
+        "set \"RUSTDESK_PORTABLE_SOURCE={source}\"\r\n\
+         set \"RUSTDESK_PORTABLE_PACKAGE={package_cmd}\"\r\n\
+         set \"RUSTDESK_PORTABLE_BACKUP={backup_cmd}\"\r\n\
+         copy /B /Y \"%RUSTDESK_PORTABLE_PACKAGE%\" \"%RUSTDESK_PORTABLE_BACKUP%\" > nul || exit /b 1\r\n\
+         taskkill /F /PID {pid} /T > nul 2>&1\r\n\
+         timeout /t 2 /nobreak > nul\r\n\
+         copy /B /Y \"%RUSTDESK_PORTABLE_SOURCE%\" \"%RUSTDESK_PORTABLE_PACKAGE%\" > nul || (copy /B /Y \"%RUSTDESK_PORTABLE_BACKUP%\" \"%RUSTDESK_PORTABLE_PACKAGE%\" > nul & exit /b 1)\r\n\
+         start \"\" /wait \"%RUSTDESK_PORTABLE_PACKAGE%\"\r\n\
+         if not \"%ERRORLEVEL%\"==\"0\" (copy /B /Y \"%RUSTDESK_PORTABLE_BACKUP%\" \"%RUSTDESK_PORTABLE_PACKAGE%\" > nul & exit /b 1)\r\n\
+         del /f /q \"%RUSTDESK_PORTABLE_BACKUP%\" > nul 2>&1\r\n"
+    );
+    let result = run_cmds(commands, false, "portable-update");
+    update.cleanup();
+    result
 }
 
 fn normalize_msi_product_code(value: &str) -> Option<String> {

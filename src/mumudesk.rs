@@ -49,7 +49,7 @@ pub(crate) fn check_peer_id(id: &str) -> ResultType<()> {
 
 pub(crate) fn relay_server(offered: String) -> String {
     if is_windows_client() {
-        PRIMARY_RELAY.to_owned()
+        crate::mumudesk::relay::selected_endpoint().unwrap_or_else(|| PRIMARY_RELAY.to_owned())
     } else {
         offered
     }

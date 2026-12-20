@@ -200,7 +200,7 @@ test('direct-only, rejected, unapproved and unencrypted sessions never request r
   for (const auth of [{ direct_only: true }, { allowed: false }, { allowed: true, route: 'direct_only' },
     { allowed: true, degrade: 'direct_only' }, {}]) {
     const h = gateway({ auth, direct: false, ticket: { ice_servers: [{ urls: 'turn:x' }, { urls: 'stun:y' }] } });
-    const session = new WebRemoteSession(h.options);
+    const session = new WebRemoteSession({ ...h.options, maxHandshakeRetries: 0 });
     await h.start(session);
     assert.deepEqual(h.rtc.iceServers, [{ urls: 'stun:y' }]);
     assert.equal(session.state, 'failed');
@@ -210,7 +210,7 @@ test('direct-only, rejected, unapproved and unencrypted sessions never request r
   for (const blocked of ['allowed_transports', 'no encryption']) {
     const h = gateway({ direct: false, ticket: blocked === 'allowed_transports' ? { allowed_transports: ['webrtc-direct'] } : {} });
     if (blocked === 'no encryption') Object.assign(h.options, { peerProtocol: undefined, encodeMessage() {}, decodeMessage() {} });
-    const session = new WebRemoteSession(h.options);
+    const session = new WebRemoteSession({ ...h.options, maxHandshakeRetries: 0 });
     await h.start(session);
     assert.equal(session.state, 'failed');
     assert.match(h.notices.at(-1), blocked === 'allowed_transports' ? /未允许/ : /端到端认证/);
@@ -236,13 +236,13 @@ test('identity failure or post-open WebRTC loss terminates without a silent down
 test('relay and signal timeouts release the session, retries ignore stale callbacks and reset usage', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = gateway({ direct: false, ticket: { role: 'contributor' } });
-  const session = new WebRemoteSession(h.options);
+  const session = new WebRemoteSession({ ...h.options, maxHandshakeRetries: 0 });
   await session.start();
-  t.mock.timers.tick(15001);
+  t.mock.timers.tick(30001);
   assert.equal(session.state, 'failed');
   assert.match(h.notices.at(-1), /信令连接超时/);
   await h.start(session);
-  t.mock.timers.tick(15001);
+  t.mock.timers.tick(30001);
   assert.equal(session.state, 'failed');
   assert.match(h.notices.at(-1), /中继连接超时/);
   for (const bytes of [1, 2]) {

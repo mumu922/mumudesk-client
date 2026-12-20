@@ -87,7 +87,7 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
     }
   }
 
-  Future<void> _refresh({bool local = false}) async {
+  Future<void> _refresh({bool local = false, bool refreshBook = false}) async {
     if (_saving || !_sync.current) return;
     if (_hasDraft) {
       final discard = await showDialog<bool>(
@@ -112,6 +112,11 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
         _revision = null;
         _load();
         return;
+      }
+      if (refreshBook) {
+        final loaded = await gFFI.abModel.refreshForLogin();
+        if (!mounted || !_sync.current) return;
+        if (!loaded) throw const FormatException('无法确认最新地址簿，请刷新账号信息后重试');
       }
       var remote = await _sync.read();
       if (!mounted || !_sync.current) return;
@@ -392,7 +397,7 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
             Text('未确认的草稿  ',
                 style: muMuText(color: MuMuPalette.amber, fontSize: 12)),
           TextButton.icon(
-            onPressed: _saving ? null : () => _refresh(),
+            onPressed: _saving ? null : () => _refresh(refreshBook: true),
             icon: Icon(_cloud ? Icons.sync : Icons.cloud_outlined, size: 16),
             label: Text(_saving
                 ? '正在处理分组…'
@@ -400,7 +405,7 @@ class _MuMuDeviceGridState extends State<MuMuDeviceGrid> {
                     ? '开启分组同步'
                     : _revision == null
                         ? '云端分组未确认，点击重试'
-                        : '刷新云端分组'),
+                        : '刷新地址簿与分组'),
           ),
           if (_cloud)
             TextButton(

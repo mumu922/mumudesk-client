@@ -2,6 +2,13 @@ import 'package:flutter_hbb/desktop/mumudesk/mumudesk_game_feedback.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('closed bridge errors do not expose the generic Bad state text', () {
+    expect(muMuGameErrorText(StateError('Bad state: No element')),
+        contains('正在重连'));
+    expect(muMuGameErrorText(StateError('本机策略限制')), '本机策略限制');
+    expect(muMuGameErrorText(FormatException('回执无效')), '回执无效');
+  });
+
   test('a queued request or a denied edit is not an applied preset', () {
     final pending = MuMuGameFeedback.parse('{"status":"pending","id":3}');
     expect(pending.hasSettings, isFalse);

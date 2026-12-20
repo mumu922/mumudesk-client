@@ -265,7 +265,7 @@ export function mountRemote(root) {
         if (active !== ctx) return;
         if (state === 'failed' || state === 'closed') return finish(detail || '连接已断开');
         if (state === 'authorized') {
-          ctx.deadline = setTimeout(() => fail('对方已授权，20 秒内未收到可绘制的首帧。'), 20000);
+          ctx.deadline = setTimeout(() => fail('对方已授权，30 秒内未收到可绘制的首帧。'), 30000);
         }
         if (states[state] && !ctx.painted) {
           status('connecting', states[state], detail || '正在通过同源网关协商连接。');

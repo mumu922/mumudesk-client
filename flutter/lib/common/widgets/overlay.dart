@@ -595,6 +595,7 @@ class _QualityMonitorState extends State<QualityMonitor> {
 
   Widget _statsCard(
       BuildContext context, QualityMonitorModel qualityMonitorModel) {
+    final hint = widget.desktopDock ? qualityMonitorModel.sessionHint : null;
     return Container(
       constraints: const BoxConstraints(maxWidth: 200),
       padding: const EdgeInsets.all(8),
@@ -642,24 +643,36 @@ class _QualityMonitorState extends State<QualityMonitor> {
                 ),
               ],
             ),
-          _row("Speed", qualityMonitorModel.data.speed ?? '-'),
-          _row("FPS", qualityMonitorModel.data.fps ?? '-'),
-          _row(
-              "Delay",
-              "${qualityMonitorModel.data.delay == null ? '-' : (qualityMonitorModel.data.fps ?? "").replaceAll(' ', '').replaceAll('0', '').isEmpty ? 0 : qualityMonitorModel.data.delay}ms",
-              rightColor: Colors.green),
-          _row("Target Bitrate",
-              "${qualityMonitorModel.data.targetBitrate ?? '-'}kb"),
-          _row("Codec", qualityMonitorModel.data.codecFormat ?? '-'),
-          _row("Chroma", qualityMonitorModel.data.chroma ?? '-'),
-          if (qualityMonitorModel.webrtcTransport != null)
-            _row("Transport", qualityMonitorModel.webrtcTransport!),
+          if (widget.desktopDock) ...[
+            if (hint != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Text(hint,
+                    style: const TextStyle(color: Colors.white, fontSize: 12)),
+              ),
+            for (final sample in qualityMonitorModel.sessionSamples.entries)
+              _row(sample.key, sample.value),
+          ] else ...[
+            _row("Speed", qualityMonitorModel.data.speed ?? '-'),
+            _row("FPS", qualityMonitorModel.data.fps ?? '-'),
+            _row(
+                "Delay",
+                "${qualityMonitorModel.data.delay == null ? '-' : (qualityMonitorModel.data.fps ?? "").replaceAll(' ', '').replaceAll('0', '').isEmpty ? 0 : qualityMonitorModel.data.delay}ms",
+                rightColor: Colors.green),
+            _row("Target Bitrate",
+                "${qualityMonitorModel.data.targetBitrate ?? '-'}kb"),
+            _row("Codec", qualityMonitorModel.data.codecFormat ?? '-'),
+            _row("Chroma", qualityMonitorModel.data.chroma ?? '-'),
+            if (qualityMonitorModel.webrtcTransport != null)
+              _row("Transport", qualityMonitorModel.webrtcTransport!),
+          ],
         ],
       ),
     );
   }
 
   Widget _collapsedCard(QualityMonitorModel qualityMonitorModel) {
+    final samples = qualityMonitorModel.sessionSamples;
     return Material(
       color: MyTheme.canvasColor.withAlpha(230),
       borderRadius: BorderRadius.circular(10),
@@ -673,7 +686,8 @@ class _QualityMonitorState extends State<QualityMonitor> {
             children: [
               const Icon(Icons.insights_rounded, size: 15, color: Colors.white),
               const SizedBox(width: 5),
-              Text('FPS ${qualityMonitorModel.data.fps ?? '-'}',
+              Text(samples['解码帧率'] ?? samples['网络延迟'] ??
+                  (qualityMonitorModel.data.issue != null ? '连接异常' : '查看状态'),
                   style: const TextStyle(color: Colors.white, fontSize: 11)),
               const SizedBox(width: 3),
               const Icon(Icons.expand_less_rounded,

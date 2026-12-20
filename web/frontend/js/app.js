@@ -330,7 +330,7 @@ function connectionGuideModal({ iconName = 'monitor', title, subtitle, id, rows 
         h('div', { class: 'detail-id-value' }, formatId(id)),
         h('div', { class: 'detail-id-actions' },
           h('button', { class: 'btn btn-primary', type: 'button', onclick: () => copyText(id, '已复制设备 ID') }, icon('copy', 15), '复制设备 ID'),
-          h('a', { class: 'btn btn-outline', href: `/remote/?device=${encodeURIComponent(String(id))}` }, icon('monitor', 15), '浏览器远控'),
+          h('a', { class: 'btn btn-outline', href: `/remote/?v=1.1.2&device=${encodeURIComponent(String(id))}` }, icon('monitor', 15), '浏览器远控'),
         ),
       ),
       rows.length
@@ -389,7 +389,7 @@ function remoteTarget(path) {
   if (!/^\/remote\/?(?:\?|$)/.test(path)) return '';
   const params = new URL(path, location.origin).searchParams;
   const id = (params.get('device') || params.get('device_id') || '').trim();
-  return id ? '/remote/?device=' + encodeURIComponent(id) : '/remote/';
+  return id ? '/remote/?v=1.1.2&device=' + encodeURIComponent(id) : '/remote/?v=1.1.2';
 }
 
 function loginTarget() {
@@ -1110,7 +1110,7 @@ function deviceCard(dev) {
   const online = dev.online === true;
   const remoteButton = h('a', {
     class: `btn btn-primary btn-xs device-remote ${online ? '' : 'is-disabled'}`,
-    href: online ? `/remote/?device=${encodeURIComponent(String(dev.id || ''))}` : undefined,
+    href: online ? `/remote/?v=1.1.2&device=${encodeURIComponent(String(dev.id || ''))}` : undefined,
     'aria-disabled': String(!online),
     title: online ? '打开浏览器远控' : '设备离线，无法发起 Web 远控',
     onclick: (e) => {
@@ -1223,6 +1223,7 @@ async function renderAddressBook(root) {
   content.appendChild(body);
 
   let ab = { tags: [], peers: [], tag_colors: '{}' };
+  let accountDevices = null;
   let bookTag = null;
   const all = '全部设备';
   const unassigned = '未分组';
@@ -1404,6 +1405,48 @@ async function renderAddressBook(root) {
     }, options.map((name) => h('option', { value: name, selected: current === name }, name)));
   }
 
+  async function importDevices(devices, button) {
+    if (!loaded || body.inert || !currentAccount()) return;
+    body.inert = addBtn.disabled = true;
+    button.textContent = '正在同步…';
+    try {
+      const next = { ...ab, peers: [...ab.peers, ...devices] };
+      await saveAb(next, '已同步 ' + devices.length + ' 台设备到云端地址簿', true);
+    } catch (err) {
+      if (!currentAccount()) return;
+      toast([409, 412].includes(err.status)
+        ? '其他设备已修改地址簿，正在刷新，请核对后再同步。' : errText(err), 'error');
+      await load();
+    } finally {
+      body.inert = addBtn.disabled = false;
+    }
+  }
+
+  function pendingDevices(peers) {
+    if (!accountDevices) {
+      return h('div', { class: 'toolbar' }, '账号设备暂时无法读取，云端地址簿仍可使用。',
+        h('button', { class: 'btn btn-outline btn-sm', onclick: load }, '重新读取'));
+    }
+    const known = new Set(peers.map(peer => peer.id));
+    const pending = accountDevices.filter(device => !known.has(device.id));
+    if (!pending.length) return null;
+    const syncButton = (devices, label) => h('button', {
+      class: 'btn btn-outline btn-sm', type: 'button', disabled: !!draft,
+      onclick: event => importDevices(devices, event.currentTarget),
+    }, label);
+    return h('section', { class: 'card card-pad ab-pending', style: { marginBottom: '16px' } },
+      h('div', { class: 'toolbar' },
+        icon('monitor', 18), h('h3', { class: 'card-title' }, '我的设备 · ' + pending.length + ' 台待同步'),
+        h('span', { class: 'toolbar-spacer' }),
+        pending.length > 1 && syncButton(pending, '全部同步到地址簿')),
+      pending.map(device => h('div', { class: 'toolbar' },
+        h('div', { class: 'peer-title' },
+          h('div', { class: 'peer-name' }, device.alias || '未命名设备'),
+          h('div', { class: 'peer-sub' }, formatId(device.id))),
+        syncButton([device], '同步到地址簿'))),
+      h('p', { class: 'card-sub' }, '只同步设备 ID 和名称。已保存的备注保持不变，移除的设备不会自动添加。'));
+  }
+
   function renderList() {
     const peers = Array.isArray(ab.peers) ? ab.peers : [];
     const membership = new Map();
@@ -1429,8 +1472,11 @@ async function renderAddressBook(root) {
     }
     const groupOf = (peer) => membership.get(peer.id) || unassigned;
     const visible = filter === all ? peers : peers.filter((peer) => groupOf(peer) === filter);
+    const pending = filter === all && pendingDevices(peers);
+    body.replaceChildren(toolbar);
+    if (pending) body.append(pending);
     if (!peers.length) {
-      body.replaceChildren(toolbar, h('div', { class: 'card empty-state' },
+      body.append(h('div', { class: 'card empty-state' },
         h('div', { class: 'empty-icon' }, icon('book', 30)),
         h('h3', { class: 'empty-title' }, '地址簿里还没有设备'),
         h('p', { class: 'empty-text' }, '添加常用电脑的沐木远控 ID 和备注名称，之后在客户端和这里都能快速找到并连接。'),
@@ -1438,8 +1484,7 @@ async function renderAddressBook(root) {
       ));
       return;
     }
-    body.replaceChildren(
-      toolbar,
+    body.append(
       h('div', { class: 'chip-row' },
         h('span', { class: 'stat-chip' }, icon('book', 13), '共 ', h('strong', {}, String(visible.length)), ' 台设备'),
       ),
@@ -1452,9 +1497,22 @@ async function renderAddressBook(root) {
     loaded = false;
     body.replaceChildren(loadingBlock('正在加载地址簿…'));
     try {
-      const { data, etag } = await api('POST', '/api/ab/get', {}, { withETag: true });
+      const [{ data, etag }, owned] = await Promise.all([
+        api('POST', '/api/ab/get', {}, { withETag: true }),
+        api('GET', '/api/console/devices').catch(() => null),
+      ]);
       if (!currentAccount()) return;
       ab = parseAbResponse(data);
+      accountDevices = null;
+      if (Array.isArray(owned?.devices)) {
+        const devices = new Map();
+        for (const device of owned.devices) {
+          const id = String(device?.id ?? '').trim();
+          if (!/^[A-Za-z0-9_-]{3,64}$/.test(id) || devices.has(id)) continue;
+          devices.set(id, { id, alias: String(device.hostname || device.name || '').trim() });
+        }
+        accountDevices = [...devices.values()];
+      }
       bookTag = etag;
       await loadGroups();
       if (!currentAccount()) return;
@@ -1467,16 +1525,23 @@ async function renderAddressBook(root) {
     }
   }
 
-  async function saveAb(nextAb, okMessage) {
-    if (cancelled || !strongTag.test(bookTag)) {
+  async function saveAb(nextAb, okMessage, verifyImport = false) {
+    if (!currentAccount() || !strongTag.test(bookTag)) {
       throw new Error('无法确认地址簿版本，请刷新后重试');
     }
     const { data, etag } = await api('POST', '/api/ab', { data: JSON.stringify(nextAb) }, {
       withETag: true, ifMatch: bookTag,
     });
-    if (cancelled) return;
+    if (!currentAccount()) return;
     if (data?.ok !== true || !strongTag.test(etag) || etag === bookTag) {
       throw new Error('无法确认地址簿保存结果，请刷新后核对');
+    }
+    if (verifyImport) {
+      const latest = await api('POST', '/api/ab/get', {}, { withETag: true });
+      if (!currentAccount()) return;
+      if (latest.etag !== etag || JSON.stringify(parseAbResponse(latest.data).peers) !== JSON.stringify(nextAb.peers)) {
+        throw new Error('云端回读与本次同步不一致，请核对刷新后的设备与备注。');
+      }
     }
     bookTag = etag;
     const removed = nextAb.peers.length < ab.peers.length;
@@ -1517,7 +1582,7 @@ async function renderAddressBook(root) {
         h('div', { class: 'peer-actions' },
           h('a', {
             class: 'btn btn-primary btn-xs',
-            href: `/remote/?device=${encodeURIComponent(id)}`,
+            href: `/remote/?v=1.1.2&device=${encodeURIComponent(id)}`,
             onclick: (e) => e.stopPropagation(),
           }, icon('monitor', 13), '远控'),
           h('button', { class: 'icon-btn', type: 'button', title: '编辑备注', 'aria-label': '编辑备注', onclick: (e) => { e.stopPropagation(); editPeer(peer); } }, icon('edit', 15)),
@@ -2759,6 +2824,14 @@ async function renderContributor(root) {
     const enabled = data?.enabled === true;
     const online = String(data?.effective || data?.status) === 'online';
     const status = contributorStatusLabel(data);
+    const number = (...keys) => {
+      for (const key of keys) {
+        const value = data?.[key];
+        if (typeof value === 'number' && Number.isFinite(value)) return value;
+      }
+      return null;
+    };
+    const lastHeartbeat = data?.last_heartbeat_at ?? data?.last_heartbeat ?? data?.heartbeat_at;
     const error = data?.error_code ? h('div', { class: 'alert alert-error' }, icon('alert', 16), h('span', {}, `服务端原因：${data.error_code}`)) : null;
     const toggle = h('input', { type: 'checkbox', class: 'switch-input', checked: enabled, 'aria-label': '开启贡献节点' });
     const save = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('check', 15), '保存设置');
@@ -2769,7 +2842,7 @@ async function renderContributor(root) {
     const controls = h('div', { class: 'contributor-controls' },
       h('label', { class: 'switch-row' }, toggle, h('span', {}, '允许本机成为贡献节点')),
       h('span', { class: `badge ${online ? 'badge-ok' : enabled ? 'badge-warn' : ''}` }, status),
-      h('span', { class: 'cell-sub' }, data?.last_heartbeat_at ? `最近心跳 ${relTime(data.last_heartbeat_at)}` : '尚未收到心跳回执'),
+      h('span', { class: 'cell-sub' }, lastHeartbeat ? `最近心跳 ${relTime(lastHeartbeat)}` : '尚未收到心跳回执'),
     );
     save.onclick = async () => {
       if (save.disabled) return;
@@ -2806,10 +2879,10 @@ async function renderContributor(root) {
         ),
       ),
       h('div', { class: 'device-overview' },
-        metric('今日贡献流量', data?.today_bytes == null ? '未知' : `${Number(data.today_bytes).toLocaleString()} B`, '服务端计量'),
-        metric('本月贡献流量', data?.month_bytes == null ? '未知' : `${Number(data.month_bytes).toLocaleString()} B`, '服务端计量'),
-        metric('今日赚取积分', data?.today_points == null ? '未知' : `${Number(data.today_points).toLocaleString()} 分`, '服务端账本'),
-        metric('当前使用人数', data?.active_users == null ? '未知' : String(data.active_users), '仅显示数量，不显示身份'),
+        metric('今日贡献流量', number('today_bytes', 'today_transferred_bytes') == null ? '未知' : `${number('today_bytes', 'today_transferred_bytes').toLocaleString()} B`, '服务端计量'),
+        metric('本月贡献流量', number('month_bytes', 'month_transferred_bytes', 'transferred') == null ? '未知' : `${number('month_bytes', 'month_transferred_bytes', 'transferred').toLocaleString()} B`, '服务端计量'),
+        metric('今日赚取积分', number('today_points', 'points_today') == null ? '未知' : `${number('today_points', 'points_today').toLocaleString()} 分`, '服务端账本'),
+        metric('当前使用人数', number('active_users', 'active_count') == null ? '未知' : String(number('active_users', 'active_count')), '仅显示数量，不显示身份'),
       ),
     );
   }
@@ -2838,10 +2911,27 @@ async function renderPoints(root) {
     refresh.disabled = true;
     body.replaceChildren(loadingBlock('正在读取积分账本…'));
     try {
-      const [balance, ledger] = await Promise.all([
+      const [rawBalance, rawLedger, rawProducts] = await Promise.all([
         api('GET', '/api/points/balance'),
         api('GET', '/api/points/ledger'),
+        api('GET', '/api/points/products').catch(() => null),
       ]);
+      const balance = rawBalance && typeof rawBalance === 'object'
+        ? { ...rawBalance,
+            balance_points: rawBalance.balance_points ?? rawBalance.balance ??
+              rawBalance.points ?? rawBalance.available_points,
+            reserved_points: rawBalance.reserved_points ?? rawBalance.reserved ?? 0,
+            rules_revision: rawBalance.rules_revision ?? rawBalance.rule_version ??
+              rawBalance.revision }
+        : rawBalance;
+      const ledger = rawLedger && typeof rawLedger === 'object'
+        ? { ...rawLedger, items: rawLedger.items ?? rawLedger.ledger ?? rawLedger.entries,
+            observed_at: rawLedger.observed_at ?? rawLedger.at }
+        : rawLedger;
+      const products = rawProducts && typeof rawProducts === 'object'
+        ? (Array.isArray(rawProducts.products) ? rawProducts.products :
+          Array.isArray(rawProducts.items) ? rawProducts.items : [])
+        : [];
       if (!balance || typeof balance !== 'object' || !Array.isArray(ledger?.items)) throw new Error('服务端未返回完整积分回执');
       const items = ledger.items;
       const rows = items.length ? items.map((row) => h('tr', {},
@@ -2859,7 +2949,8 @@ async function renderPoints(root) {
           h('div', { class: 'card dashboard-metric' }, h('span', {}, '冻结中'), h('strong', {}, balance.reserved_points == null ? '未知' : `${Number(balance.reserved_points).toLocaleString()} 分`), h('small', {}, '服务端保留积分')),
           h('div', { class: 'card dashboard-metric' }, h('span', {}, '规则版本'), h('strong', {}, balance.rules_revision ?? '未知'), h('small', {}, '由服务端决定汇率')),
         ),
-        h('div', { class: 'card card-pad' }, h('div', { class: 'card-head' }, h('div', { class: 'card-head-icon' }, icon('stars', 18)), h('div', {}, h('h3', { class: 'card-title' }, '积分流水'), h('p', { class: 'card-sub' }, '连接引用使用不透明 ID，异常结算保留服务端状态。'))), h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' }, h('thead', {}, h('tr', {}, ['时间', '连接', '方向', '积分', '路线', '状态'].map((x) => h('th', {}, x)))), h('tbody', {}, rows)))),
+        h('div', { class: 'card card-pad' }, h('div', { class: 'card-head' }, h('div', { class: 'card-head-icon' }, icon('stars', 18)), h('div', {}, h('h3', { class: 'card-title' }, '积分流水'), h('p', { class: 'card-sub' }, `服务端回执 ${items.length} 条，连接引用使用不透明 ID。`))), h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' }, h('thead', {}, h('tr', {}, ['时间', '连接', '方向', '积分', '路线', '状态'].map((x) => h('th', {}, x)))), h('tbody', {}, rows)))),
+        h('div', { class: 'card card-pad points-products' }, h('div', { class: 'card-head' }, h('div', { class: 'card-head-icon' }, icon('gift', 18)), h('div', {}, h('h3', { class: 'card-title' }, '可兑换流量'), h('p', { class: 'card-sub' }, rawProducts ? '商品和价格来自服务端回执。' : '服务端未返回兑换商品。'))), products.length ? h('div', { class: 'product-grid' }, products.map((p) => h('div', { class: 'product-card' }, h('strong', {}, p.name || p.title || p.id || '服务端商品'), h('span', {}, `${Number(p.cost_points ?? p.points ?? 0).toLocaleString()} 分 · ${Number(p.grant?.traffic_bytes ?? p.traffic_bytes ?? 0).toLocaleString()} B`)))) : h('div', { class: 'table-empty' }, '暂无可兑换商品')),
       );
     } catch (err) { body.replaceChildren(errorBlock(errText(err), load)); }
     finally { refresh.disabled = false; }
@@ -2977,7 +3068,7 @@ async function renderRelays(root) {
 // Some deployments serve the console's history fallback at /remote/.
 // Mount the standalone entry point without accepting another SPA fallback.
 async function renderRemote(root, { seq }) {
-  const response = await fetch('/remote/index.html', { cache: 'no-store', redirect: 'error' });
+  const response = await fetch('/remote/index.html?v=1.1.2', { cache: 'no-store', redirect: 'error' });
   if (!response.ok || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
     throw new Error('远程桌面入口不可用，请检查 /remote/index.html 的部署和文件类型。');
   }
@@ -2987,7 +3078,7 @@ async function renderRemote(root, { seq }) {
   if (seq !== renderSeq) return;
 
   const styles = document.querySelectorAll('link[rel="stylesheet"][href^="/css/"]');
-  const css = h('link', { rel: 'stylesheet', href: '/remote/remote.css' });
+  const css = h('link', { rel: 'stylesheet', href: '/remote/remote.css?v=1.1.2' });
   addCleanup(() => {
     css.remove();
     styles.forEach(link => { link.disabled = false; });
@@ -3002,7 +3093,7 @@ async function renderRemote(root, { seq }) {
   const remote = document.importNode(mount, true);
   root.replaceChildren(remote);
   try {
-    const { mountRemote } = await import('/remote/src/page.js');
+    const { mountRemote } = await import('/remote/src/page.js?v=1.1.2');
     if (seq !== renderSeq) return;
     addCleanup(mountRemote(remote));
   } catch (err) {

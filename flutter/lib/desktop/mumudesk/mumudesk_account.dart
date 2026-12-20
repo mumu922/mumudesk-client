@@ -438,7 +438,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
           colors: [
             Color(0xFFFAF8FF),
             MuMuPalette.cream,
-            Color(0xFFFFF0EA),
+            Color(0xFFFFEFF6),
           ],
         ),
       ),
@@ -462,12 +462,12 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
             padding:
                 EdgeInsets.symmetric(horizontal: 20, vertical: short ? 6 : 14),
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: wide ? 980 : 492),
+              constraints: BoxConstraints(maxWidth: wide ? 880 : 450),
               child: wide
                   ? Row(
                       children: [
                         Expanded(flex: 5, child: _buildBrandPanel()),
-                        const SizedBox(width: 26),
+                        const SizedBox(width: 18),
                         Expanded(flex: 6, child: form),
                       ],
                     )
@@ -481,14 +481,14 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
 
   Widget _buildBrandPanel() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(30, 26, 30, 32),
+      padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [MuMuPalette.forestSoft, MuMuPalette.forestDeep],
         ),
-        borderRadius: BorderRadius.circular(30),
+        borderRadius: BorderRadius.circular(22),
         boxShadow: const [
           BoxShadow(color: MuMuPalette.shadow, blurRadius: 26, offset: Offset(0, 10)),
         ],
@@ -500,18 +500,18 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
           Row(children: [
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(kMuMuAppDisplayName, style: muMuText(
-                fontSize: 25, fontWeight: FontWeight.w800, color: Colors.white)),
+                fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white)),
               const SizedBox(height: 7),
               Text('你的设备，随时相见', style: muMuText(
                 fontSize: 14, color: MuMuPalette.mint)),
             ])),
-            const MuMuCat(size: 100, paws: true),
+            const MuMuCat(size: 76, paws: true),
           ]),
-          const Divider(color: Colors.white24, height: 42),
+          const Divider(color: Colors.white24, height: 28),
           _brandFeature(Icons.devices_rounded, '常用设备', '把家里和办公室的电脑放进同一个地址簿。'),
-          const SizedBox(height: 20),
+          const SizedBox(height: 14),
           _brandFeature(Icons.folder_copy_rounded, '分组与备注', '在不同电脑上找到熟悉的设备名称。'),
-          const SizedBox(height: 20),
+          const SizedBox(height: 14),
           _brandFeature(Icons.lock_outline_rounded, '连接前确认', '只向信任的人授权，连接时可以调整权限。'),
         ],
       ),
@@ -549,7 +549,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                 description,
                 style: muMuText(
                   fontSize: 12,
-                  color: MuMuPalette.mint.withOpacity(0.7),
+                  color: MuMuPalette.mint,
                   height: 1.55,
                 ),
               ),
@@ -599,8 +599,8 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
             : '登录后同步地址簿，查看设备在线状态';
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 22 : 26,
-        vertical: short ? 10 : 22,
+        horizontal: compact ? 16 : 20,
+        vertical: short ? 10 : 16,
       ),
       decoration: BoxDecoration(
         color: MuMuPalette.surface,
@@ -677,7 +677,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               ],
             ],
           ),
-          SizedBox(height: short ? 10 : 18),
+          SizedBox(height: short ? 8 : 12),
           if (codeStep)
             ..._codeFields(compact: compact)
           else
@@ -996,7 +996,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
     bool compact = false,
   }) {
     return SizedBox(
-      height: compact ? 40 : 48,
+      height: compact ? 38 : 40,
       child: ElevatedButton(
         onPressed: onPressed,
         style: ElevatedButton.styleFrom(
@@ -1039,23 +1039,29 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
   Widget _buildDashboard(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final horizontal = constraints.maxWidth >= 1100 ? 42.0 : 26.0;
+        final horizontal = constraints.maxWidth >= 900 ? 22.0 : 14.0;
         return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(horizontal, 18, horizontal, 36),
+          padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 24),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1160),
+              constraints: const BoxConstraints(maxWidth: 1040),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _buildDashboardHeader(),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 10),
                   _buildProfileCard(),
-                  const SizedBox(height: 26),
-                  const MuMuPointsCard(),
-                  const SizedBox(height: 26),
-                  const MuMuInviteCard(),
-                  const SizedBox(height: 26),
+                  const SizedBox(height: 14),
+                  LayoutBuilder(builder: (context, box) {
+                    const gap = 14.0;
+                    final width = box.maxWidth >= 880
+                        ? (box.maxWidth - gap) / 2
+                        : box.maxWidth;
+                    return Wrap(spacing: gap, children: [
+                      SizedBox(width: width, child: const MuMuPointsCard()),
+                      SizedBox(width: width, child: const MuMuInviteCard()),
+                    ]);
+                  }),
                   _buildMyDevices(),
                 ],
               ),
@@ -1069,14 +1075,14 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
   Widget _buildDashboardHeader() {
     return Row(
       children: [
-        const MuMuCat(size: 56, paws: true),
-        const SizedBox(width: 14),
+        const MuMuCat(size: 40, paws: true),
+        const SizedBox(width: 10),
         Expanded(child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('我的账号', style: muMuText(fontSize: 22, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 4),
-            Text('个人资料和地址簿', style: muMuText(fontSize: 13, color: MuMuPalette.inkMuted)),
+            Text('我的账号', style: muMuText(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 2),
+            Text('个人资料、积分与设备', style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
           ],
         )),
         const SizedBox(width: 12),
@@ -1084,11 +1090,13 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
           spacing: 8,
           children: [
             SizedBox(
-              height: 40,
+              height: 34,
               child: OutlinedButton.icon(
                 onPressed: () async {
                   await gFFI.userModel.refreshCurrentUser();
-                  if (mounted) showToast('已刷新账号信息');
+                  if (mounted && gFFI.userModel.networkError.value.isEmpty) {
+                    showToast('已刷新账号信息');
+                  }
                 },
                 icon: const Icon(Icons.refresh_rounded, size: 17),
                 label: Text(
@@ -1102,7 +1110,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               ),
             ),
             SizedBox(
-              height: 40,
+              height: 34,
               child: OutlinedButton.icon(
                 onPressed: _confirmLogout,
                 style: OutlinedButton.styleFrom(
@@ -1133,30 +1141,30 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
       final user = gFFI.userModel;
       final email = user.email.value.trim();
       return Container(
-        padding: const EdgeInsets.fromLTRB(26, 24, 26, 24),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
         decoration: BoxDecoration(
           gradient: const LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              Color(0xFF7868CE),
+              MuMuPalette.forestSoft,
               MuMuPalette.forest,
               MuMuPalette.forestDeep,
             ],
           ),
-          borderRadius: BorderRadius.circular(26),
+          borderRadius: BorderRadius.circular(18),
           boxShadow: const [
             BoxShadow(
-              color: Color(0x2E132F2A),
-              blurRadius: 28,
-              offset: Offset(0, 14),
+              color: MuMuPalette.shadow,
+              blurRadius: 16,
+              offset: Offset(0, 6),
             ),
           ],
         ),
         child: Row(
           children: [
-            _avatar(user, size: 74),
-            const SizedBox(width: 18),
+            _avatar(user, size: 48),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1169,7 +1177,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: muMuText(
-                            fontSize: 23,
+                            fontSize: 17,
                             fontWeight: FontWeight.w800,
                             color: Colors.white,
                             letterSpacing: -0.3,
@@ -1204,9 +1212,9 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                             Text(
                               '已登录',
                               style: muMuText(
-                                fontSize: 10.5,
+                                fontSize: 11,
                                 fontWeight: FontWeight.w700,
-                                color: MuMuPalette.mint,
+                                color: Colors.white,
                               ),
                             ),
                           ],
@@ -1215,37 +1223,14 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     ],
                   ),
                   const SizedBox(height: 5),
-                  Text(
-                    '@${user.userName.value}',
-                    style: muMuText(
-                      fontSize: 13,
-                      color: MuMuPalette.mint.withOpacity(0.72),
-                    ),
-                  ),
-                  if (email.isNotEmpty) ...[
-                    const SizedBox(height: 9),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.alternate_email_rounded,
-                          size: 14,
-                          color: MuMuPalette.mint.withOpacity(0.6),
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            email,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: muMuText(
-                              fontSize: 12.5,
-                              color: MuMuPalette.mint.withOpacity(0.82),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                  Wrap(spacing: 14, runSpacing: 3, children: [
+                    if (user.userName.value != email)
+                      Text('@${user.userName.value}',
+                          style: muMuText(fontSize: 12, color: Colors.white)),
+                    if (email.isNotEmpty)
+                      Text(email,
+                          style: muMuText(fontSize: 12, color: Colors.white)),
+                  ]),
                   if (gFFI.userModel.networkError.value.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Text(
@@ -1260,7 +1245,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
               ),
             ),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
                 color: Colors.white.withOpacity(0.08),
                 borderRadius: BorderRadius.circular(16),
@@ -1271,20 +1256,21 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '地址簿设备',
+                    '本机地址簿',
                     style: muMuText(
                       fontSize: 11,
-                      color: MuMuPalette.mint.withOpacity(0.65),
+                      color: Colors.white,
                     ),
                   ),
                   const SizedBox(height: 3),
                   AnimatedBuilder(
                     animation: gFFI.abModel.peersModel,
                     builder: (context, _) {
+                      final count = gFFI.abModel.peersModel.peers.length;
                       return Text(
-                        '${gFFI.abModel.peersModel.peers.length} 台',
+                        count == 0 ? '暂无记录' : '$count 台',
                         style: muMuText(
-                          fontSize: 20,
+                          fontSize: count == 0 ? 12 : 16,
                           fontWeight: FontWeight.w800,
                           color: Colors.white,
                         ),
@@ -1372,7 +1358,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                       Text(
                         '我的设备',
                         style: muMuText(
-                          fontSize: 21,
+                          fontSize: 17,
                           fontWeight: FontWeight.w800,
                           color: MuMuPalette.ink,
                           letterSpacing: -0.3,
@@ -1392,7 +1378,9 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                               borderRadius: BorderRadius.circular(99),
                             ),
                             child: Text(
-                              '地址簿 ${gFFI.abModel.peersModel.peers.length} 台',
+                              gFFI.abModel.peersModel.peers.isEmpty
+                                  ? '本机暂无记录'
+                                  : '地址簿 ${gFFI.abModel.peersModel.peers.length} 台',
                               style: muMuText(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w700,
@@ -1406,7 +1394,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '本机与地址簿中的常用设备；在线状态每 15 秒自动刷新。',
+                    '每 15 秒刷新一次设备在线状态。',
                     style: muMuText(
                       fontSize: 12.5,
                       color: MuMuPalette.inkMuted,
@@ -1454,7 +1442,7 @@ class _MuMuDeskAccountPageState extends State<MuMuDeskAccountPage> {
                     child: _dialogError(error),
                   ),
           ),
-        const SizedBox(height: 15),
+        const SizedBox(height: 10),
         if (isWindows && MuMuDeskCredential.currentAccount != null)
           MuMuAccountDevices(onAdd: (id) => _showDeviceDialog(null, id)),
         AnimatedBuilder(

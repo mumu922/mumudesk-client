@@ -578,6 +578,7 @@ pub struct Connection<'a> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     terminal_user_token: Option<TerminalUserToken>,
     terminal_generic_service: Option<Box<GenericService>>,
+    relay_bandwidth_mbps: Option<u32>,
 }
 
 impl ConnInner {
@@ -672,6 +673,7 @@ impl Connection<'_> {
             control_permissions,
             controlled_context,
             is_kcp,
+            relay_bandwidth_mbps,
         } = meta;
         // Android is not supported yet, so we always set control_permissions to None.
         #[cfg(target_os = "android")]
@@ -806,6 +808,7 @@ impl Connection<'_> {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             terminal_user_token: None,
             terminal_generic_service: None,
+            relay_bandwidth_mbps,
             conn_audit_primary_auth: ConnAuditPrimaryAuth::None,
             conn_audit_two_factor: ConnAuditTwoFactor::None,
         };
@@ -2235,6 +2238,12 @@ impl Connection<'_> {
             self.tx_from_authed.clone(),
             self.lr.clone(),
         ));
+        if matches!(auth_conn_type, AuthConnType::Remote | AuthConnType::ViewCamera) {
+            video_service::VIDEO_QOS
+                .lock()
+                .unwrap()
+                .set_user_relay_bandwidth(self.inner.id(), self.relay_bandwidth_mbps);
+        }
         self.session_last_recv_time = SESSIONS
             .lock()
             .unwrap()

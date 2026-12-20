@@ -99,9 +99,24 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
   }
 
   Future<MuMuGameFeedback> _request(Map<String, Object> edit) async {
-    Future<String?> call(String key, String param) => bind
-        .sessionGetCommon(sessionId: sessionId, key: key, param: param)
-        .timeout(const Duration(seconds: 10));
+    Future<String?> call(String key, String param) async {
+      if (ffi.closed) {
+        throw StateError('会话已关闭或正在重连');
+      }
+      try {
+        return await bind
+            .sessionGetCommon(sessionId: sessionId, key: key, param: param)
+            .timeout(const Duration(seconds: 10));
+      } on StateError catch (error) {
+        // Rust's Option bridge can report a closed session as `Bad state`.
+        // Keep the panel actionable and avoid exposing that implementation
+        // detail as the user-facing error.
+        if (error.toString().contains('Bad state')) {
+          throw StateError('会话已关闭或正在重连');
+        }
+        rethrow;
+      }
+    }
     var reply = MuMuGameFeedback.parse(
         await call('mumudesk-game-request', jsonEncode(edit)));
     final timer = Stopwatch()..start();
@@ -189,7 +204,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
       setState(() {
         if (action == 'query') _loadError = error;
         _failed = true;
-        _feedback = '未能核实设置，$error';
+        _feedback = '未能核实设置，${muMuGameErrorText(error)}';
       });
     } finally {
       if (mounted) {
@@ -439,7 +454,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('读取游戏设置失败，$_loadError'),
+                Text('读取游戏设置失败，${muMuGameErrorText(_loadError!)}'),
                 TextButton(
                     onPressed: _waiting ? null : _load,
                     child: const Text('重试')),

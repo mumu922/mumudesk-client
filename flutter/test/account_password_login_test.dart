@@ -7,6 +7,7 @@ import 'package:flutter_hbb/common/hbbs/hbbs.dart';
 import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_account.dart';
+import 'package:flutter_hbb/desktop/mumudesk/mumudesk_account_devices.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_history.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_relay_switch.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_theme.dart';
@@ -33,6 +34,14 @@ class _Binding extends Fake implements RustdeskImpl {
   Future<String?>? accountDevices;
   @override
   Future<String> mainGetMyId({dynamic hint}) async => '123456';
+  @override
+  Future<String> mainLoadRecentPeersForAb({required String filter, dynamic hint}) async =>
+      jsonEncode([
+        {'id': '123456'},
+        {'id': '192.168.1.1'},
+        {'id': 'officePC', 'alias': '本地备注'},
+        {'id': 'localPC', 'alias': '卧室', 'hash': 'private', 'password': 'private'},
+      ]);
   int bookReadStatus = 200;
   String? localAccount;
   int session = 0;
@@ -55,6 +64,9 @@ class _Binding extends Fake implements RustdeskImpl {
 
   @override
   bool isCustomClient({dynamic hint}) => true;
+
+  @override
+  bool mainIsInstalled({dynamic hint}) => true;
 
   @override
   bool mainIsOptionFixed({required String key, dynamic hint}) => false;
@@ -537,6 +549,51 @@ void main() {
     expect(gFFI.abModel.currentAbPeers.single.id, 'secondPC');
   }, skip: !isWindows);
 
+  testWidgets('Batch sync merges selected IDs with the fresh cloud book',
+      (tester) async {
+    final previous = desktopType;
+    desktopType = DesktopType.main;
+    binding.localAccount = 'tester';
+    binding.bookTag = '"before"';
+    binding.addressBook = {'peers': [{'id': 'officePC', 'alias': '原备注'}]};
+    binding.accountDevices = Future.value(jsonEncode({
+      'status_code': 200,
+      'headers': {'content-type': 'application/json'},
+      'body': jsonEncode({'devices': [{'id': 'secondPC', 'hostname': '客厅'}]}),
+    }));
+    gFFI.userModel.userName.value = 'tester';
+    addTearDown(() async {
+      binding.localAccount = null;
+      binding.accountDevices = null;
+      binding.addressBook = null;
+      binding.bookTag = null;
+      gFFI.userModel.userName.value = '';
+      desktopType = previous;
+      await gFFI.abModel.reset();
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: MuMuAccountDevices(onAdd: (_) {})),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('同步设备'));
+    await tester.pumpAndSettle();
+    expect(find.text('同步 1 台'), findsOneWidget);
+    expect(find.byType(CheckboxListTile), findsNWidgets(2));
+    expect(binding.bookTag, '"before"');
+    await tester.tap(find.text('本机最近连接'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('同步 2 台'));
+    await tester.pumpAndSettle();
+    expect(binding.addressBook?['peers'], [
+      {'id': 'officePC', 'alias': '原备注'},
+      {'id': 'secondPC', 'alias': '客厅'},
+      {'id': 'localPC', 'alias': '卧室'},
+    ]);
+    expect(gFFI.abModel.peersModel.peers.map((p) => p.id),
+        ['officePC', 'secondPC', 'localPC']);
+    expect(find.text('加入地址簿'), findsNothing);
+  }, skip: !isWindows);
+
   testWidgets('A late device response stays with the previous account',
       (tester) async {
     final delayed = Completer<String?>();
@@ -632,6 +689,33 @@ void main() {
     });
   }
 
+  testWidgets('Account cards share a row at desktop width and stack at minimum width',
+      (tester) async {
+    tester.view.physicalSize = const Size(1040, 716);
+    tester.view.devicePixelRatio = 1;
+    gFFI.userModel.userName.value = 'tester';
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(() => gFFI.userModel.userName.value = '');
+    await tester.pumpWidget(MaterialApp(
+      theme: mumuThemeData(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: const TextScaler.linear(1.3)),
+        child: child!,
+      ),
+      home: const Scaffold(body: MuMuDeskAccountPage()),
+    ));
+    final points = find.text('贡献与积分');
+    final invite = find.text('邀请码与奖励');
+    expect(tester.getTopLeft(points).dy, tester.getTopLeft(invite).dy);
+    tester.view.physicalSize = const Size(720, 500);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(invite).dy, greaterThan(tester.getTopLeft(points).dy));
+    expect(find.text('本机地址簿'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('history filters by route and confirms clearing even when filtered',
       (tester) async {
     tester.view.physicalSize = const Size(720, 500);
@@ -663,10 +747,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('被控授权 · 文件传输'), findsOneWidget);
     expect(find.textContaining('1 分 4 秒'), findsOneWidget);
+    expect(find.text('线路未知'), findsOneWidget);
+    expect(find.text('未记录结束时间'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '中转');
     await tester.pumpAndSettle();
     expect(find.text('deviceB'), findsOneWidget);
     expect(find.text('deviceA'), findsNothing);
+    expect(find.text('匹配 1 / 2 条'), findsOneWidget);
     await tester.tap(find.byTooltip('清空全部记录'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));

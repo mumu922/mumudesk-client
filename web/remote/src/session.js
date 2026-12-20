@@ -12,7 +12,8 @@ const DEFAULT_TICKET_PATH = '/api/web/sessions';
 const DEFAULT_RELAY_AUTH_PATH = '/api/relay/authorize';
 const DEFAULT_USAGE_PATH = '/api/relay/sessions';
 const DEFAULT_ACCOUNT_USAGE_PATH = '/api/account/usage-heartbeat';
-const TICKET_TIMEOUT_MS = 15000;
+const TICKET_TIMEOUT_MS = 30000;
+const MAX_HANDSHAKE_RETRIES = 3;
 
 async function jsonFetch(path, body, {
   fetchImpl = globalThis.fetch, token = '', timeout = TICKET_TIMEOUT_MS,
@@ -190,6 +191,7 @@ export class WebRemoteSession {
     onState = () => {},
     onStats = () => {},
     onNotice = () => {},
+    maxHandshakeRetries = MAX_HANDSHAKE_RETRIES,
   } = {}) {
     if (!deviceId) throw new TypeError('deviceId is required');
     if (peerProtocol && !['open', 'send', 'receive', 'close'].every(key => typeof peerProtocol[key] === 'function')) {
@@ -230,6 +232,10 @@ export class WebRemoteSession {
     this._closed = false;
     this._messageListeners = new Set();
     this._frameListeners = new Set();
+    this._retryCount = 0;
+    this.maxHandshakeRetries = Math.max(0, Math.trunc(maxHandshakeRetries));
+    this._retrying = false;
+    this._startUi = {};
   }
 
   setState(state, detail = '') { this.state = state; this.onState({ state, detail }); }
@@ -248,6 +254,9 @@ export class WebRemoteSession {
 
   async start({ canvas, video, surface, keyboard, iceServers } = {}) {
     if (!this._closed && this.state !== 'idle') throw new Error('远控会话已启动');
+    this._startUi = { canvas, video, surface, keyboard, iceServers };
+    if (!this._retrying) this._retryCount = 0;
+    this._retrying = false;
     this._closed = false;
     this._attempt = new AbortController();
     const { signal } = this._attempt;
@@ -302,6 +311,7 @@ export class WebRemoteSession {
       return this;
     } catch (error) {
       if (signal.aborted) return;
+      if (this._retryOrFail(error?.message || '申请会话失败')) return this;
       this.fail(error?.message || '申请会话失败');
       throw error;
     }
@@ -310,6 +320,38 @@ export class WebRemoteSession {
   _waitForGateway(reason) {
     clearTimeout(this._gatewayTimer);
     this._gatewayTimer = setTimeout(() => this.fail(reason), TICKET_TIMEOUT_MS);
+  }
+
+  _retryOrFail(reason) {
+    if (this._closed || this.state === 'connected') return false;
+    // Retry only failures that can be repaired by obtaining a fresh ticket or
+    // reopening the transport. Policy, identity and URL validation failures
+    // are deterministic and must be surfaced immediately.
+    const retryable = /超时|WSS 信令连接失败|WSS 信令已关闭|WSS 中继启动失败|WSS 中继已关闭|申请会话失败|请求失败/.test(String(reason));
+    if (!retryable) return false;
+    if (this._retryCount >= this.maxHandshakeRetries) return false;
+    this._retryCount += 1;
+    const ui = this._startUi;
+    const oldSessionId = this.ticket?.session_id;
+    clearTimeout(this._gatewayTimer);
+    this._attempt?.abort();
+    for (const resource of [this.transport, this.ws]) {
+      try { resource?.close?.(); } catch (error) { this.onNotice(`重试时释放连接失败：${error.message}`); }
+    }
+    this.transport = this.ws = null;
+    this.ticket = this.authorization = null;
+    this.route = 'unknown';
+    this._opening = false;
+    this._relaySwitching = false;
+    this._seq = 0;
+    this._retrying = true;
+    this.setState('retrying', `${reason}，正在重试（${this._retryCount}/${this.maxHandshakeRetries}）`);
+    void this._closeGatewaySession(oldSessionId).finally(() => {
+      if (this._closed) return;
+      this.state = 'idle';
+      this.start(ui).catch(error => this.fail(error?.message || '重试失败'));
+    });
+    return true;
   }
 
   async _signal(raw, ui) {
@@ -462,6 +504,10 @@ export class WebRemoteSession {
 
   async _switchToRelay(ui, reason) {
     if (this._closed || this._relaySwitching) return;
+    if (directOnly(this.authorization)) {
+      this.fail('当前仅允许打洞直连，已拒绝中继线路');
+      return;
+    }
     if (this.state !== 'signaling') {
       this.fail('已建立的 WebRTC 通道中断，请重新连接并确认授权');
       return;
@@ -608,7 +654,13 @@ export class WebRemoteSession {
     } catch (error) { this.onNotice(`使用时长回执未确认：${error?.message || error}`); }
   }
 
-  fail(reason) { if (!this._closed) { this.setState('failed', reason); this.onNotice(reason); this.close(); } }
+  fail(reason) {
+    if (this._closed) return;
+    if (this._retryOrFail(reason)) return;
+    this.setState('failed', reason);
+    this.onNotice(reason);
+    this.close();
+  }
 
   close() {
     if (this._closed) return this._closing;

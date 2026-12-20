@@ -93,6 +93,9 @@ pub struct ConnectionMeta {
     pub control_permissions: Option<ControlPermissions>,
     pub controlled_context: Option<ControlledContext>,
     pub is_kcp: bool,
+    /// Signed-directory bandwidth hint for a relay transport. This is only a
+    /// local QoS hint and never changes the authenticated wire protocol.
+    pub relay_bandwidth_mbps: Option<u32>,
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -421,13 +424,14 @@ async fn create_relay_connection_(
     peer_addr: SocketAddr,
     secure: bool,
     ipv4: bool,
-    meta: ConnectionMeta,
+    mut meta: ConnectionMeta,
 ) -> ResultType<()> {
     if crate::mumudesk::is_windows_client() && !secure {
         bail!("Handshake failed: refusing unencrypted relay");
     }
     // The proxy's address family does not constrain the relay target.
     let relay_server = crate::check_port(relay_server, RELAY_PORT);
+    meta.relay_bandwidth_mbps = crate::mumudesk::relay::bandwidth_mbps(&relay_server);
     let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server));
     let mut stream = socket_client::connect_tcp(
         socket_client::ipv4_to_ipv6(relay_server, ipv4 || use_ws_proxy),

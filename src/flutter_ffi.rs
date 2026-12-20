@@ -1204,7 +1204,12 @@ pub fn main_get_license() -> String {
 }
 
 pub fn main_get_version() -> String {
-    get_version()
+    // The native crate keeps the upstream RustDesk protocol version for
+    // compatibility. The MuMuDesk account/device UI must report the product
+    // version that is actually installed when a product build supplies it.
+    option_env!("MUMUDESK_PRODUCT_VERSION")
+        .unwrap_or(crate::VERSION)
+        .to_owned()
 }
 
 pub fn main_get_fav() -> Vec<String> {

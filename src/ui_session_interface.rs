@@ -1380,26 +1380,34 @@ impl<T: InvokeUiSession> Session<T> {
         self.reconnect_inner(force_relay, true)
     }
 
-    fn reconnect_inner(&self, force_relay: bool, require_active: bool) -> bool {
-        // 1. If current session is connecting, do not reconnect.
-        // 2. If the connection is established, send `Data::Close`.
-        // 3. If the connection is disconnected, do nothing.
-        let mut connection_round_state_lock = self.connection_round_state.lock().unwrap();
-        if require_active && !connection_round_state_lock.is_connected() {
-            return false;
+    fn begin_reconnect(&self, require_active: bool) -> Option<u32> {
+        let desktop = crate::mumudesk::is_windows_client() && self.is_default();
+        let mut state = self.connection_round_state.lock().unwrap();
+        if require_active && !state.is_connected() {
+            return None;
         }
-        if self.thread.lock().unwrap().is_some() {
-            match connection_round_state_lock.state {
-                ConnectionState::Connecting => return false,
+        // Flutter detaches the first io_loop. Its sender is live even without a JoinHandle.
+        if require_active || desktop || self.thread.lock().unwrap().is_some() {
+            match state.state {
+                ConnectionState::Connecting => return None,
+                ConnectionState::Connected if require_active => {
+                    let sender = self.sender.read().unwrap();
+                    sender.as_ref()?.send(Data::Close).ok()?;
+                }
                 ConnectionState::Connected => self.send(Data::Close),
                 ConnectionState::Disconnected => {}
             }
         }
-        let round = connection_round_state_lock.new_round();
+        let round = state.new_round();
         #[cfg(all(windows, feature = "flutter"))]
         self.screenshots.clear();
-        drop(connection_round_state_lock);
+        Some(round)
+    }
 
+    fn reconnect_inner(&self, force_relay: bool, require_active: bool) -> bool {
+        let Some(round) = self.begin_reconnect(require_active) else {
+            return false;
+        };
         let cloned = self.clone();
 
         // An explicit relay retry takes precedence over the saved preference.
@@ -2070,12 +2078,35 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
     let (sender, receiver) = mpsc::unbounded_channel::<Data>();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let (sender, mut receiver) = mpsc::unbounded_channel::<Data>();
-    {
+    let previous = {
         let mut current = handler.sender.write().unwrap();
         #[cfg(all(windows, feature = "flutter"))]
         handler.input_sender.write().unwrap().take();
-        *current = Some(sender.clone());
+        current.replace(sender.clone())
+    };
+    #[cfg(all(windows, feature = "flutter"))]
+    // A desktop's previous loop owns the per-peer clipboard receiver until it exits.
+    // Wait for that loop alone, before the new transport can reuse its channel.
+    if let Some(previous) =
+        previous.filter(|_| crate::mumudesk::is_windows_client() && handler.is_default())
+    {
+        if tokio::time::timeout(TokioDuration::from_secs(3), previous.closed())
+            .await
+            .is_err()
+        {
+            if handler
+                .connection_round_state
+                .lock()
+                .unwrap()
+                .set_disconnected(round)
+            {
+                handler.on_error("上一个连接尚未退出，请稍后重试切换线路");
+            }
+            return;
+        }
     }
+    #[cfg(not(all(windows, feature = "flutter")))]
+    drop(previous);
     // MuMuDesk's account bearer is scoped to the HTTPS console. OSS hbbs
     // forwards RequestRelay to the other peer, including its token field.
     let token = if crate::mumudesk::is_windows_client() {
@@ -2217,4 +2248,26 @@ async fn start_one_port_forward<T: InvokeUiSession>(
 async fn send_note(url: String, id: String, sid: u64, note: String) {
     let body = serde_json::json!({ "id": id, "session_id": sid, "note": note });
     allow_err!(crate::post_request(url, body.to_string(), "").await);
+}
+
+#[cfg(all(windows, feature = "flutter", test))]
+mod relay_switch_tests {
+    use super::*;
+
+    #[test]
+    fn mumudesk_relay_switch_closes_the_detached_first_round() {
+        let session = Session::<crate::flutter::FlutterHandler>::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        *session.sender.write().unwrap() = Some(tx);
+        let first = {
+            let mut state = session.connection_round_state.lock().unwrap();
+            let round = state.new_round();
+            state.set_connected();
+            round
+        };
+        assert_eq!(session.begin_reconnect(true), Some(first + 1));
+        assert!(matches!(rx.try_recv(), Ok(Data::Close)));
+        assert!(session.begin_reconnect(true).is_none());
+        assert!(rx.try_recv().is_err());
+    }
 }

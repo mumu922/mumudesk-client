@@ -86,7 +86,7 @@ fn release_version(tag: &str) -> ResultType<Vec<u64>> {
 }
 
 fn current_version() -> ResultType<Vec<u64>> {
-    release_version(option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.0"))
+    release_version(option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.2"))
 }
 
 fn asset_url<'a>(asset: &'a Asset, tag: &str) -> ResultType<&'a str> {
@@ -233,7 +233,7 @@ fn request(action: &str) -> ResultType<serde_json::Value> {
     let ready = verified(&path, &expected_hash, install.size);
     let notes = release.body.clone().unwrap_or_default();
     let base = json!({
-        "current": option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.0"),
+        "current": option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.2"),
         "version": release.tag_name,
         "release_name": release.name,
         "notes": notes,
@@ -264,7 +264,17 @@ fn request(action: &str) -> ResultType<serde_json::Value> {
             bail!("更新文件已变化，请重新检查并下载");
         }
         if !installed {
-            bail!("便携版请退出后打开下载目录中的新版便携文件");
+            #[cfg(windows)]
+            {
+                crate::platform::windows::update_portable_to_verified(
+                    path.to_str().ok_or_else(|| anyhow!("更新路径无效"))?,
+                    &expected_hash,
+                    install.size,
+                )?;
+                return Ok(with_state(base, "launched"));
+            }
+            #[cfg(not(windows))]
+            bail!("当前平台不支持便携版自动更新");
         }
         let status: serde_json::Value = serde_json::from_str(&super::host::read())?;
         if status["server"]["idle"] != true
@@ -300,16 +310,16 @@ mod tests {
     fn stable_release_points_at_the_versioned_windows_asset() {
         assert!(release_version("v1.10.0").unwrap() > release_version("v1.9.9").unwrap());
         assert!(release_version("build-1234").is_err());
-        let name = "MuMuDesk-1.1.0-windows-x86_64-install.exe";
+        let name = "MuMuDesk-1.1.2-windows-x86_64-install.exe";
         let hash = "ab".repeat(32);
         assert_eq!(checksum(&format!("{hash}  {name}"), name).unwrap(), hash);
         let asset = Asset {
             name: name.into(),
-            browser_download_url: format!("{RELEASE_DOWNLOAD_PREFIX}v1.1.0/{name}"),
+            browser_download_url: format!("{RELEASE_DOWNLOAD_PREFIX}v1.1.2/{name}"),
             digest: None,
             size: 64,
         };
-        assert!(asset_url(&asset, "v1.1.0").is_ok());
+        assert!(asset_url(&asset, "v1.1.2").is_ok());
         assert!(asset_url(&asset, "v1.0.0").is_err());
     }
 }

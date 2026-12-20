@@ -58,34 +58,34 @@ class MuMuSessionStatus extends StatelessWidget {
     final model = ffi.ffiModel;
     final quality = ffi.qualityMonitorModel;
     final data = quality.data;
-    final connected = !ffi.closed && model.direct != null;
+    final connected = !ffi.closed && data.issue == null && model.direct != null;
     final transport = model.cachedPeerData.streamType;
-    final fps = connected ? quality.currentDecodedFps : null;
+    final hint = quality.sessionHint;
     final screen = model.pi.tryGetDisplayIfNotAllDisplay();
     final route = muMuRouteText(model.direct, model.cachedPeerData.muMuRoute);
     return {
       '连接方式': !connected
-          ? '连接中'
+          ? _pendingRoute()
           : transport.isEmpty || transport == 'Relay'
               ? route
               : '$route · $transport',
-      '网络延迟': fps == null || data.delay == null ? '—' : '${data.delay} ms',
-      '解码帧率': fps == null ? '—' : '$fps FPS',
-      '接收速率': fps == null ? '—' : data.speed ?? '—',
-      '屏幕分辨率': screen == null ||
-              !connected ||
-              screen.width <= 0 ||
-              screen.height <= 0
-          ? '—'
-          : '${screen.width} × ${screen.height}',
-      '编码格式': fps == null ? '—' : data.codecFormat ?? '—',
-      '色度采样': fps == null ? '—' : data.chroma ?? '—',
+      if (hint != null) '当前状态': hint,
+      ...quality.sessionSamples,
+      if (connected && data.peerReady && screen != null &&
+          screen.width > 0 && screen.height > 0)
+        '屏幕分辨率': '${screen.width} × ${screen.height}',
       '传输保护': !connected || model.secure == null
-          ? '待确认'
+          ? ffi.closed || data.issue != null ? '无活动连接' : '待确认'
           : model.secure == true
               ? '端到端加密'
               : '未加密',
     };
+  }
+
+  String _pendingRoute() {
+    if (ffi.closed) return '会话已结束';
+    if (ffi.qualityMonitorModel.data.issue != null) return '连接失败';
+    return '连接中';
   }
 
   @override
@@ -173,6 +173,7 @@ class MuMuSessionStatus extends StatelessWidget {
                                     }),
                                 if (displaySettings &&
                                     !ffi.closed &&
+                                    ffi.qualityMonitorModel.data.issue == null &&
                                     ffi.ffiModel.direct != null)
                                   TextButton.icon(
                                       icon: const Icon(Icons.tune_rounded,
@@ -201,10 +202,13 @@ class MuMuSessionStatus extends StatelessWidget {
                 if (!compact) ...[
                   const SizedBox(width: 5),
                   Text(
-                      [muMuRouteText(ffi.closed ? null : ffi.ffiModel.direct,
-                            ffi.ffiModel.cachedPeerData.muMuRoute, compact: true),
-                          fields['解码帧率']!, fields['网络延迟']!]
-                          .where((item) => item != '—')
+                      [if (ffi.closed || ffi.qualityMonitorModel.data.issue != null)
+                          _pendingRoute()
+                        else
+                          muMuRouteText(ffi.ffiModel.direct,
+                              ffi.ffiModel.cachedPeerData.muMuRoute, compact: true),
+                        fields['解码帧率'], fields['网络延迟']]
+                          .whereType<String>()
                           .join('  '),
                       style:
                           muMuText(fontSize: 11, fontWeight: FontWeight.w600)),
