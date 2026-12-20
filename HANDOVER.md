@@ -7,7 +7,7 @@
 - `python -B -m unittest discover -s web/backend/tests -v`：20/20 通过，范围是临时 SQLite、回环 HTTP 和邮件替身。没有生产账号、真实邮件或生产数据。
 - `npm test --prefix web/remote`：39/39 通过，范围是 Web 组件协议、票据门禁、WebRTC DataChannel、H.264 解码、输入、文件和剪贴板专项，以及新增内置网关适配器的延迟启动和端到端密码回调门禁。没有 Lux WSS、Windows 被控代理或真实浏览器首帧。
 - `C:\Users\Administrator\.cargo\bin\cargo.exe check --locked --lib --no-default-features`：退出码 0，范围是 Rust 根库无默认特性检查。输出 69 条既有 warning，未做全 Flutter/Windows 发布构建，不能写成警告清零或安装包通过。
-- 当前工作树干净，`HEAD` 与 `origin/main` 同为 `89d567473df939a5a3767b565077d755c48fa7ca`。本轮未打包、未发布、未连接生产中转。
+- 代码改动提交 `89d567473df939a5a3767b565077d755c48fa7ca` 已推送，随后仅更新本交接文档。本轮未打包、未发布、未连接生产中转。
 
 ### 本轮 Web 客户端补强（专项）
 
