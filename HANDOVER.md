@@ -1,6 +1,6 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 12:58 UTC。最新提交 `445a9e634` 已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。
+更新于 2026-12-20 12:58 UTC。最新提交 `673d76d84` 已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。
 
 ### 2026-12-20 12:58 UTC 生产 Web 路由纠偏
 
@@ -551,3 +551,4 @@ Lux 仍需负责生产部署、所有权校验的服务端版本和真实异网�
 | AOM `debug/lib/pkgconfig/aom.pc` | aom/portfile.cmake 64 | Debug 去除独立数学库，实际只有 -L 和 -laom，无 -lm。 |
 | FFmpeg `lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Release 去掉重复的 Cygwin -libpath。实际为规范的 Windows 路径 -libpath:C:/vcpkg/installed/x64-windows-static/lib，没有 pkgconfig/../../lib 分量。 |
 | FFmpeg `debug/lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Debug 去掉重复的调试库路径，实际为 -libpath:C:/vcpkg/installed/x64-windows-static/debug/lib，没有 pkgconfig/../../lib 分量。 |\n
+
