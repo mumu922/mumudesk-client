@@ -1,6 +1,6 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 12:31 UTC。最新提交 `7bf997596` 已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。
+更新于 2026-12-20 12:41 UTC。最新提交 `25112b54e` 已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。
 
 ### Lux 生产部署状态同步（Lux 回报，客户端侧回执单列）
 
@@ -21,7 +21,7 @@
 - 真实读取 `GET /api/contributor/me` 返回 200，`source=production`、`enabled=false`、`status=stopped`。按客户端契约发送一次真实 `POST /api/contributor/heartbeat`（`active_count=0`）返回 409 `贡献节点未启用`，所以没有把心跳写成在线或积分通过。
 - 真实 `POST /api/web/sessions` 以当前登录账号和在线设备 ID `mumu922` 返回 201 一次性 `session_id`/`signal_ticket`，未携带设备密码。用该票据连接约定的 `/api/web/sessions/{id}/signal` 返回 HTTP 404，未取得 WSS 信令或首帧。2026-12-20 12:07 UTC 再次读取生产 `https://desk.521015.xyz/remote/` 得到账号控制台首页 200，而 `/remote/index.html`、`/remote/remote.css`、`/remote/src/page.js` 均 404，说明生产仍未部署仓库中的 `/remote` 静态树，不能把 SPA 回退首页写成远控页面已接通。仓库已在 `df8db42ba` 前一提交 `6513787f8` 增加 `MUMUDESK_REMOTE_DIR`/`--remote-dir`、本地 `/remote` 静态回归和部署自检命令，需 Lux 用该提交部署远控静态目录与网关后再取真实浏览器首帧、键鼠和剪贴板证据。
 - GitHub Actions 编译工作流 `50620902948` 已真实执行到桥生成阶段后失败。根因是工作流用 Rust minimal profile 安装，未包含 `rustfmt.exe`，已补装 rustfmt。
-- 直编重跑 `50621857277` 已越过桥生成，但 Rust 编译在 `libs/scrap/build.rs` 以 `Couldn't find VCPKG_ROOT` 失败。`50623497385` 随后在 vcpkg 安装阶段失败，当前可见步骤为 vcpkg 尝试下载私有 CMake 3.30.1 包。提交 `7bf997596` 已设置 `VCPKG_FORCE_SYSTEM_BINARIES=1` 使用 runner 自带 CMake，新的直编 `50625268355` 正在运行。完成前不把当前提交写成 Flutter/Windows 编译通过。
+- 直编重跑 `50621857277` 已越过桥生成，但 Rust 编译在 `libs/scrap/build.rs` 以 `Couldn't find VCPKG_ROOT` 失败。`50623497385` 随后在 vcpkg 安装阶段失败，曾尝试下载私有 CMake 3.30.1 包。`50625268355` 已确认 CMake 下载成功，但 vcpkg 的 partial clone 在解析 `amd-amf@1.4.35` 和 `ffnvcodec@12.1.14.0` 时因 promisor fetch 无法解析 GitHub 而失败，未进入 Rust/Flutter 编译。提交 `7bf997596` 保留 runner CMake，`ae6f06dba` 改为完整 vcpkg registry clone，待新的直编运行。完成前不把当前提交写成 Flutter/Windows 编译通过。
 
 ### 2026-12-20 11:06 UTC 本机复核
 
@@ -56,7 +56,7 @@
 | 1A 目录更新与实际路线 | 未通过 | 带 ETag 的条件请求实得 200，每次签发时间、签名和 ETag 均改变。未取得 304，未实测加机后 300 秒自动出现和切入指定节点。需 Lux 配可变测试目录和两台真机 |
 | 1B 分组 | 已真实通过（本地仓库后端、Chrome、两次独立登录） | 测试 A 空读 v0，B 抢先写 v4，A 过时写 HTTP 409，保留草稿并确认重试，B 回读 v5 仍含两方分组与原设备。公网无令牌只读 401。生产双机同步未验 |
 | 1C 设备管理 | 已真实通过（生产管理员 API ban→unban 回执范围） | 已登录生产账号对未绑定测试 ID `MuMuca940740f225` 调用 `/ban` 和 `/unban`，两次均 HTTP 200，分别返回 `status=banned/normal` 与 `hbbs_enforced=true`；`/api/devices/status` 回读为 `normal`。在线设备列表也真实回读 `hbbs_enforced=true`。测试 ID 未绑定设备，未取得“被控端注册被拒”截图，因此不扩展为完整冻结拒绝验收 |
-| 自动验证与依赖 A | 已真实通过（本机 Rust/目录/Web/后端专项） | 本机 Rust 1.89 + LLVM 23.1.7 + 隔离 vcpkg 下 `cargo build --locked --offline --lib --features flutter,hwcodec,vram` 成功，15 条既有警告；目录原生测试 3/3，Web 后端 20 项，Web 组件 39/39。当前提交的 Flutter/Dart Windows 直编尚未取得证据，旧批次的 Flutter 组件构建不能替代它。直编 `50621857277` 已定位为 `VCPKG_ROOT` 缺失，`df8db42ba` 已加入固定 vcpkg 安装，`50623497385` 正在运行。GitHub REST 授权回读在最终依赖提交后返回 39 条总计、39 fixed、open=0，未使用 dismiss/ignore。无真人桌面、真实中转或系统输入。glib 0.18.5 的 GTK3 约束仍是上游卡点，逐条路径见依赖文档 |
+| 自动验证与依赖 A | 已真实通过（本机 Rust/目录/Web/后端专项） | 本机 Rust 1.89 + LLVM 23.1.7 + 隔离 vcpkg 下 `cargo build --locked --offline --lib --features flutter,hwcodec,vram` 成功，15 条既有警告；目录原生测试 3/3，Web 后端 20 项，Web 组件 39/39。当前提交的 Flutter/Dart Windows 直编尚未取得证据，旧批次的 Flutter 组件构建不能替代它。直编 `50621857277` 已定位为 `VCPKG_ROOT` 缺失，`50623497385` 定位为 CMake/网络工具下载，`50625268355` 定位为 vcpkg partial clone 的 promisor fetch，`ae6f06dba` 已改为完整 registry clone，待新的直编运行。GitHub REST 授权回读在最终依赖提交后返回 39 条总计、39 fixed、open=0，未使用 dismiss/ignore。无真人桌面、真实中转或系统输入。glib 0.18.5 的 GTK3 约束仍是上游卡点，逐条路径见依赖文档 |
 | 2 Web 远控 | 未通过（生产票据创建范围，静态路由/WSS/首帧缺失） | 生产账号真实 `POST /api/web/sessions` 返回 201 一次性票据，但约定 signal WSS 路径返回 404。生产 `/remote/` 当前返回账号控制台首页 200，`/remote/src/page.js` 返回 404，未接上远控静态树。没有真实浏览器首帧、Windows 被控代理、键鼠或剪贴板截图。仓库已补 `--remote-dir` 显式部署入口，设备详情也新增 `/remote/?device_id=...` 直达链接，需 Lux 部署后继续，不把票据创建或 SPA 回退首页写成 Web 远控通过 |
 | 3 贡献节点与积分 | 未通过（生产状态读取与未启用心跳回执范围） | 生产 `GET /api/contributor/me` 返回 `source=production`、`enabled=false`、`status=stopped`；真实 heartbeat 返回 409 `贡献节点未启用`。没有 production online 节点、usage 对账、积分流水或 A/B/C 真机证据 |
 | 4 邀请码 | 未通过（客户端契约接入、本地页面专项） | Windows 账号页新增紫猫邀请码卡，读取 `/api/account/invite`，支持服务端回执的复制、分享链接和确认后 `POST /api/account/invite/reset`，显示使用时长/600 秒奖励进度。失败显示未知，不在客户端生成奖励。本地后端现有 `/api/account/invite` 与 reset 回归，奖励字段仍明确为未知。没有 Lux 回执、延迟奖励到账或真机截图，不能写成真实可用 |
@@ -103,7 +103,7 @@
 - 目录签名读取器已按 Lux 的扁平响应实现。签名只覆盖 `schema/revision/config_revision/issued_at/expires_at/nodes` 的 RFC 8785 规范化 JSON，顶层额外字段和重复 JSON 键拒绝，验签后才补 IPv4 的默认 21117 端口。Rust 1.89 + LLVM 23.1.7 + vcpkg 已让 `cargo check --lib --no-default-features` 成功，目录两个单元测试 2/2 通过；`libs/virtual_display` 的 Windows MSVC `--locked` 检查也退出 0。带 Flutter 的检查仍被缺失生成桥和 FRB 绑定错误阻断，不能当作新包编译或目录/分组真机验收证据。
 - Dependabot A 组已合入并有 Win11 Rust 1.75 库构建专项证据。B/C 候选完成 Cargo 锁解析与本机根库 no-default 编译，虚拟显示独立 crate 也完成 Windows MSVC `--locked` 检查；仍没有完整 Flutter/发布构建结果，不能把它写成完整包验证。本轮授权扫描回执在推送后于 09:55:46Z 和最终文档推送后于 09:59:12Z 均为 39 条 `fixed`、`open=0`。匿名 REST 401 不覆盖已保存回执。`users 0.11.0` 与 `glib 0.18.5` 已通过仓库内兼容 fork 纳入本机库编译，不能把扫描回执或 no-default 库检查写成完整 Windows/Flutter 构建通过。glib fork 保留 GTK3 版本，只移植上游 VariantStrIter 内存安全修复，不能冒充 GTK4 迁移。
 - 推送前 29 条告警逐条处理记录见 [`docs/MuMuDesk-Dependabot-20261220-followup.md`](docs/MuMuDesk-Dependabot-20261220-followup.md)。已将 B/C 可安全解析的版本更新和 Rust 1.89 Windows 工作流放入待编译工作树，并以 `libs/users_fork` 作为维护 fork 的兼容路径。`glib 0.18.5` 仍明确保留为 GTK4 迁移卡点。授权扫描回执和完整 Flutter/发布构建完成前不记为完整修复。
-- 本轮未连接生产中转、未发真实邮件、未用 GitHub Actions 做功能验收，也未制作本轮正式包。为复现 Windows 编译，本机安装 LLVM 23.1.7 和用户目录 vcpkg，补齐 opus、libvpx、libyuv、aom。`cargo check --lib --no-default-features` 与 `libs/virtual_display` Windows MSVC `--locked` 检查均退出 0，实际命令和工具链如上。当前提交的带 Flutter 检查仍因缺失生成桥失败，错误为 `E0583 src\\bridge_generated.rs` 及 `EventToUI: IntoIntoDart`，不能把旧批次的组件构建写成当前完整 Windows/Flutter 构建通过。Actions 运行 `50620022992`（#36，commit `62db621598c41811960f87e976831d9eae21e66f`）在启动阶段因仓库只允许本组织完整 SHA 的 action 而失败，未执行编译。已新增 `.github/workflows/mumudesk-windows-direct-compile.yml`，只用 runner shell、官方 Flutter/Rust 下载、代码生成和 `flutter build windows --debug`。
+- 本轮未连接生产中转、未发真实邮件、未用 GitHub Actions 做功能验收，也未制作本轮正式包。为复现 Windows 编译，本机安装 LLVM 23.1.7 和用户目录 vcpkg，补齐 opus、libvpx、libyuv、aom。`cargo check --lib --no-default-features` 与 `libs/virtual_display` Windows MSVC `--locked` 检查均退出 0，实际命令和工具链如上。当前提交的带 Flutter 检查仍因缺失生成桥失败，错误为 `E0583 src\\bridge_generated.rs` 及 `EventToUI: IntoIntoDart`，不能把旧批次的组件构建写成当前完整 Windows/Flutter 构建通过。Actions 运行 `50620022992`（#36，commit `62db621598c41811960f87e976831d9eae21e66f`）在启动阶段因仓库只允许本组织完整 SHA 的 action 而失败，未执行编译。`.github/workflows/mumudesk-windows-direct-compile.yml` 现只用 runner shell、官方 Flutter/Rust 下载、代码生成和 `flutter build windows --debug`。
 - 可复核的命令输出、工具链、目录两个测试和 Web/后端组件结果见 [`docs/MuMuDesk-Windows-compile-20261220.md`](docs/MuMuDesk-Windows-compile-20261220.md)。
 
 ## 下一阶段交接给 Lux
@@ -545,4 +545,5 @@ Lux 仍需负责生产部署、所有权校验的服务端版本和真实异网�
 | AOM `debug/lib/pkgconfig/aom.pc` | aom/portfile.cmake 64 | Debug 去除独立数学库，实际只有 -L 和 -laom，无 -lm。 |
 | FFmpeg `lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Release 去掉重复的 Cygwin -libpath。实际为规范的 Windows 路径 -libpath:C:/vcpkg/installed/x64-windows-static/lib，没有 pkgconfig/../../lib 分量。 |
 | FFmpeg `debug/lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Debug 去掉重复的调试库路径，实际为 -libpath:C:/vcpkg/installed/x64-windows-static/debug/lib，没有 pkgconfig/../../lib 分量。 |
+
 
