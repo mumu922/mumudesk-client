@@ -1,6 +1,10 @@
 # 沐木远控 Windows 交接
 
-更新于 2026-12-20 12:41 UTC。最新提交 `25112b54e` 已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。
+更新于 2026-12-20 12:58 UTC。最新提交 `eb8bab594` 已推送 `origin/main`。**统一真机验收未完成，未发布本轮正式包。** Lux 已报告定制 hbbs、华为上海目录节点和 stage2 网关已部署，下面只记录本机已取到的证据和仍待真实账号联调的缺口。旧批次结论仅保留在“历史记录”。\r?\n\r?\n### 2026-12-20 12:58 UTC 生产 Web 路由纠偏
+
+- 生产回读仍显示 `/remote/` 返回账号控制台首页，`/remote/index.html`、`/remote/remote.css` 和 `/remote/src/page.js` 为 404。该状态仍判定为**未通过**，没有浏览器首帧或操作证据。
+- 客户端仓库提交 `eb8bab594` 收紧了静态路由。远控树缺失时 `/remote/` 返回明确 HTTP 503 `Web remote bundle is not deployed`，`/remote/*` 缺失资源返回 404，不再回退到账号控制台 SPA。后端回归现为 20/20，包含缺包保护。
+- 这项修复只防止假页面和假状态，不能替代 Lux 在生产部署 `web/remote` 静态树、网关注入和 WSS 信令。部署完成后仍需真实浏览器首帧、键鼠、剪贴板和断线重连证据。
 
 ### Lux 生产部署状态同步（Lux 回报，客户端侧回执单列）
 
@@ -545,5 +549,4 @@ Lux 仍需负责生产部署、所有权校验的服务端版本和真实异网�
 | AOM `debug/lib/pkgconfig/aom.pc` | aom/portfile.cmake 64 | Debug 去除独立数学库，实际只有 -L 和 -laom，无 -lm。 |
 | FFmpeg `lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Release 去掉重复的 Cygwin -libpath。实际为规范的 Windows 路径 -libpath:C:/vcpkg/installed/x64-windows-static/lib，没有 pkgconfig/../../lib 分量。 |
 | FFmpeg `debug/lib/pkgconfig/libavutil.pc` | ffmpeg/portfile.cmake 540 | Debug 去掉重复的调试库路径，实际为 -libpath:C:/vcpkg/installed/x64-windows-static/debug/lib，没有 pkgconfig/../../lib 分量。 |
-
 
