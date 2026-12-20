@@ -1,0 +1,42 @@
+name: MuMuDesk Rust compile
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mumudesk-rust-compile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-rust:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install Rust 1.89
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: 1.89.0
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
+
+      - name: Check locked metadata
+        shell: pwsh
+        run: cargo metadata --locked --no-deps --format-version 1 | Out-Null
+
+      - name: Compile MuMuDesk library
+        shell: pwsh
+        run: cargo check --locked --lib --features flutter,hwcodec,vram
+
+      - name: Run signed directory tests
+        shell: pwsh
+        run: cargo test --locked --lib mumudesk::relay::directory --features flutter,hwcodec,vram
