@@ -48,6 +48,8 @@ jobs:
           & $rustup -y --default-toolchain $env:RUST_VERSION --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'rustup installation failed' }
           "$env:USERPROFILE\.cargo\bin" >> $env:GITHUB_PATH
+          rustup component add rustfmt --toolchain "$env:RUST_VERSION-x86_64-pc-windows-msvc"
+          if ($LASTEXITCODE -ne 0) { throw 'rustfmt installation failed' }
           rustc -Vv
           cargo -V
 
