@@ -35,7 +35,7 @@
 | 1B 分组 | 已真实通过（本地仓库后端、Chrome、两次独立登录） | 测试 A 空读 v0，B 抢先写 v4，A 过时写 HTTP 409，保留草稿并确认重试，B 回读 v5 仍含两方分组与原设备。公网无令牌只读 401。生产双机同步未验 |
 | 1C 设备管理 | 未通过 | 公网只对一次性未登记 ID 读到 unknown 且 hbbs_enforced=false。冻结、封禁、操作回执及管理页仅模拟。Lux 说明定制 hbbs 尚未切换，不能宣称已强制 |
 | 自动验证与依赖 A | 已真实通过（本机 Windows 构建、目录测试与依赖回读范围） | 本机 Rust 1.89 + LLVM 23.1.7 + 隔离 vcpkg 下 `cargo build --locked --offline --lib --features flutter,hwcodec,vram` 成功，15 条既有警告；Flutter Windows Debug 构建成功，未安装、未启动。目录原生测试 3/3，Web 后端 20 项，Web 组件 32/32。GitHub REST 授权回读在最终提交 `ab1a4398c675fca15c83ac2479bd9a1e72820b21` 后于 2026-12-20 10:10:38Z 再次返回 39 条总计、39 fixed、open=0，未使用 dismiss/ignore。无真人桌面、真实中转或系统输入。glib 0.18.5 的 GTK3 约束仍是上游卡点，逐条路径见依赖文档 |
-| 2 Web 远控 | 未通过（本机 Web 组件专项） | `web/remote` 已接入 Lux `/api/relay/authorize`、一次性票据/WSS、直连失败后的中继票据、会话结束 `DELETE` 和中继 usage `role/seq/tx_bytes/rx_bytes`。Node 组件测试 36/36 通过，状态链由 `transport-open` 仅在收到真实解码帧后进入 `connected`。没有 Lux 网关互通、被控端代理、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
+| 2 Web 远控 | 未通过（本机 Web 组件专项） | `web/remote` 已接入 Lux `/api/relay/authorize`、一次性票据/WSS、直连失败后的中继票据、会话结束 `DELETE` 和中继 usage `role/seq/tx_bytes/rx_bytes`。当前 Node 组件测试 39/39 通过，状态链由 `transport-open` 仅在收到真实解码帧后进入 `connected`。没有 Lux 网关互通、被控端代理、真实浏览器到 Windows 会话或截图，不能写成 Web 远控通过 |
 | 3 贡献节点与积分 | 未通过（客户端契约接入、本机隔离状态机专项） | `MuMuContributorCard` 现在每 30 秒向已回执的接口发送 heartbeat，未收到 200 回执即回到状态未知；限制编辑允许隔离回执但不伪造生产在线。隔离后端 `/api/contributor/me`、`self-test`、`heartbeat`、`stop` 覆盖 starting→online→stopped、revision 409 和未知状态。self-test 使用真实 127.0.0.1 socket loopback 测量 RTT，客户端只提交 `probe{rtt_ms,measured_kbps,probe_scope}`，隔离服务校验并原样回传 probe；隔离客户端在无服务端 endpoint 时自建 64 KiB loopback 测量，`probe_scope=loopback`，不再写死 1ms/0Mbps。一次实测回执保存在 `Downloads/MuMuDesk-20261220-local/contributor/loopback-self-test.json`（3.31 ms、158.57 Mbps，64 KiB loopback）。后端全套回归 20/20，Dart 文件分析无 error（保留既有 warning）。该响应标记 `source=local-isolated`，不代表 Lux 接口、真实节点、积分扣发或 A/B/C 真机验收。客户端已接入生产契约路径 `/api/contributor/me`、heartbeat、self-test、`/api/points/*`。2026-12-20 10:56 UTC 匿名只读请求对贡献、余额和邀请码接口均返回 HTTP 401，说明接口要求登录；本轮没有生产令牌、真实节点或积分流水证据，仍未通过 |
 | 4 邀请码 | 未通过（客户端契约接入、本地页面专项） | Windows 账号页新增紫猫邀请码卡，读取 `/api/account/invite`，支持服务端回执的复制、分享链接和确认后 `POST /api/account/invite/reset`，显示使用时长/600 秒奖励进度。失败显示未知，不在客户端生成奖励。本地后端现有 `/api/account/invite` 与 reset 回归，奖励字段仍明确为未知。没有 Lux 回执、延迟奖励到账或真机截图，不能写成真实可用 |
 | 5 管理员页面 | 未通过（客户端 API 对接、本地回执门禁专项） | 新增总览 `/api/admin/overview`、告警 `/api/admin/alerts`、规则 GET/PUT（要求 `rule_version` 递增）和积分账本 `/api/admin/points/ledger` 标签，用户、设备、目录和邀请码页面保留。用户列表增加服务端确认的积分调账入口，未返回 `ledger_id`、余额或积分字段时不提示成功。所有页面只显示服务端回执，接口缺失显示错误。冻结/封禁明确返回 `hbbs_enforced:false`，强制下线在本地无 ID 服务时返回 `queued`、`sessions_ended:null`，不清空在线状态或冒充已结束。没有 Lux 设备管理接口的真实回执、hbbs 强制结果或截图 |
@@ -52,14 +52,14 @@
 
 - Windows 账号页新增积分卡和邀请码卡。积分余额、流水、商品和兑换只读取 `/api/points/balance`、`/api/points/ledger`、`/api/points/products`、`/api/points/redeem` 的服务端回执。邀请码卡只读取 `/api/account/invite`，重置前二次确认并调用 `/api/account/invite/reset`。服务失败显示未知，不以本地数据生成余额、邀请码或奖励。
 - 贡献节点设置页接入 `/api/contributor/me`、`/api/contributor/heartbeat`、`/api/contributor/self-test`。心跳每 30 秒发送 `active_count`、序号和观测时间，只有 200 回执才更新状态。self-test 的 `probe_scope` 只会是 `loopback` 或 `real`，未知 endpoint 直接失败。PUT 收到 409 会先刷新 revision，再要求用户确认后重试。
-- Web 会话先调用 `/api/relay/authorize`。`direct_only` 只允许打洞，禁止中继降级。中继结束上报 `/api/relay/sessions/{id}/usage`，字段为 `role/seq/tx_bytes/rx_bytes/route/observed_at`，并对 `/api/web/sessions/{id}` 发送幂等 DELETE。Node 组件回归 36/36 通过。
+- Web 会话先调用 `/api/relay/authorize`。`direct_only` 只允许打洞，禁止中继降级。中继结束上报 `/api/relay/sessions/{id}/usage`，字段为 `role/seq/tx_bytes/rx_bytes/route/observed_at`，并对 `/api/web/sessions/{id}` 发送幂等 DELETE。当前 Node 组件回归 39/39 通过。
 - 管理员页新增总览、告警、规则和积分账本入口，规则 PUT 只有在服务端 `rule_version` 递增后才提示成功。页面未取得真实 Lux 回执时显示错误或未知，不显示模拟成功。
 - 本轮未取得生产账号令牌、被控端网关代理、真实浏览器首帧、贡献节点 A/B/C、邀请码延迟奖励、管理员强制封禁或双机截图。以上代码接入和 Node 回归均属专项，不能写成统一验收通过。未打包、未发布。
 
 
 ## 本轮桌面和浏览器专项证据
 
-- Web 组件专项（本机 Node，非真机）在 `web/remote/test/` 共 35/35 项通过。新增本地两端 WebRTC DataChannel 分片回环和页面适配器帧订阅回归；连接状态由 `transport-open` 进入 `connected` 的前提是真实解码帧已输出。覆盖 DataChannel 分片和候选顺序、真实路径判定规则、H.264 解码队列边界、键鼠/IME/相对鼠标事件、文件分块顺序与路径穿越拒绝、会话票据字段检查、`direct_only` 额度降级、中继 usage 计量和会话结束 DELETE。后端 `python -m unittest discover -s web/backend/tests -v` 20 项通过。没有账号、WSS、被控授权、Windows 画面或系统输入证据。
+- Web 组件专项（本机 Node，非真机）在 `web/remote/test/` 当前 39/39 项通过。旧批次的 35/35 仅是此前基线，不代表当前总数。新增本地两端 WebRTC DataChannel 分片回环、页面适配器帧订阅、内置网关适配器延迟启动和端到端密码回调门禁；连接状态由 `transport-open` 进入 `connected` 的前提是真实解码帧已输出。覆盖 DataChannel 分片和候选顺序、真实路径判定规则、H.264 解码队列边界、键鼠/IME/相对鼠标事件、文件分块顺序与路径穿越拒绝、会话票据字段检查、`direct_only` 额度降级、中继 usage 计量和会话结束 DELETE。后端 `python -m unittest discover -s web/backend/tests -v` 20 项通过。没有账号、WSS、被控授权、Windows 画面或系统输入证据。
 - `web/remote/src/page.js` 是登录后独立页面壳，依赖部署注入的 `MUMUDESK_WEB_CONNECT`。适配器不存在时页面显示“未配置网关”并拒绝连接，不生成假连接、假帧率或假中转节点。
 
 本机交付目录 `Downloads/MuMuDesk-next-20261220`。01–10 为显式模拟页面，11–13 为本机仓库后端两个测试会话和模拟设备列表，14 为真实公开响应的离线验签报告，15 为客户端状态提示的合成模型截图。原始签名与脱敏回执在 `phase1/`。真实双机和真实冻结操作均未取得。
