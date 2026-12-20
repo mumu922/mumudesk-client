@@ -1,0 +1,86 @@
+name: MuMuDesk Windows direct compile
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-compile:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      FLUTTER_VERSION: '3.24.5'
+      RUST_VERSION: '1.89.0'
+    steps:
+      - name: Clone the exact workflow commit
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'mumudesk-source'
+          if (Test-Path $src) { Remove-Item -LiteralPath $src -Recurse -Force }
+          git clone --recurse-submodules --depth 1 "https://github.com/$env:GITHUB_REPOSITORY.git" $src
+          git -C $src fetch --depth 1 origin $env:GITHUB_SHA
+          git -C $src checkout --detach $env:GITHUB_SHA
+          "MUMUDESK_SOURCE=$src" >> $env:GITHUB_ENV
+          "Checked out $env:GITHUB_SHA" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Install Flutter SDK from the official archive
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $env:RUNNER_TEMP "flutter-$env:FLUTTER_VERSION"
+          $zip = Join-Path $env:RUNNER_TEMP "flutter-$env:FLUTTER_VERSION.zip"
+          Invoke-WebRequest "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_$env:FLUTTER_VERSION-stable.zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "Flutter archive SHA-256: $hash" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if (Test-Path $sdk) { Remove-Item -LiteralPath $sdk -Recurse -Force }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          Rename-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'flutter') -NewName (Split-Path $sdk -Leaf)
+          & "$sdk\bin\flutter.bat" --version
+          "$sdk\bin" >> $env:GITHUB_PATH
+          "FLUTTER_ROOT=$sdk" >> $env:GITHUB_ENV
+
+      - name: Install Rust toolchain
+        shell: pwsh
+        run: |
+          $rustup = Join-Path $env:RUNNER_TEMP 'rustup-init.exe'
+          Invoke-WebRequest 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe' -OutFile $rustup
+          & $rustup -y --default-toolchain $env:RUST_VERSION --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'rustup installation failed' }
+          "$env:USERPROFILE\.cargo\bin" >> $env:GITHUB_PATH
+          rustc -Vv
+          cargo -V
+
+      - name: Generate bridge and resolve Dart dependencies
+        shell: pwsh
+        run: |
+          Push-Location $env:MUMUDESK_SOURCE
+          $flutterRoot = $env:FLUTTER_ROOT
+          git -C $flutterRoot apply "$env:MUMUDESK_SOURCE\.github\patches\flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cargo install cargo-expand --version 1.0.95 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+          Push-Location flutter
+          flutter pub get --enforce-lockfile
+          Pop-Location
+          flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+          Copy-Item ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h -Force
+          Pop-Location
+
+      - name: Compile Rust Windows library
+        shell: pwsh
+        run: |
+          Push-Location $env:MUMUDESK_SOURCE
+          cargo build --locked --lib --features flutter --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Rust Windows library compile failed' }
+          Pop-Location
+
+      - name: Compile Flutter Windows Debug application
+        shell: pwsh
+        run: |
+          Push-Location $env:MUMUDESK_SOURCE
+          flutter build windows --debug
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows compile failed' }
+          $exe = Get-ChildItem flutter\build\windows\x64\runner\Debug -Filter MuMuDesk.exe -Recurse | Select-Object -First 1
+          if (!$exe) { throw 'MuMuDesk.exe was not produced' }
+          "Flutter Windows Debug output: $($exe.FullName)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          Pop-Location
