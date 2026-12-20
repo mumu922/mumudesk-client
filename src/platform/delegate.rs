@@ -120,11 +120,12 @@ unsafe fn set_delegate(handler: Option<Box<dyn AppHandler>>) {
         return;
     };
     let manager: *mut Object = msg_send![cls, sharedAppleEventManager];
+    const GET_URL: u32 = u32::from_be_bytes(*b"GURL");
     let _: () = msg_send![manager,
                               setEventHandler: delegate
                               andSelector: sel!(handleEvent:withReplyEvent:)
-                              forEventClass: fruitbasket::kInternetEventClass
-                              andEventID: fruitbasket::kAEGetURL];
+                              forEventClass: GET_URL
+                              andEventID: GET_URL];
     let () = msg_send![NSApp(), setDelegate: delegate];
 }
 

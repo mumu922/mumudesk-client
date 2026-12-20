@@ -49,6 +49,7 @@
 
 - 目录签名读取器已按 Lux 的扁平响应实现。签名只覆盖 `schema/revision/config_revision/issued_at/expires_at/nodes` 的 RFC 8785 规范化 JSON，顶层额外字段和重复 JSON 键拒绝，验签后才补 IPv4 的默认 21117 端口。当前 Rust 改动尚未在本机重新编译，需下一轮 Windows 构建确认。
 - Dependabot A 组已合入并有 Win11 Rust 1.75 库构建专项证据。B/C 候选仅在独立目录完成 Cargo 锁解析、依赖区间核对和部分在线 `cargo tree`。没有 Windows 编译结果，故未合入。剩余真实告警按当前证据为 `users 0.11.0` 无官方修复版本和 GTK3 `glib 0.18.5`，前者需评估兼容替换，后者需完整 GTK4 迁移，不能伪造小版本升级。
+- 本轮 29 条告警逐条处理记录见 [`docs/MuMuDesk-Dependabot-20261220-followup.md`](docs/MuMuDesk-Dependabot-20261220-followup.md)。已将 B/C 可安全解析的版本更新和 Rust 1.89 Windows 工作流放入待编译工作树，并以 `libs/users_fork` 作为维护 fork 的兼容路径。`glib 0.18.5` 仍明确保留为 GTK4 迁移卡点。扫描与 Windows 编译完成前不记为修复。
 - 本轮没有生产登录、生产中转、真实邮件、GitHub Actions 功能验收或正式打包。
 
 ## 下一阶段交接给 Lux

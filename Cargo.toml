@@ -6,7 +6,7 @@ edition = "2021"
 build= "build.rs"
 description = "RustDesk Remote Desktop"
 default-run = "rustdesk"
-rust-version = "1.75"
+rust-version = "1.88"
 
 [lib]
 name = "librustdesk"
@@ -166,7 +166,6 @@ dispatch = "0.2"
 core-foundation = "0.9"
 core-graphics = "0.22"
 include_dir = "0.7"
-fruitbasket = "0.10"
 objc_id = "0.1"
 # If we use piet "0.7" here, we must also update core-graphics to "0.24".
 piet = "0.6"
@@ -225,6 +224,7 @@ exclude = ["vdi/host"]
 # Patch libxdo-sys to use a stub implementation that doesn't require libxdo
 # This allows building and running on systems without libxdo installed (e.g., Wayland-only)
 [patch.crates-io]
+users = { path = "libs/users_fork" }
 # Only the library APIs are used by our git build dependencies. Keep the exact
 # upstream releases without bindgen's CLI/logger or shadow-rs's libgit2 backend.
 bindgen = { path = "libs/build-deps/bindgen" }
