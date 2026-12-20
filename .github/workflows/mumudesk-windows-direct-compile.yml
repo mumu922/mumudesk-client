@@ -68,6 +68,25 @@ jobs:
           Copy-Item ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h -Force
           Pop-Location
 
+      - name: Install pinned vcpkg dependencies
+        shell: pwsh
+        run: |
+          $root = 'C:\vcpkg'
+          if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git $root
+          git -C $root checkout 9e593bb18ea69cc5095e012465dcd675a822ed0d
+          Push-Location $root
+          & .\bootstrap-vcpkg.bat -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
+          Pop-Location
+          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+          "VCPKG_DEFAULT_TRIPLET=x64-windows-static" >> $env:GITHUB_ENV
+          Push-Location $env:MUMUDESK_SOURCE
+          & "$root\vcpkg.exe" install --triplet x64-windows-static --x-install-root="$root\installed" --x-binarysource=clear
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg dependency installation failed' }
+          Pop-Location
+          "Pinned vcpkg ready at $root" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
       - name: Compile Rust Windows library
         shell: pwsh
         run: |
