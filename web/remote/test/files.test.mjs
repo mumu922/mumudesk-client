@@ -55,3 +55,20 @@ test('compressed blocks fail clearly without an explicit decompressor', async ()
   transfer.confirm(true);
   await assert.rejects(() => files.receive(response('block', { id: 30, file_num: 0, blk_id: 0, data: Uint8Array.of(1), compressed: true }), /compressed file block/));
 });
+
+test('uses the page confirmation callback before overwriting a remote file', async () => {
+  const sent = [];
+  const decisions = [];
+  const files = createFiles({
+    send: (message) => sent.push(message),
+    onConfirm: ({ path }) => { decisions.push(path); return false; },
+  });
+  const transfer = await files.upload(Uint8Array.of(4), { path: '/', name: 'remote.bin', id: 40 });
+  await files.receive(response('digest', { id: 40, file_num: 0, file_size: 1, is_upload: false }));
+  assert.deepEqual(decisions, ['/']);
+  assert.equal(sent.at(-1).union.$case, 'file_action');
+  assert.equal(sent.at(-1).union.file_action.union.$case, 'send_confirm');
+  assert.equal(sent.at(-1).union.file_action.union.send_confirm.union.$case, 'skip');
+  assert.equal(files.jobs().length, 0);
+  assert.equal(transfer.id, 40);
+});

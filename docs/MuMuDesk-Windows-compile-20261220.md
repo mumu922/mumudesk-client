@@ -48,10 +48,10 @@ The Flutter check is therefore not a complete Windows/Flutter build and no packa
 
 ```text
 node --test web/remote/test/*.mjs
-17 passed, 0 failed
+20 passed, 0 failed
 
 python -m unittest discover -s web/backend/tests -q
-17 passed, 0 failed
+20 passed, 0 failed
 ```
 
 These runs cover local protocol/component behavior. They do not prove Lux gateway interoperability, a browser-to-Windows session, a real authorization prompt, or two-machine screenshots.

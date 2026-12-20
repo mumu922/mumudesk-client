@@ -181,9 +181,16 @@ export class WebRemoteSession {
     this._ui = null;
     this._relaySwitching = false;
     this._relayWs = null;
+    this._messageListeners = new Set();
   }
 
   setState(state, detail = '') { this.state = state; this.onState({ state, detail }); }
+
+  addMessageListener(callback) {
+    if (typeof callback !== 'function') throw new TypeError('message listener must be a function');
+    this._messageListeners.add(callback);
+    return () => this._messageListeners.delete(callback);
+  }
 
   async start({ canvas, video, surface, keyboard, iceServers, passwordProof } = {}) {
     if (this.state !== 'idle' && this.state !== 'closed') throw new Error('远控会话已启动');
@@ -358,6 +365,9 @@ export class WebRemoteSession {
   _message(bytes) {
     let message;
     try { message = this.decodeMessage(bytes); } catch (error) { this.fail(`协议消息解析失败：${error?.message || error}`); return; }
+    for (const listener of this._messageListeners) {
+      try { listener(message); } catch (error) { this.onNotice(`协议消息处理失败：${error?.message || error}`); }
+    }
     const frame = message?.video_frame || message?.videoFrame ||
       (message?.union?.$case === 'video_frame' ? message.union.video_frame : null);
     if (frame) this.video?.push(frame);

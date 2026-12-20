@@ -105,7 +105,7 @@ async function waitForBuffer(buffered) {
  * compressed protocol blocks and must return Uint8Array or a Promise thereof.
  */
 export function createFiles({ send, notice = () => {}, onDirectory = () => {}, onComplete = () => {},
-  onProgress = () => {}, decompress, buffered = () => 0 } = {}) {
+  onProgress = () => {}, onConfirm, decompress, buffered = () => 0 } = {}) {
   if (typeof send !== 'function') throw new TypeError('send is required');
   const jobs = new Map();
   const completed = new Map();
@@ -223,6 +223,9 @@ export function createFiles({ send, notice = () => {}, onDirectory = () => {}, o
       tell(`文件传输需要确认覆盖：${job.path}`);
       if (job.overwrite != null) {
         await confirm(job.id, job.fileNum, job.overwrite);
+      } else if (typeof onConfirm === 'function') {
+        const allow = await onConfirm({ id: job.id, fileNum: job.fileNum, path: job.path, direction: job.direction });
+        await confirm(job.id, job.fileNum, allow === true);
       }
       return { type: 'digest', value: digest };
     }

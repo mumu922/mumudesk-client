@@ -1,5 +1,7 @@
 import { createVideo } from './video.js';
 import { attachInput } from './input.js';
+import { createFiles } from './files.js';
+import { createClipboard } from './clipboard.js';
 
 const root = document.getElementById('remote-app');
 const sessionToken = (() => { try { return localStorage.getItem('mumudesk_console_token') || ''; } catch (_) { return ''; } })();
@@ -31,9 +33,14 @@ const toolbar = h('div', { class: 'toolbar' });
 const modeBtn = h('button', { class: 'tool', type: 'button' }, '适应窗口');
 const relativeBtn = h('button', { class: 'tool', type: 'button' }, '相对鼠标');
 const ctrlAltDel = h('button', { class: 'tool', type: 'button' }, 'Ctrl+Alt+Del');
+const fileButton = h('button', { class: 'tool', type: 'button' }, '发送文件');
+const pasteButton = h('button', { class: 'tool', type: 'button' }, '粘贴到远端');
+const copyRemoteButton = h('button', { class: 'tool', type: 'button', disabled: 'true' }, '复制远端文本');
 const disconnect = h('button', { class: 'tool', type: 'button', disabled: 'true' }, '断开');
-toolbar.append(modeBtn, relativeBtn, ctrlAltDel, disconnect);
+const fileInput = h('input', { type: 'file', hidden: 'true', 'aria-label': '选择要发送的文件' });
+toolbar.append(modeBtn, relativeBtn, ctrlAltDel, fileButton, pasteButton, copyRemoteButton, disconnect);
 surface.append(canvas, video, empty, keyboard, toolbar);
+surface.append(fileInput);
 
 const idInput = h('input', { id: 'device-id', inputmode: 'numeric', autocomplete: 'off', placeholder: '输入设备 ID' });
 const passwordInput = h('input', { id: 'device-password', type: 'password', autocomplete: 'off', placeholder: '设备密码（仅本次使用）' });
@@ -54,6 +61,10 @@ let modeFit = true;
 let route = 'unknown';
 let frameCount = 0;
 let firstFrameAt = 0;
+let files = null;
+let clipboard = null;
+let removeMessageListener = null;
+let remoteClipboardText = '';
 
 function setStatus(state, text) { status.dataset.state = state; document.getElementById('status-text').textContent = text; }
 function tell(text) { notice.textContent = text; }
@@ -70,12 +81,37 @@ function updateRoute(value) {
   const revision = transport?.directory_revision || '未返回';
   document.getElementById('connection-info').textContent = `路径：${route === 'direct' ? '打洞直连' : route === 'relay' ? '中转' : '未知'}\n中转：${route === 'relay' ? relay : '—'}\n目录版本：${revision}`;
 }
-function clean() { input?.dispose?.(); input = null; decoder?.close?.(); decoder = null; transport?.close?.(); transport = null; disconnect.disabled = true; surface.classList.remove('is-video'); empty.hidden = false; setStatus('idle', '未连接'); updateRoute('unknown'); }
+function clean() {
+  removeMessageListener?.(); removeMessageListener = null;
+  files?.close?.(); files = null;
+  clipboard?.close?.(); clipboard = null;
+  remoteClipboardText = ''; copyRemoteButton.disabled = true;
+  input?.dispose?.(); input = null; decoder?.close?.(); decoder = null; transport?.close?.(); transport = null;
+  disconnect.disabled = true; surface.classList.remove('is-video'); empty.hidden = false; setStatus('idle', '未连接'); updateRoute('unknown');
+}
 
 modeBtn.addEventListener('click', () => { modeFit = !modeFit; modeBtn.textContent = modeFit ? '适应窗口' : '原始尺寸'; canvas.style.objectFit = modeFit ? 'contain' : 'none'; video.style.objectFit = modeFit ? 'contain' : 'none'; });
 ctrlAltDel.addEventListener('click', () => sendControlKey(100));
 relativeBtn.addEventListener('click', async () => { const on = await input?.toggleRelative?.(); relativeBtn.textContent = on ? '关闭相对鼠标' : '相对鼠标'; });
 disconnect.addEventListener('click', clean);
+fileButton.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files?.[0];
+  fileInput.value = '';
+  if (!file || !files) return;
+  try { await files.upload(file, { path: '/', name: file.name }); tell(`已发送文件请求：${file.name}，等待被控端确认。`); }
+  catch (error) { tell(`文件发送失败：${error?.message || error}`); }
+});
+pasteButton.addEventListener('click', async () => {
+  if (!clipboard) return tell('尚未连接，不能读取本机剪贴板');
+  try { await clipboard.readTextAndSend(); tell('本机文本已发送到远端'); }
+  catch (error) { tell(`读取剪贴板失败：${error?.message || error}`); }
+});
+copyRemoteButton.addEventListener('click', async () => {
+  if (!remoteClipboardText || !navigator.clipboard?.writeText) return tell('浏览器不允许写入剪贴板');
+  try { await navigator.clipboard.writeText(remoteClipboardText); tell('远端文本已复制到本机剪贴板'); }
+  catch (error) { tell(`复制远端文本失败：${error?.message || error}`); }
+});
 
 async function connectWeb() {
   const id = idInput.value.trim();
@@ -88,6 +124,23 @@ async function connectWeb() {
     if (!session || typeof session.send !== 'function') throw new Error('网关未返回有效会话');
     transport = session;
     updateRoute(session.route);
+    clipboard = createClipboard({
+      send: (message) => session.send(message),
+      notice: tell,
+      onText: (text) => { remoteClipboardText = text; copyRemoteButton.disabled = false; tell('收到远端文本，点击“复制远端文本”写入本机剪贴板。'); },
+    });
+    files = createFiles({
+      send: (message) => session.send(message),
+      buffered: () => Number(session.buffered?.() || 0),
+      notice: tell,
+      onProgress: ({ sent, total, direction }) => tell(`${direction === 'upload' ? '发送' : '接收'}文件 ${sent}/${total} 字节`),
+      onComplete: ({ direction, size }) => tell(`${direction === 'upload' ? '发送' : '接收'}文件完成，共 ${size} 字节。`),
+      onConfirm: ({ path }) => globalThis.confirm?.(`允许覆盖远端文件？\n${path}`) === true,
+    });
+    removeMessageListener = session.addMessageListener?.((message) => {
+      try { clipboard?.receive(message); files?.receive(message); }
+      catch (error) { tell(`远端数据处理失败：${error?.message || error}`); }
+    }) || null;
     decoder = await createVideo({ canvas, video, send: (m) => session.send(m), paint: ({ width, height }) => { frameCount++; if (!firstFrameAt) firstFrameAt = performance.now(); document.getElementById('fps').textContent = Math.round(frameCount / Math.max(1, (performance.now() - firstFrameAt) / 1000)); canvas.width = width; canvas.height = height; }, notice: tell, fail: (e) => tell(`视频解码失败：${e}`) });
     session.onFrame?.((frame) => decoder.push(frame));
     input = attachInput({ surface, keyboard, send: (m) => session.send(m), enabled: () => true, notice: tell });
