@@ -36,7 +36,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
   int? _todayPoints;
   int? _monthPoints;
   int? _activeUsers;
-  DateTime? _heartbeat;
+  DateTime? _lastHeartbeat;
   Timer? _statusTimer;
   Set<int> _weekdays = {1, 2, 3, 4, 5};
   TimeOfDay _startTime = const TimeOfDay(hour: 9, minute: 0);
@@ -78,7 +78,8 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
     // The service owns the heartbeat. Poll its signed status so a missed
     // heartbeat or directory removal is visible to the user.
     _statusTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (!_busy) unawaited(_refresh());
+      if (_busy) return;
+      unawaited(_enabled && (_live || _isolated) ? _sendHeartbeat() : _refresh());
     });
   }
 
@@ -149,7 +150,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
               key: _scheduleKey, value: jsonEncode(body['schedule'])));
         }
         final heartbeat = body['last_heartbeat_at'];
-        _heartbeat = heartbeat is int
+        _lastHeartbeat = heartbeat is int
             ? DateTime.fromMillisecondsSinceEpoch(heartbeat * 1000)
             : null;
         final limits = body['limits'];
@@ -162,6 +163,37 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
     } catch (e) {
       if (!mounted) return;
       setState(() { _source = 'unknown'; _effective = 'unknown'; _error = e.toString().replaceFirst('FormatException: ', ''); });
+    }
+  }
+
+  Future<void> _sendHeartbeat() async {
+    if (!_loggedIn || !_enabled || !(_live || _isolated)) return;
+    try {
+      final response = await http.post(
+        (await _server()).resolve('/api/contributor/heartbeat'),
+        headers: _headers,
+        body: jsonEncode({'request_id': 'desktop-heartbeat-${DateTime.now().microsecondsSinceEpoch}'}),
+      );
+      final body = _json(response);
+      if (response.statusCode != 200 || body == null) {
+        throw FormatException(body?['error']?.toString() ?? '心跳未收到服务端回执');
+      }
+      if (!mounted) return;
+      setState(() {
+        _source = body['source']?.toString() == 'local-isolated' ? 'local-isolated' : 'live';
+        _error = null;
+        _revision = body['revision'] is int ? body['revision'] as int : _revision;
+        _effective = body['effective']?.toString() ?? body['status']?.toString() ?? 'unknown';
+        final heartbeat = body['last_heartbeat_at'];
+        _lastHeartbeat = heartbeat is int ? DateTime.fromMillisecondsSinceEpoch(heartbeat * 1000) : null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _source = 'unknown';
+        _effective = 'unknown';
+        _error = e.toString().replaceFirst('FormatException: ', '');
+      });
     }
   }
 
@@ -399,7 +431,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
           const Spacer(),
           if (_busy) const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)),
         ]),
-        if (_heartbeat != null) Text('最近心跳 ${_heartbeat!.toLocal().toString().substring(0, 16)}', style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
+        if (_lastHeartbeat != null) Text('最近心跳 ${_lastHeartbeat!.toLocal().toString().substring(0, 16)}', style: muMuText(fontSize: 11, color: MuMuPalette.inkMuted)),
         if (_error != null) Text(_error!, style: muMuText(fontSize: 11.5, color: MuMuPalette.coral)),
         const SizedBox(height: 10),
         Wrap(spacing: 14, runSpacing: 6, children: [
@@ -434,7 +466,7 @@ class _MuMuContributorCardState extends State<MuMuContributorCard> {
         padding: const EdgeInsets.only(bottom: 8),
         child: Row(children: [
           Expanded(child: Text(label, style: muMuText(fontSize: 12.5))),
-          SizedBox(width: 130, child: TextField(controller: controller, enabled: _live && !_busy, keyboardType: TextInputType.number, decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()))),
+          SizedBox(width: 130, child: TextField(controller: controller, enabled: _canEdit, keyboardType: TextInputType.number, decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()))),
         ]),
       );
 

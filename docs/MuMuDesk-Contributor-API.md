@@ -1,6 +1,6 @@
 # MuMuDesk 贡献节点与积分接口草案
 
-状态：客户端与 Lux 后端尚未真实联调。本文件是第 3 项交给 Lux 的接口清单和数据结构，不代表生产接口已上线，也不代表积分已经扣发。仓库内新增的 `/api/contributor/*` 仅是隔离 SQLite 状态机，用于回归客户端的回执门禁，响应会标记 `source=local-isolated`。
+状态：客户端与 Lux 后端尚未真实联调。本文件是第 3 项交给 Lux 的接口清单和数据结构，不代表生产接口已上线，也不代表积分已经扣发。仓库内新增的 `/api/contributor/*` 仅是隔离 SQLite 状态机，用于回归客户端的回执门禁，响应会标记 `source=local-isolated`。隔离 `self-test` 使用本机 127.0.0.1 socket loopback 实测并回传 `probe_scope=local-loopback`，不能代表公网带宽或贡献节点质量。
 
 ## 范围与不变规则
 

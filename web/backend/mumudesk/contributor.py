@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import json
 import secrets
+import socket
+import threading
+import time
 from contextlib import closing
 
 from . import db
@@ -94,6 +97,49 @@ class ContributorRegistry:
             "source": "local-isolated",
         }
 
+    @staticmethod
+    def _local_probe():
+        """Measure the isolated fixture's loopback path, never invent a result."""
+        payload = b"M" * (64 * 1024)
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.settimeout(2.0)
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        result = {"bytes": 0, "ack": False, "error": None}
+
+        def receive():
+            try:
+                peer, _ = server.accept()
+                peer.settimeout(2.0)
+                with peer:
+                    while result["bytes"] < len(payload):
+                        chunk = peer.recv(min(16384, len(payload) - result["bytes"]))
+                        if not chunk:
+                            break
+                        result["bytes"] += len(chunk)
+                    if result["bytes"] == len(payload):
+                        peer.sendall(b"K")
+            except Exception as exc:  # pragma: no cover - platform socket errors
+                result["error"] = str(exc)
+
+        worker = threading.Thread(target=receive, daemon=True)
+        worker.start()
+        started = time.perf_counter()
+        try:
+            client = socket.create_connection(server.getsockname(), timeout=2.0)
+            with client:
+                client.settimeout(2.0)
+                client.sendall(payload)
+                client.shutdown(socket.SHUT_WR)
+                result["ack"] = client.recv(1) == b"K"
+        finally:
+            server.close()
+            worker.join(2.0)
+        elapsed = max(time.perf_counter() - started, 1e-6)
+        if result["error"] or result["bytes"] != len(payload) or not result["ack"]:
+            raise RuntimeError(result["error"] or "loopback probe incomplete")
+        return round(elapsed * 1000.0, 2), round(len(payload) * 8.0 / elapsed / 1_000_000.0, 2)
+
     def get(self, req):
         conn, user = self._user(req)
         try:
@@ -150,6 +196,10 @@ class ContributorRegistry:
             row = self._ensure(conn, user["id"])
             if not row["enabled"]:
                 raise ApiError(409, "请先打开贡献开关")
+            try:
+                rtt_ms, bandwidth_mbps = self._local_probe()
+            except RuntimeError as exc:
+                raise ApiError(503, f"隔离探测失败：{exc}")
             now = db.now_ts()
             conn.execute(
                 "UPDATE contributor_nodes SET effective='online',last_heartbeat=?,online_until=?,"
@@ -158,7 +208,8 @@ class ContributorRegistry:
             )
             conn.commit()
             return json_response({**self._json(self._row(conn, user["id"])),
-                                  "self_test": {"rtt_ms": 1, "bandwidth_mbps": 0},
+                                  "self_test": {"rtt_ms": rtt_ms, "bandwidth_mbps": bandwidth_mbps,
+                                                 "probe_scope": "local-loopback"},
                                   "state": "online"})
         finally:
             conn.close()
