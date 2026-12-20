@@ -2315,6 +2315,7 @@ async function renderAdmin(root) {
     const codes = (inviteData && inviteData.codes) || [];
 
     const noteInput = h('input', { class: 'input', type: 'text', maxlength: '100', placeholder: '备注（可选）' });
+    const countInput = h('input', { class: 'input', type: 'number', min: '1', max: '200', value: '1' });
     const maxInput = h('input', { class: 'input', type: 'number', min: '1', max: '10000', value: '1' });
     const ownerSelect = h('select', { class: 'input' },
       h('option', { value: '' }, '不指定（仅管理员可见）'),
@@ -2329,6 +2330,7 @@ async function renderAdmin(root) {
       },
     },
       h('div', { class: 'field' }, h('label', { class: 'field-label' }, '备注'), noteInput),
+      h('div', { class: 'field' }, h('label', { class: 'field-label' }, '生成数量（最多 200）'), countInput),
       h('div', { class: 'field' }, h('label', { class: 'field-label' }, '最大使用次数'), maxInput),
       h('div', { class: 'field' }, h('label', { class: 'field-label' }, '归属用户'), ownerSelect),
       createBtn,
@@ -2352,6 +2354,12 @@ async function renderAdmin(root) {
     async function createInvite() {
       if (createBtn.disabled) return;
       const maxUses = parseInt(maxInput.value, 10);
+      const count = parseInt(countInput.value, 10);
+      if (!Number.isFinite(count) || count < 1 || count > 200) {
+        toast('生成数量需在 1–200 之间', 'error');
+        countInput.focus();
+        return;
+      }
       if (!Number.isFinite(maxUses) || maxUses < 1 || maxUses > 10000) {
         toast('最大使用次数需在 1–10000 之间', 'error');
         maxInput.focus();
@@ -2362,6 +2370,7 @@ async function renderAdmin(root) {
       try {
         const resp = await api('POST', '/api/admin/invite_codes', {
           note: noteInput.value.trim(),
+          count,
           max_uses: maxUses,
           owner_user_id: ownerVal ? Number(ownerVal) : null,
         });

@@ -1373,8 +1373,8 @@ class Api:
             count = int(body.get("count") or 1)
         except (TypeError, ValueError):
             raise ApiError(400, "生成数量无效")
-        if count < 1 or count > 20:
-            raise ApiError(400, "一次最多生成 20 个邀请码")
+        if count < 1 or count > 200:
+            raise ApiError(400, "一次最多生成 200 个邀请码")
         owner_user_id = body.get("owner_user_id")
         if owner_user_id in ("", None):
             owner_user_id = None
