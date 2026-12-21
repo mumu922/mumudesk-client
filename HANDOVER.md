@@ -14,7 +14,7 @@
 | Windows Release 构建 | 本机构建。Rust Release 和 Flutter Windows Release 成功，MSBuild 0 警告/0 错误。Rust 保留项目既有 15 条 warning。 |
 | WiX MSI 包 | 本机打包专项。未使用 IExpress/SED。管理员提取退出码 0，提取 122 个文件。包含 `MuMuDesk.exe`、`librustdesk.dll`、`desktop_multi_window_plugin.dll`、虚拟显示 DLL、ViGEmBus、USB/IP、OpenSSH 和打印驱动资源。MSI 未发现打包机绝对路径、IExpress 或 `.sed` 字符串。 |
 
-## v1.1.10 资产（尚未创建 GitHub Release）
+## v1.1.10 资产（已创建 GitHub Release）
 
 - 资产目录：`C:\Users\Administrator\Downloads\MuMuDesk-1.1.10-stage`
 - 安装包：`MuMuDesk-1.1.10-windows-x86_64-install.msi`
@@ -22,6 +22,8 @@
 - 校验清单：`SHA256SUMS`
 - SHA-256：MSI `a6ae25a7eadbf27490dbe9ceeebf813ed494005b4cd5e94aef074864326d29af`，便携包 `5618bfcdde520a20a1344b61ca7ca4a8f5635818258309ad7ab53c91289ffa48`。
 - 包内文件计数：应用目录 121 个，MSI 管理员提取 122 个。
+- GitHub Release：`https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.10`
+- 代码提交：`9c8e2eb72a587f1dda8653728a69d575655382c6`
 
 ## 未通过
 
