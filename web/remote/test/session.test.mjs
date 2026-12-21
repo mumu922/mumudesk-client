@@ -263,6 +263,20 @@ test('relay and signal timeouts release the session, retries ignore stale callba
   assert.equal(h.requests.filter(r => r.method === 'DELETE').length, 4);
 });
 
+test('a direct WebRTC candidate-pair timeout falls back to the authorized WSS relay', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = gateway({ direct: true, ticket: { allowed_transports: ['webrtc', 'websocket-relay'] } });
+  const session = new WebRemoteSession({ ...h.options, maxHandshakeRetries: 0 });
+  await h.start(session);
+  assert.equal(h.sockets.length, 1, 'only the signal socket exists before fallback');
+  t.mock.timers.tick(30001);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.requests.filter(r => r.path.endsWith('/relay')).length, 1);
+  assert.equal(h.sockets.length, 2, 'fallback opened the relay socket');
+  assert.equal(session.state, 'signaling');
+  await session.close();
+});
+
 test('cancellation while a ticket is pending never opens a socket or leaves a late session alive', async () => {
   const h = gateway();
   let release;

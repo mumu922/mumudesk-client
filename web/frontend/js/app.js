@@ -138,6 +138,13 @@ function formatBytes(value) {
   return `${(n / 1024 ** 3).toFixed(2)} GiB`;
 }
 
+function formatPoints(value) {
+  const n = Number(value);
+  return Number.isFinite(n)
+    ? n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : '—';
+}
+
 function relTime(ts) {
   if (!ts) return '暂无记录';
   const diff = Math.max(0, Date.now() / 1000 - Number(ts));
@@ -330,7 +337,7 @@ function connectionGuideModal({ iconName = 'monitor', title, subtitle, id, rows 
         h('div', { class: 'detail-id-value' }, formatId(id)),
         h('div', { class: 'detail-id-actions' },
           h('button', { class: 'btn btn-primary', type: 'button', onclick: () => copyText(id, '已复制设备 ID') }, icon('copy', 15), '复制设备 ID'),
-          h('a', { class: 'btn btn-outline', href: `/remote/?v=1.1.2&device=${encodeURIComponent(String(id))}` }, icon('monitor', 15), '浏览器远控'),
+          h('a', { class: 'btn btn-outline', href: `/remote/?v=1.1.3&device=${encodeURIComponent(String(id))}` }, icon('monitor', 15), '浏览器远控'),
         ),
       ),
       rows.length
@@ -389,7 +396,7 @@ function remoteTarget(path) {
   if (!/^\/remote\/?(?:\?|$)/.test(path)) return '';
   const params = new URL(path, location.origin).searchParams;
   const id = (params.get('device') || params.get('device_id') || '').trim();
-  return id ? '/remote/?v=1.1.2&device=' + encodeURIComponent(id) : '/remote/?v=1.1.2';
+  return id ? '/remote/?v=1.1.3&device=' + encodeURIComponent(id) : '/remote/?v=1.1.3';
 }
 
 function loginTarget() {
@@ -1110,7 +1117,7 @@ function deviceCard(dev) {
   const online = dev.online === true;
   const remoteButton = h('a', {
     class: `btn btn-primary btn-xs device-remote ${online ? '' : 'is-disabled'}`,
-    href: online ? `/remote/?v=1.1.2&device=${encodeURIComponent(String(dev.id || ''))}` : undefined,
+    href: online ? `/remote/?v=1.1.3&device=${encodeURIComponent(String(dev.id || ''))}` : undefined,
     'aria-disabled': String(!online),
     title: online ? '打开浏览器远控' : '设备离线，无法发起 Web 远控',
     onclick: (e) => {
@@ -1598,7 +1605,7 @@ async function renderAddressBook(root) {
         h('div', { class: 'peer-actions' },
           h('a', {
             class: 'btn btn-primary btn-xs',
-            href: `/remote/?v=1.1.2&device=${encodeURIComponent(id)}`,
+            href: `/remote/?v=1.1.3&device=${encodeURIComponent(id)}`,
             onclick: (e) => e.stopPropagation(),
           }, icon('monitor', 13), '远控'),
           h('button', { class: 'icon-btn', type: 'button', title: '编辑备注', 'aria-label': '编辑备注', onclick: (e) => { e.stopPropagation(); editPeer(peer); } }, icon('edit', 15)),
@@ -2019,6 +2026,7 @@ async function renderAdmin(root) {
   const pane = h('div', { class: 'tab-pane' });
   content.append(tabBar, pane);
   let paneGen = 0;
+  let alertsTimer = null;
 
   const tabs = [
     { key: 'overview', label: '总览', icon: 'info' },
@@ -2085,11 +2093,15 @@ async function renderAdmin(root) {
       !['items', 'alerts', 'rules', 'revision', 'rule_version'].includes(key) &&
       (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'));
     return h('div', { class: 'metric-grid' }, entries.length ? entries.map(([key, value]) => {
-      const label = labels[key] || key;
+      const label = labels[key] || ({
+        active_users: '当前使用人数', active_count: '当前连接数', relay_count: '中转节点数',
+        relay_nodes: '中转节点数', contribution_bytes: '贡献流量', official_bytes: '官方中转流量',
+        p2p_success_rate: '打洞成功率', cpu_usage: 'CPU 使用率', memory_usage: '内存使用率',
+      }[key] || '统计项');
       const display = key === 'server_time' ? beijingTime(value) :
         key.endsWith('_bytes') || key === 'relay_bytes' ? formatBytes(value) :
         key.endsWith('_rate') && typeof value === 'number' ? `${value}%` :
-        key.includes('points') ? `${value} 分` : String(value);
+        key.includes('points') ? `${formatPoints(value)} 分` : String(value);
       return h('div', { class: `metric-card metric-${key.replace(/[^a-z0-9_-]/gi, '-')}` },
         h('div', { class: 'metric-label' }, label), h('div', { class: 'metric-value' }, display));
     })
@@ -2107,6 +2119,8 @@ async function renderAdmin(root) {
   }
 
   async function loadAlertsTab(gen) {
+    clearTimeout(alertsTimer);
+    alertsTimer = null;
     const data = await api('GET', '/api/admin/alerts');
     if (gen !== paneGen) return;
     const rows = Array.isArray(data?.items) ? data.items : Array.isArray(data?.alerts) ? data.alerts : [];
@@ -2117,6 +2131,11 @@ async function renderAdmin(root) {
       : [h('div', { class: 'table-empty' }, '当前没有服务端告警')];
     pane.replaceChildren(h('div', { class: 'toolbar' }, h('strong', {}, '告警'), h('span', { class: 'toolbar-spacer' }),
       h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => loadPane() }, icon('refresh', 14), '刷新')), h('div', { class: 'mm-stack' }, list));
+    if (state.active === 'alerts' && content.isConnected) {
+      alertsTimer = setTimeout(() => {
+        if (state.active === 'alerts' && content.isConnected) loadAlertsTab(paneGen);
+      }, 30000);
+    }
   }
 
   async function loadRulesTab(gen) {
@@ -2165,7 +2184,7 @@ async function renderAdmin(root) {
     const body = rows.length
       ? rows.map((row) => h('tr', {},
         h('td', {}, row.at || row.created_at || '—'), h('td', {}, row.user_ref || row.username || '—'),
-        h('td', {}, String(row.points ?? row.delta ?? '未知')), h('td', {}, row.reason || row.route || '—'),
+        h('td', {}, formatPoints(row.points ?? row.delta)), h('td', {}, row.reason || row.route || '—'),
         h('td', {}, row.status || '未知')))
       : h('tr', {}, h('td', { colspan: '5' }, h('div', { class: 'table-empty' }, '服务端暂无积分流水')));
     const table = h('table', { class: 'data-table' },
@@ -2958,15 +2977,15 @@ async function renderPoints(root) {
         h('td', { 'data-label': '时间' }, fullTime(row.at)),
         h('td', { 'data-label': '连接' }, row.connection_id || row.ledger_id || '—'),
         h('td', { 'data-label': '方向' }, row.kind === 'credit' ? '入账' : row.kind === 'debit' ? '扣除' : row.kind || '异常'),
-        h('td', { 'data-label': '积分' }, String(row.points ?? '未知')),
+        h('td', { 'data-label': '积分' }, formatPoints(row.points)),
         h('td', { 'data-label': '路线' }, row.route || '—'),
         h('td', { 'data-label': '状态' }, row.status || '未知'),
       )) : [h('tr', {}, h('td', { colspan: '6' }, h('div', { class: 'table-empty' }, '暂无积分流水')))];
-      const value = balance.balance_points == null ? '状态未知' : `${Number(balance.balance_points).toLocaleString()} 分`;
+      const value = balance.balance_points == null ? '状态未知' : `${formatPoints(balance.balance_points)} 分`;
       body.replaceChildren(
         h('div', { class: 'device-overview' },
           h('div', { class: 'card dashboard-metric points-primary' }, h('span', {}, '可用余额'), h('strong', {}, value), h('small', {}, balance.observed_at ? `回读于 ${fullTime(balance.observed_at)}` : '服务端未提供时间')),
-          h('div', { class: 'card dashboard-metric' }, h('span', {}, '冻结中'), h('strong', {}, balance.reserved_points == null ? '未知' : `${Number(balance.reserved_points).toLocaleString()} 分`), h('small', {}, '服务端保留积分')),
+          h('div', { class: 'card dashboard-metric' }, h('span', {}, '冻结中'), h('strong', {}, balance.reserved_points == null ? '未知' : `${formatPoints(balance.reserved_points)} 分`), h('small', {}, '服务端保留积分')),
           h('div', { class: 'card dashboard-metric' }, h('span', {}, '规则版本'), h('strong', {}, balance.rules_revision ?? '未知'), h('small', {}, '由服务端决定汇率')),
         ),
         h('div', { class: 'card card-pad' }, h('div', { class: 'card-head' }, h('div', { class: 'card-head-icon' }, icon('stars', 18)), h('div', {}, h('h3', { class: 'card-title' }, '积分流水'), h('p', { class: 'card-sub' }, `服务端回执 ${items.length} 条，连接引用使用不透明 ID。`))), h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' }, h('thead', {}, h('tr', {}, ['时间', '连接', '方向', '积分', '路线', '状态'].map((x) => h('th', {}, x)))), h('tbody', {}, rows)))),
@@ -3088,7 +3107,7 @@ async function renderRelays(root) {
 // Some deployments serve the console's history fallback at /remote/.
 // Mount the standalone entry point without accepting another SPA fallback.
 async function renderRemote(root, { seq }) {
-  const response = await fetch('/remote/index.html?v=1.1.2', { cache: 'no-store', redirect: 'error' });
+  const response = await fetch('/remote/index.html?v=1.1.3', { cache: 'no-store', redirect: 'error' });
   if (!response.ok || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
     throw new Error('远程桌面入口不可用，请检查 /remote/index.html 的部署和文件类型。');
   }
@@ -3098,7 +3117,7 @@ async function renderRemote(root, { seq }) {
   if (seq !== renderSeq) return;
 
   const styles = document.querySelectorAll('link[rel="stylesheet"][href^="/css/"]');
-  const css = h('link', { rel: 'stylesheet', href: '/remote/remote.css?v=1.1.2' });
+  const css = h('link', { rel: 'stylesheet', href: '/remote/remote.css?v=1.1.3' });
   addCleanup(() => {
     css.remove();
     styles.forEach(link => { link.disabled = false; });
@@ -3113,7 +3132,7 @@ async function renderRemote(root, { seq }) {
   const remote = document.importNode(mount, true);
   root.replaceChildren(remote);
   try {
-    const { mountRemote } = await import('/remote/src/page.js?v=1.1.2');
+    const { mountRemote } = await import('/remote/src/page.js?v=1.1.3');
     if (seq !== renderSeq) return;
     addCleanup(mountRemote(remote));
   } catch (err) {

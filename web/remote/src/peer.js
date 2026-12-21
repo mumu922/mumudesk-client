@@ -114,7 +114,7 @@ export function createPeerProtocol({
       const sessionId = new DataView(nacl.randomBytes(8).buffer).getBigUint64(0, true);
       const request = {
         username: deviceId, password: proof, my_id: 'Web' + sessionId.toString(16),
-        my_platform: 'Web', my_name: '沐木远控 · 浏览器', session_id: sessionId, version: '1.1.2',
+        my_platform: 'Web', my_name: '沐木远控 · 浏览器', session_id: sessionId, version: '1.1.3',
       };
       if (fileTransfer) request.file_transfer = { dir: '', show_hidden: false };
       else {

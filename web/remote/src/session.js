@@ -327,9 +327,15 @@ export class WebRemoteSession {
     }
   }
 
-  _waitForGateway(reason) {
+  _waitForGateway(reason, onTimeout = null) {
     clearTimeout(this._gatewayTimer);
-    this._gatewayTimer = setTimeout(() => this.fail(reason), TICKET_TIMEOUT_MS);
+    this._gatewayTimer = setTimeout(() => {
+      if (typeof onTimeout === 'function' && !this._closed && this.state === 'signaling' && !this._relaySwitching) {
+        void onTimeout(reason);
+      } else {
+        this.fail(reason);
+      }
+    }, TICKET_TIMEOUT_MS);
   }
 
   _retryOrFail(reason) {
@@ -547,7 +553,7 @@ export class WebRemoteSession {
     const active = () => !signal.aborted && !this._relaySwitching;
     const iceServers = Array.isArray(ui.iceServers) ? ui.iceServers : (this.ticket?.ice_servers || []);
     const onlyDirect = directOnly(this.authorization);
-    this._waitForGateway('WebRTC 通道建立超时');
+    this._waitForGateway('WebRTC 通道建立超时', timeoutReason => this._switchToRelay(ui, timeoutReason));
     await (this._mediaReady ??= this._ensureMedia(ui));
     if (!active()) return;
     try {
