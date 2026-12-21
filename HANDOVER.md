@@ -19,11 +19,12 @@
 - 资产目录：`C:\Users\Administrator\Downloads\MuMuDesk-1.1.10-stage`
 - 安装包：`MuMuDesk-1.1.10-windows-x86_64-install.msi`
 - 便携包：`MuMuDesk-1.1.10-windows-x86_64-portable.exe`
-- 校验清单：`SHA256SUMS`
+- 校验清单：`SHA256SUMS.txt`
 - SHA-256：MSI `a6ae25a7eadbf27490dbe9ceeebf813ed494005b4cd5e94aef074864326d29af`，便携包 `5618bfcdde520a20a1344b61ca7ca4a8f5635818258309ad7ab53c91289ffa48`。
 - 包内文件计数：应用目录 121 个，MSI 管理员提取 122 个。
 - GitHub Release：`https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.10`
 - 代码提交：`9c8e2eb72a587f1dda8653728a69d575655382c6`
+- 最新文档提交：`53704a872c0afde66facc725a79d628b7c26f6fe`
 
 ## 未通过
 
