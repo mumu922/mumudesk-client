@@ -1,6 +1,6 @@
 # 沐木远控交接
 
-更新于 2026-12-21 14:22 UTC。功能代码待提交（本轮版本为 `1.1.4`）。Windows Release 已重新编译并生成安装/便携单文件包和 SHA256SUMS，GitHub Release `v1.1.4` 待上传。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未修改 E2 服务端。
+更新于 2026-12-21 14:24 UTC。功能代码提交为 `d270b1f590395d2361eb89873e26153023d53159`（本轮版本为 `1.1.4`）。Windows Release 已重新编译并生成安装/便携单文件包和 SHA256SUMS，GitHub Release `v1.1.4` 已发布并回读三项资产。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未修改 E2 服务端。
 
 ## 验收口径
 
@@ -58,7 +58,7 @@
 
 ## 明确未做
 
-没有把本机专项、Tailscale TCP 探测、WSS 101、服务端 `online` 状态、同机回环或静态截图写成生产双端通过。v1.1.4 本机产物位于 `release-1.1.4/`，包含安装包、便携包、`SHA256SUMS.txt` 和安装说明。v1.1.3 已上传，v1.1.4 待上传 GitHub Release。最新本机验证为 Web 49/49、后端 22/22，Windows Release 构建成功。管理告警由 `online_until` 实时计算，贡献节点恢复心跳后下一次刷新自动消失。
+没有把本机专项、Tailscale TCP 探测、WSS 101、服务端 `online` 状态、同机回环或静态截图写成生产双端通过。v1.1.4 本机产物位于 `release-1.1.4/`，包含安装包、便携包、`SHA256SUMS.txt` 和安装说明。v1.1.4 已上传 GitHub Release。最新本机验证为 Web 49/49、后端 22/22，Windows Release 构建成功。管理告警由 `online_until` 实时计算，贡献节点恢复心跳后下一次刷新自动消失。
 
 
 
