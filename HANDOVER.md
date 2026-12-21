@@ -22,7 +22,7 @@
 - 便携包：`MuMuDesk-1.1.7-windows-x86_64-portable.exe`
 - 校验清单：`SHA256SUMS.txt`
 - SHA-256：MSI `97779abd6bc29831a73e93eea0045727f9eaa3e2277cd7e9eab7f571b021bdfd`，便携包 `510888d94dfa31c72764dd984363ab6010fc32cd75202b4fffe1baea3170d61e`
-- GitHub Release 尚未创建。提交并推送后创建并回读资产链接。
+- GitHub Release：[MuMuDesk v1.1.7](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.7)。安装包：[MSI](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.7/MuMuDesk-1.1.7-windows-x86_64-install.msi)，便携包：[portable](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.7/MuMuDesk-1.1.7-windows-x86_64-portable.exe)，校验：[SHA256SUMS.txt](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.7/SHA256SUMS.txt)。代码提交 `4eaee6b24915d02dda5768a4a480dd0197fbbb55`。
 
 ## 未通过
 
@@ -43,3 +43,4 @@
 ## 回归范围
 
 本轮修改了 `src/client/io_loop.rs`、`src/client.rs`、`src/server/connection.rs`、`src/server/video_service.rs`、`src/ui_session_interface.rs`、`web/remote/src/page.js` 和首帧恢复测试文件，以及版本字段和更新器资产选择。未修改生产服务器、四台中转目录或阿里上海配置，未使用 GitHub Actions 做功能验收。
+
