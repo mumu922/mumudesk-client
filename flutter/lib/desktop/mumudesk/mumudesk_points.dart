@@ -18,10 +18,43 @@ class MuMuPointsCard extends StatefulWidget {
 class _MuMuPointsCardState extends State<MuMuPointsCard> {
   bool _loading = false;
   String? _error;
-  int? _balance;
-  int? _reserved;
+  double? _balance;
+  double? _reserved;
   List<Map<String, dynamic>> _ledger = const [];
   List<Map<String, dynamic>> _products = const [];
+
+  String _pointsText(Object? value) {
+    final number = value is num ? value.toDouble() : double.tryParse('$value');
+    if (number == null || !number.isFinite) return '未知';
+    final normalized = number.abs() < 0.005 ? 0.0 : number;
+    return '${normalized.toStringAsFixed(2)} 分';
+  }
+
+  String _ledgerLabel(Object? value) {
+    switch ('$value'.toLowerCase()) {
+      case 'initial-grant':
+        return '初始赠送';
+      case 'official':
+      case 'official_relay':
+        return '官方中转';
+      case 'contributor':
+      case 'contribution':
+        return '贡献节点';
+      case 'direct':
+      case 'p2p':
+        return '打洞直连';
+      case 'settled':
+        return '已结算';
+      case 'pending':
+        return '待结算';
+      case 'anomaly':
+        return '异常';
+      default:
+        return value == null || '$value' == '—' || '$value'.isEmpty
+            ? '未提供'
+            : '$value';
+    }
+  }
 
   Map<String, String> get _headers => {
         'Accept': 'application/json',
@@ -92,8 +125,8 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
         final productsValue = productsError
             ? const <dynamic>[]
             : _first(products!, const ['items', 'products', 'data']);
-        _balance = balanceValue is num ? balanceValue.toInt() : null;
-        _reserved = reservedValue is num ? reservedValue.toInt() : null;
+        _balance = balanceValue is num ? balanceValue.toDouble() : null;
+        _reserved = reservedValue is num ? reservedValue.toDouble() : null;
         _ledger = (ledgerValue is List)
             ? ledgerValue
                 .whereType<Map>()
@@ -162,9 +195,9 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
               style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted))
         else ...[
           Row(children: [
-            _metric('可用余额', _balance == null ? '未知' : '${_balance!} 分'),
+            _metric('可用余额', _pointsText(_balance)),
             const SizedBox(width: 10),
-            _metric('已预留', _reserved == null ? '未知' : '${_reserved!} 分'),
+            _metric('已预留', _pointsText(_reserved)),
           ]),
           if (_error != null) ...[
             const SizedBox(height: 8),
@@ -211,9 +244,8 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
 
   Widget _ledgerRow(Map<String, dynamic> entry) {
     final points = entry['points'] ?? entry['delta'];
-    final kind =
-        entry['kind']?.toString() ?? entry['status']?.toString() ?? 'unknown';
-    final route = entry['route']?.toString() ?? '—';
+    final kind = _ledgerLabel(entry['kind'] ?? entry['status']);
+    final route = _ledgerLabel(entry['route']);
     final session = entry['session_id']?.toString() ?? '';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -221,7 +253,7 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
         Expanded(
             child: Text('$kind · $route${session.isEmpty ? '' : ' · $session'}',
                 style: muMuText(fontSize: 11.5))),
-        Text(points == null ? '未知' : '$points 分',
+        Text(_pointsText(points),
             style: muMuText(fontSize: 11.5, fontWeight: FontWeight.w700)),
       ]),
     );
@@ -235,7 +267,7 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(children: [
         Expanded(child: Text(title, style: muMuText(fontSize: 11.5))),
-        Text(points == null ? '价格未知' : '$points 分',
+        Text(points == null ? '服务端未定价' : _pointsText(points),
             style: muMuText(fontSize: 11.5, color: MuMuPalette.inkMuted)),
         const SizedBox(width: 7),
         TextButton(

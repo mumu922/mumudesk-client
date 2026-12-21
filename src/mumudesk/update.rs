@@ -86,7 +86,7 @@ fn release_version(tag: &str) -> ResultType<Vec<u64>> {
 }
 
 fn current_version() -> ResultType<Vec<u64>> {
-    release_version(option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.7"))
+    release_version(option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.8"))
 }
 
 fn windows_asset_name(version: &str, installed: bool) -> String {
@@ -268,7 +268,7 @@ fn request(action: &str) -> ResultType<serde_json::Value> {
     let ready = verified(&path, &expected_hash, install.size);
     let notes = release.body.clone().unwrap_or_default();
     let base = json!({
-        "current": option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.7"),
+        "current": option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.8"),
         "version": release.tag_name,
         "release_name": release.name,
         "notes": notes,
@@ -344,23 +344,23 @@ mod tests {
     #[test]
     fn windows_release_uses_msi_for_installed_and_exe_for_portable() {
         assert_eq!(
-            windows_asset_name("1.1.7", true),
-            "MuMuDesk-1.1.7-windows-x86_64-install.msi"
+            windows_asset_name("1.1.8", true),
+            "MuMuDesk-1.1.8-windows-x86_64-install.msi"
         );
         assert_eq!(
-            windows_asset_name("1.1.7", false),
-            "MuMuDesk-1.1.7-windows-x86_64-portable.exe"
+            windows_asset_name("1.1.8", false),
+            "MuMuDesk-1.1.8-windows-x86_64-portable.exe"
         );
         assert_eq!(
-            windows_asset_candidates("1.1.7", true),
+            windows_asset_candidates("1.1.8", true),
             vec![
-                "MuMuDesk-1.1.7-windows-x86_64-install.msi",
-                "MuMuDesk-1.1.7-windows-x86_64-install.exe"
+                "MuMuDesk-1.1.8-windows-x86_64-install.msi",
+                "MuMuDesk-1.1.8-windows-x86_64-install.exe"
             ]
         );
         assert_eq!(
-            windows_asset_candidates("1.1.7", false),
-            vec!["MuMuDesk-1.1.7-windows-x86_64-portable.exe"]
+            windows_asset_candidates("1.1.8", false),
+            vec!["MuMuDesk-1.1.8-windows-x86_64-portable.exe"]
         );
     }
 
@@ -368,16 +368,16 @@ mod tests {
     fn stable_release_points_at_the_versioned_windows_asset() {
         assert!(release_version("v1.10.0").unwrap() > release_version("v1.9.9").unwrap());
         assert!(release_version("build-1234").is_err());
-        let name = "MuMuDesk-1.1.7-windows-x86_64-install.msi";
+        let name = "MuMuDesk-1.1.8-windows-x86_64-install.msi";
         let hash = "ab".repeat(32);
         assert_eq!(checksum(&format!("{hash}  {name}"), name).unwrap(), hash);
         let asset = Asset {
             name: name.into(),
-            browser_download_url: format!("{RELEASE_DOWNLOAD_PREFIX}v1.1.7/{name}"),
+            browser_download_url: format!("{RELEASE_DOWNLOAD_PREFIX}v1.1.8/{name}"),
             digest: None,
             size: 64,
         };
-        assert!(asset_url(&asset, "v1.1.7").is_ok());
+        assert!(asset_url(&asset, "v1.1.8").is_ok());
         assert!(asset_url(&asset, "v1.0.0").is_err());
     }
 }

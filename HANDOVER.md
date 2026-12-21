@@ -1,6 +1,6 @@
 # 沐木远控交接
 
-更新于 2026-12-22 04:37 UTC。当前代码版本 1.1.7。本文只记录本轮可复核结论，专项、本机构建和生产真机结果分开描述。
+更新于 2026-12-22 05:30 UTC。当前代码版本 1.1.8。本文只记录本轮可复核结论，专项、本机构建和生产真机结果分开描述。
 
 ## 已真实通过
 
@@ -13,16 +13,20 @@
 | Windows Release 构建 | 本机构建。Rust Release 与 Flutter Windows Release 成功，MSBuild 0 错误，Rust 保留既有 15 条 warning。 |
 | WiX MSI 清单 | 本机打包专项。未使用 IExpress/SED。管理员提取日志退出 0，提取目录 121 个文件，包含 MuMuDesk.exe、librustdesk.dll、desktop_multi_window_plugin.dll、dylib_virtual_display.dll、ViGEmBus、USB/IP、OpenSSH、USB/IP 虚拟显示文件和 SDL3。 |
 | MSI 路径安全 | 本机专项。MSI 二进制未发现打包机绝对路径、IExpress 或 `.sed` 字符串。 |
+| 游戏模式错误回执 | 代码范围。移除错误的 1.2.0 版本闸门，握手未完成时回传具体 `not_ready` 原因，避免统一显示笼统 Bad state。 |
+| 聊天与语音独立窗口 | 代码范围。聊天和语音从远控覆盖层改为可移动、可最小化、可关闭的独立窗口，共用现有会话。真实双端消息和语音仍待验收。 |
+| 积分显示与 HTTP 回执 | 本机专项。积分统一两位小数、负零归零并将路线本地化，HTTP 回执兼容非字符串 body、缺失 headers 和字符串状态码。 |
 
 ## Release 资产
 
-- 版本：`v1.1.7`
-- 本机资产目录：`C:\Users\Administrator\Downloads\MuMuDesk-1.1.7-stage`
-- 安装包：`MuMuDesk-1.1.7-windows-x86_64-install.msi`
-- 便携包：`MuMuDesk-1.1.7-windows-x86_64-portable.exe`
+- 版本：`v1.1.8`
+- 本机资产目录：`C:\Users\Administrator\Downloads\MuMuDesk-1.1.8-stage`
+- 安装包：`MuMuDesk-1.1.8-windows-x86_64-install.msi`
+- 便携包：`MuMuDesk-1.1.8-windows-x86_64-portable.exe`
 - 校验清单：`SHA256SUMS.txt`
-- SHA-256：MSI `97779abd6bc29831a73e93eea0045727f9eaa3e2277cd7e9eab7f571b021bdfd`，便携包 `510888d94dfa31c72764dd984363ab6010fc32cd75202b4fffe1baea3170d61e`
-- GitHub Release：[MuMuDesk v1.1.7](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.7)。安装包：[MSI](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.7/MuMuDesk-1.1.7-windows-x86_64-install.msi)，便携包：[portable](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.7/MuMuDesk-1.1.7-windows-x86_64-portable.exe)，校验：[SHA256SUMS.txt](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.7/SHA256SUMS.txt)。代码提交 `4eaee6b24915d02dda5768a4a480dd0197fbbb55`。
+- SHA-256：MSI `9223cbf83fe2d79a6c4466eba0b0f7232dde2ad54607779b8dc22ecc670fe54b`，便携包 `e07926ab9461ad9e78c8db908e076f0d0a76e1eeb1c81e90868cb2b2d9264054`。
+- WiX 验证：管理员提取退出码 0，提取 121 个文件。核心 DLL、ViGEmBus、USB/IP、虚拟显示、OpenSSH、SDL3 均存在。MSI 未发现打包机绝对路径、IExpress 或 `.sed` 字符串。
+- GitHub Release 待上传。提交号以本轮推送后的 `HEAD` 为准。
 
 ## 未通过
 
@@ -32,6 +36,7 @@
 | 贡献节点与积分 | 未通过。没有可登记的自有公网 hbbr 数据面，不能伪造非零流量或积分。 |
 | 生产静态部署 | 未交付。本轮未修改生产服务器。 |
 | 真机安装、覆盖升级、卸载、回滚 | 未通过。完成 MSI 管理员提取，尚未在干净 Windows 真机完成完整安装生命周期。 |
+| 聊天、语音、文件独立窗口真机体验 | 未通过。代码已改，尚未取得真实双端消息、语音和文件截图。 |
 | 热切换、4661ms、自适应质量、手柄、文件落盘、权限撤销、无人值守 | 未通过。按约定由真机双端复测，当前没有证据。 |
 
 ## 本机测不了

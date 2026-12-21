@@ -118,13 +118,28 @@ class HttpService {
 
   http.Response _parseHttpResponse(String responseJson) {
     try {
-      var parsedJson = jsonDecode(responseJson);
-      String body = parsedJson['body'];
-      Map<String, String> headers = {};
-      for (var key in parsedJson['headers'].keys) {
-        headers[key] = parsedJson['headers'][key];
+      final parsedJson = jsonDecode(responseJson);
+      if (parsedJson is! Map) throw const FormatException();
+      final rawBody = parsedJson['body'];
+      final body = rawBody is String
+          ? rawBody
+          : rawBody == null
+              ? ''
+              : jsonEncode(rawBody);
+      final headers = <String, String>{};
+      final rawHeaders = parsedJson['headers'];
+      if (rawHeaders is Map) {
+        for (final entry in rawHeaders.entries) {
+          if (entry.key != null && entry.value != null) {
+            headers[entry.key.toString()] = entry.value.toString();
+          }
+        }
       }
-      int statusCode = parsedJson['status_code'];
+      final rawStatus = parsedJson['status_code'] ?? parsedJson['status'];
+      final statusCode = rawStatus is num
+          ? rawStatus.toInt()
+          : int.tryParse(rawStatus?.toString() ?? '') ?? 0;
+      if (statusCode <= 0) throw const FormatException();
       return http.Response(body, statusCode, headers: headers);
     } catch (_) {
       throw const FormatException('Failed to parse response.');

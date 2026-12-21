@@ -404,7 +404,7 @@ impl LoginConfigHandler {
 #[cfg(all(windows, feature = "flutter"))]
 impl<T: crate::ui_session_interface::InvokeUiSession> crate::ui_session_interface::Session<T> {
     pub(crate) fn game_command(&self, key: &str, param: &str) -> Option<String> {
-        use super::{get_version_number, Data, Message, Misc};
+        use super::{Data, Message, Misc};
         use crate::ui_interface::is_option_fixed;
         use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -412,12 +412,20 @@ impl<T: crate::ui_session_interface::InvokeUiSession> crate::ui_session_interfac
         let sender = self.sender.read().unwrap().clone()?;
         let keyboard = *self.server_keyboard_enabled.read().unwrap();
         let mut login = self.lc.write().unwrap();
-        if sender.is_closed()
-            || login.conn_type != ConnType::DEFAULT_CONN
-            || login.peer_info.is_none()
-            || login.version < get_version_number("1.2.0")
-        {
+        if sender.is_closed() {
             return None;
+        }
+        if login.conn_type != ConnType::DEFAULT_CONN {
+            return Some(json!({
+                "status": "not_ready",
+                "reason": "当前连接类型不支持游戏模式"
+            }).to_string());
+        }
+        if login.peer_info.is_none() {
+            return Some(json!({
+                "status": "not_ready",
+                "reason": "远端能力尚未完成握手，请连接稳定后重试"
+            }).to_string());
         }
         match key {
             "mumudesk-game-hdr" => {

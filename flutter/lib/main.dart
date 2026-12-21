@@ -16,6 +16,7 @@ import 'package:flutter_hbb/desktop/screen/desktop_view_camera_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_port_forward_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_remote_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_terminal_screen.dart';
+import 'package:flutter_hbb/desktop/screen/desktop_chat_screen.dart';
 import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -63,43 +64,48 @@ Future<void> main(List<String> args) async {
     // Because stateGlobal.windowId is a global value.
     argument['windowId'] = kWindowId;
     kWindowType = type.windowType;
-    switch (kWindowType) {
-      case WindowType.RemoteDesktop:
-        desktopType = DesktopType.remote;
-        runMultiWindow(
-          argument,
-          kAppTypeDesktopRemote,
-        );
-        break;
-      case WindowType.FileTransfer:
-        desktopType = DesktopType.fileTransfer;
-        runMultiWindow(
-          argument,
-          kAppTypeDesktopFileTransfer,
-        );
-        break;
-      case WindowType.ViewCamera:
-        desktopType = DesktopType.viewCamera;
-        runMultiWindow(
-          argument,
-          kAppTypeDesktopViewCamera,
-        );
-        break;
-      case WindowType.PortForward:
-        desktopType = DesktopType.portForward;
-        runMultiWindow(
-          argument,
-          kAppTypeDesktopPortForward,
-        );
-        break;
-      case WindowType.Terminal:
-        desktopType = DesktopType.terminal;
-        runMultiWindow(
-          argument,
-          kAppTypeDesktopTerminal,
-        );
-      default:
-        break;
+    if (argument['chat'] == true) {
+      desktopType = DesktopType.remote;
+      runMultiWindow(argument, kAppTypeDesktopChat);
+    } else {
+      switch (kWindowType) {
+        case WindowType.RemoteDesktop:
+          desktopType = DesktopType.remote;
+          runMultiWindow(
+            argument,
+            kAppTypeDesktopRemote,
+          );
+          break;
+        case WindowType.FileTransfer:
+          desktopType = DesktopType.fileTransfer;
+          runMultiWindow(
+            argument,
+            kAppTypeDesktopFileTransfer,
+          );
+          break;
+        case WindowType.ViewCamera:
+          desktopType = DesktopType.viewCamera;
+          runMultiWindow(
+            argument,
+            kAppTypeDesktopViewCamera,
+          );
+          break;
+        case WindowType.PortForward:
+          desktopType = DesktopType.portForward;
+          runMultiWindow(
+            argument,
+            kAppTypeDesktopPortForward,
+          );
+          break;
+        case WindowType.Terminal:
+          desktopType = DesktopType.terminal;
+          runMultiWindow(
+            argument,
+            kAppTypeDesktopTerminal,
+          );
+        default:
+          break;
+      }
     }
   } else if (args.isNotEmpty && args.first == '--cm') {
     debugPrint("--cm started");
@@ -237,6 +243,9 @@ void runMultiWindow(
         params: argument,
       );
       break;
+    case kAppTypeDesktopChat:
+      widget = DesktopChatScreen(params: argument);
+      break;
     default:
       // no such appType
       exit(0);
@@ -285,6 +294,10 @@ void runMultiWindow(
       break;
     case kAppTypeDesktopTerminal:
       await restoreWindowPosition(WindowType.Terminal, windowId: kWindowId!);
+      break;
+    case kAppTypeDesktopChat:
+      // Chat windows use the frame chosen by ChatModel and do not share a
+      // persisted tab position with the remote desktop window.
       break;
     default:
       // no such appType
@@ -368,18 +381,20 @@ bool get _fixedBrandTheme =>
 ThemeData muMuClientTheme() => mumuThemeData().copyWith(
       extensions: <ThemeExtension<dynamic>>[
         ColorThemeExtension.light,
-        isMuMuDeskWindows ? const TabbarTheme(
-          selectedTabIconColor: MuMuPalette.tealDark,
-          unSelectedTabIconColor: MuMuPalette.inkMuted,
-          selectedTextColor: MuMuPalette.forestDeep,
-          unSelectedTextColor: MuMuPalette.inkMuted,
-          selectedIconColor: MuMuPalette.tealDark,
-          unSelectedIconColor: MuMuPalette.inkMuted,
-          dividerColor: MuMuPalette.border,
-          hoverColor: MuMuPalette.surfaceMuted,
-          closeHoverColor: MuMuPalette.coralSoft,
-          selectedTabBackgroundColor: MuMuPalette.mint,
-        ) : TabbarTheme.light,
+        isMuMuDeskWindows
+            ? const TabbarTheme(
+                selectedTabIconColor: MuMuPalette.tealDark,
+                unSelectedTabIconColor: MuMuPalette.inkMuted,
+                selectedTextColor: MuMuPalette.forestDeep,
+                unSelectedTextColor: MuMuPalette.inkMuted,
+                selectedIconColor: MuMuPalette.tealDark,
+                unSelectedIconColor: MuMuPalette.inkMuted,
+                dividerColor: MuMuPalette.border,
+                hoverColor: MuMuPalette.surfaceMuted,
+                closeHoverColor: MuMuPalette.coralSoft,
+                selectedTabBackgroundColor: MuMuPalette.mint,
+              )
+            : TabbarTheme.light,
       ],
     );
 
@@ -536,9 +551,8 @@ class _AppState extends State<App> with WidgetsBindingObserver {
               : bind.mainGetAppNameSync(),
           theme: _fixedBrandTheme ? muMuClientTheme() : MyTheme.lightTheme,
           darkTheme: _fixedBrandTheme ? muMuClientTheme() : MyTheme.darkTheme,
-          themeMode: _fixedBrandTheme
-              ? ThemeMode.light
-              : MyTheme.currentThemeMode(),
+          themeMode:
+              _fixedBrandTheme ? ThemeMode.light : MyTheme.currentThemeMode(),
           home: isDesktop
               ? const DesktopTabPage()
               : isWeb

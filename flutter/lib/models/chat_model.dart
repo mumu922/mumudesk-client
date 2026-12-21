@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dash_chat_2/dash_chat_2.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
@@ -77,6 +78,9 @@ class ChatModel with ChangeNotifier {
   MessageKey? latestReceivedKey;
 
   Offset chatWindowPosition = Offset(20, 80);
+
+  int? _nativeChatWindowId;
+  int? _nativeVoiceWindowId;
 
   void setChatWindowPosition(Offset position) {
     chatWindowPosition = position;
@@ -292,6 +296,51 @@ class ChatModel with ChangeNotifier {
       hideChatIconOverlay();
       hideChatWindowOverlay();
     }
+  }
+
+  /// Open chat in its own native window while keeping the authenticated
+  /// desktop session and message model. The overlay remains available on
+  /// platforms where desktop_multi_window is not supported.
+  Future<void> openNativeChatWindow({bool voice = false}) async {
+    final session = parent.target;
+    if (session == null || session.id.isEmpty || session.closed) return;
+    final existing = voice ? _nativeVoiceWindowId : _nativeChatWindowId;
+    if (existing != null) {
+      try {
+        await WindowController.fromWindowId(existing).show();
+        return;
+      } catch (_) {
+        if (voice) {
+          _nativeVoiceWindowId = null;
+        } else {
+          _nativeChatWindowId = null;
+        }
+      }
+    }
+    final display = session.ffiModel.pi.currentDisplay < 0
+        ? 0
+        : session.ffiModel.pi.currentDisplay;
+    final displayCount = session.ffiModel.pi.displays.length;
+    final controller = await DesktopMultiWindow.createWindow(jsonEncode({
+      'chat': true,
+      'voice': voice,
+      'type': -1,
+      'id': session.id,
+      'session_id': session.sessionId.toString(),
+      'tab_window_id': stateGlobal.windowId,
+      'display': display,
+      'displays': List<int>.generate(
+          displayCount > 0 ? displayCount : 1, (index) => index),
+    }));
+    if (voice) {
+      _nativeVoiceWindowId = controller.windowId;
+    } else {
+      _nativeChatWindowId = controller.windowId;
+    }
+    await controller.setFrame(const Offset(0, 0) & const Size(430, 520));
+    await controller.center();
+    await controller.setTitle('聊天 - ${session.id}');
+    await controller.show();
   }
 
   hideChatOverlay() {

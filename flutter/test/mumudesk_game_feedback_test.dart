@@ -46,4 +46,11 @@ void main() {
     expect(unavailable.hasSettings, isFalse);
     expect(unavailable.description, contains('无法应用'));
   });
+
+  test('not-ready replies expose the handshake reason', () {
+    final reply = MuMuGameFeedback.parse(
+        '{"status":"not_ready","reason":"远端能力尚未完成握手，请连接稳定后重试"}');
+    expect(reply.hasSettings, isFalse);
+    expect(reply.description, contains('握手'));
+  });
 }

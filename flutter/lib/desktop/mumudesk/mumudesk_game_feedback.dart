@@ -28,6 +28,7 @@ String muMuGameErrorText(Object error) {
 /// A queued command, a confirmed change and a legacy send are separate states.
 class MuMuGameFeedback {
   final String status;
+  final String? reason;
   final int? requestId;
   final int? profile;
   final int? fps;
@@ -42,6 +43,7 @@ class MuMuGameFeedback {
 
   MuMuGameFeedback._(Map<String, dynamic> data)
       : status = data['status'] as String,
+        reason = data['reason'] as String?,
         requestId = data['id'] as int?,
         profile = data['profile'] as int?,
         fps = data['fps'] as int?,
@@ -107,6 +109,8 @@ class MuMuGameFeedback {
       'timeout' => '未及时收到回执，远端状态未知，请刷新',
       'mismatch' => '远端返回值与请求不一致，请刷新',
       'unsupported' => '对端版本不支持此操作',
+      'not_ready' =>
+        reason?.isNotEmpty == true ? reason! : '远端能力尚未完成握手，请连接稳定后重试',
       'unavailable' => '远端无法应用此设置，请检查驱动、显示器或桌面状态',
       _ => '无法确认对端状态，请刷新',
     };

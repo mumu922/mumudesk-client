@@ -821,7 +821,8 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     final List<Widget> toolbarItems = [];
     final branded = isMuMuDeskWindows;
     if (branded) {
-      toolbarItems.add(const Padding(padding: EdgeInsets.all(5), child: MuMuCat(size:32,paws:true)));
+      toolbarItems.add(const Padding(
+          padding: EdgeInsets.all(5), child: MuMuCat(size: 32, paws: true)));
     }
     toolbarItems.add(_PinMenu(state: widget.state));
     toolbarItems.add(Obx(() {
@@ -865,8 +866,10 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
                 'Y',
       ));
       final labels = isHorizontal && MediaQuery.sizeOf(context).width >= 650;
-      toolbarItems.add(_MumuGameModeButton(id: widget.id, ffi: widget.ffi, labels: labels));
-      toolbarItems.add(_MumuGamepadButton(id: widget.id, ffi: widget.ffi, labels: labels));
+      toolbarItems.add(
+          _MumuGameModeButton(id: widget.id, ffi: widget.ffi, labels: labels));
+      toolbarItems.add(
+          _MumuGamepadButton(id: widget.id, ffi: widget.ffi, labels: labels));
     }
     toolbarItems
         .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
@@ -907,11 +910,13 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       elevation: _ToolbarTheme.elevation,
       shadowColor: branded ? MuMuPalette.forest : MyTheme.color(context).shadow,
       borderRadius: toolbarBorderRadius,
-      color: branded ? MuMuPalette.surface : Theme.of(context)
-          .menuBarTheme
-          .style
-          ?.backgroundColor
-          ?.resolve(MaterialState.values.toSet()),
+      color: branded
+          ? MuMuPalette.surface
+          : Theme.of(context)
+              .menuBarTheme
+              .style
+              ?.backgroundColor
+              ?.resolve(MaterialState.values.toSet()),
       child: SingleChildScrollView(
         scrollDirection: innerAxis,
         child: Theme(
@@ -953,7 +958,8 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
           textStyle: MaterialStatePropertyAll(
             TextStyle(
               fontSize: isMuMuDeskWindows ? 13 : null,
-              fontWeight: isMuMuDeskWindows ? FontWeight.w500 : FontWeight.normal,
+              fontWeight:
+                  isMuMuDeskWindows ? FontWeight.w500 : FontWeight.normal,
               fontFamily: appName == 'MuMuDesk'
                   ? Theme.of(context).textTheme.bodyMedium?.fontFamily
                   : null,
@@ -2657,15 +2663,21 @@ class _ResolutionsMenuState extends State<_ResolutionsMenu> {
 }
 
 Widget _playControl(IconData icon, String? label) => SizedBox.expand(
-    child: FittedBox(fit: BoxFit.scaleDown,child: Padding(
-      padding:const EdgeInsets.symmetric(horizontal:5),
-      child:Row(mainAxisSize:MainAxisSize.min, children:[
-        Icon(icon,size:21,color:Colors.white),
-        if(label!=null)...[
-          const SizedBox(width:5),
-          Text(label,style:muMuText(fontSize:12,color:Colors.white,fontWeight:FontWeight.w700)),
-        ],
-      ]))));
+    child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 5),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 21, color: Colors.white),
+              if (label != null) ...[
+                const SizedBox(width: 5),
+                Text(label,
+                    style: muMuText(
+                        fontSize: 12,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700)),
+              ],
+            ]))));
 
 Future<void> _applyMuMuScale(FFI ffi, String value) async {
   final session = ffi.sessionId;
@@ -2691,22 +2703,37 @@ class _MuMuFitButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-      animation: ffi.canvasModel, builder: (_, __) {
+      animation: ffi.canvasModel,
+      builder: (_, __) {
         final current = ffi.canvasModel.viewStyle.style;
         final adaptive = current == kRemoteViewStyleAdaptive;
-        final label = adaptive ? '适应窗口' : current == kRemoteViewStyleCustom ? '自定义' : '原始尺寸';
-        final to = adaptive ? kRemoteViewStyleOriginal : kRemoteViewStyleAdaptive;
+        final label = adaptive
+            ? '适应窗口'
+            : current == kRemoteViewStyleCustom
+                ? '自定义'
+                : '原始尺寸';
+        final to =
+            adaptive ? kRemoteViewStyleOriginal : kRemoteViewStyleAdaptive;
         final wide = horizontal && MediaQuery.sizeOf(context).width >= 870;
-        return Tooltip(message: adaptive ? '切换至原始尺寸' : '切换至适应窗口',
-          child: TextButton(
-            style: TextButton.styleFrom(minimumSize: const Size(32,32),
-              padding: const EdgeInsets.symmetric(horizontal: 7)),
-            onPressed: () => _applyMuMuScale(ffi,to),
-            child: Row(mainAxisSize: MainAxisSize.min,children:[
-              Icon(adaptive ? Icons.fit_screen_rounded : Icons.aspect_ratio_rounded,size:18),
-              if (wide) ...[ const SizedBox(width:5), Text(label, style:muMuText(fontSize:12)) ],
-            ]),
-          ));
+        return Tooltip(
+            message: adaptive ? '切换至原始尺寸' : '切换至适应窗口',
+            child: TextButton(
+              style: TextButton.styleFrom(
+                  minimumSize: const Size(32, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 7)),
+              onPressed: () => _applyMuMuScale(ffi, to),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(
+                    adaptive
+                        ? Icons.fit_screen_rounded
+                        : Icons.aspect_ratio_rounded,
+                    size: 18),
+                if (wide) ...[
+                  const SizedBox(width: 5),
+                  Text(label, style: muMuText(fontSize: 12))
+                ],
+              ]),
+            ));
       });
 }
 
@@ -2714,7 +2741,8 @@ class _MumuGameModeButton extends StatelessWidget {
   final String id;
   final FFI ffi;
   final bool labels;
-  const _MumuGameModeButton({required this.id, required this.ffi, required this.labels});
+  const _MumuGameModeButton(
+      {required this.id, required this.ffi, required this.labels});
 
   @override
   Widget build(BuildContext context) => _IconMenuButton(
@@ -2734,7 +2762,8 @@ class _MumuGamepadButton extends StatelessWidget {
   final String id;
   final FFI ffi;
   final bool labels;
-  const _MumuGamepadButton({required this.id, required this.ffi, required this.labels});
+  const _MumuGamepadButton(
+      {required this.id, required this.ffi, required this.labels});
 
   @override
   Widget build(BuildContext context) => _IconMenuButton(
@@ -3112,25 +3141,17 @@ class _ChatMenuState extends State<_ChatMenu> {
         onPressed: _textChatOnPressed);
   }
 
-  _textChatOnPressed() {
-    RenderBox? renderBox =
-        chatButtonKey.currentContext?.findRenderObject() as RenderBox?;
-    Offset? initPos;
-    if (renderBox != null) {
-      final pos = renderBox.localToGlobal(Offset.zero);
-      initPos = Offset(pos.dx, pos.dy + _ToolbarTheme.dividerHeight);
-    }
+  Future<void> _textChatOnPressed() async {
     widget.ffi.chatModel
         .changeCurrentKey(MessageKey(widget.ffi.id, ChatModel.clientModeID));
-    widget.ffi.chatModel.toggleChatOverlay(chatInitPos: initPos);
+    await widget.ffi.chatModel.openNativeChatWindow();
   }
 
   voiceCall() {
     return MenuButton(
       child: Text(translate('Voice call')),
       ffi: widget.ffi,
-      onPressed: () =>
-          bind.sessionRequestVoiceCall(sessionId: widget.ffi.sessionId),
+      onPressed: () => widget.ffi.chatModel.openNativeChatWindow(voice: true),
     );
   }
 }
@@ -3330,7 +3351,9 @@ class _IconMenuButtonState extends State<_IconMenuButton> {
                           BorderRadius.circular(_ToolbarTheme.iconRadius),
                       color: hover ? widget.hoverColor : widget.color,
                     ),
-                    child: widget.width == null ? icon : SizedBox(width: widget.width, child: icon))),
+                    child: widget.width == null
+                        ? icon
+                        : SizedBox(width: widget.width, child: icon))),
           )),
     ).marginSymmetric(
         horizontal: widget.hMargin ?? _ToolbarTheme.buttonHMargin,
@@ -3421,15 +3444,25 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
                         decoration: BoxDecoration(
                           borderRadius:
                               BorderRadius.circular(_ToolbarTheme.iconRadius),
-                          color: branded ? (hover ? MuMuPalette.creamDeep : MuMuPalette.surfaceMuted)
-                      : hover ? widget.hoverColor : widget.color,
+                          color: branded
+                              ? (hover
+                                  ? MuMuPalette.creamDeep
+                                  : MuMuPalette.surfaceMuted)
+                              : hover
+                                  ? widget.hoverColor
+                                  : widget.color,
                         ),
                         child: branded && widget.tooltip != 'Select Monitor'
-                    ? SizedBox.square(dimension: 32,child:Icon(label.$2,size:19,color:MuMuPalette.forestDeep))
-                    : icon))),
+                            ? SizedBox.square(
+                                dimension: 32,
+                                child: Icon(label.$2,
+                                    size: 19, color: MuMuPalette.forestDeep))
+                            : icon))),
             menuChildren: [
               if (branded) _menuHeading(label.$1, label.$2),
-              ...widget.menuChildrenGetter(this).map((e) => _buildPointerTrackWidget(e, widget.ffi)),
+              ...widget
+                  .menuChildrenGetter(this)
+                  .map((e) => _buildPointerTrackWidget(e, widget.ffi)),
             ]));
     return MenuBar(children: [
       button.marginSymmetric(
@@ -3441,14 +3474,15 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
 
 Widget _menuHeading(String title, IconData icon) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-    margin: const EdgeInsets.fromLTRB(3,0,3,6),
-    decoration: BoxDecoration(color: MuMuPalette.cream, borderRadius: BorderRadius.circular(12)),
-    child: Row(mainAxisSize: MainAxisSize.min,children: [
-      Icon(icon, color: MuMuPalette.teal,size:18),
-      const SizedBox(width:8),
-      Text(title,style:muMuText(fontWeight: FontWeight.w700,fontSize:13)),
-      const SizedBox(width:20),
-      const MuMuCat(size:24),
+    margin: const EdgeInsets.fromLTRB(3, 0, 3, 6),
+    decoration: BoxDecoration(
+        color: MuMuPalette.cream, borderRadius: BorderRadius.circular(12)),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, color: MuMuPalette.teal, size: 18),
+      const SizedBox(width: 8),
+      Text(title, style: muMuText(fontWeight: FontWeight.w700, fontSize: 13)),
+      const SizedBox(width: 20),
+      const MuMuCat(size: 24),
     ]));
 
 class _SubmenuButton extends StatelessWidget {
