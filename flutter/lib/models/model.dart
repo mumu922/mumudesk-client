@@ -2113,7 +2113,6 @@ class FfiModel with ChangeNotifier {
   }
 
   void setViewOnly(String id, bool value) {
-    if (versionCmp(_pi.version, '1.2.0') < 0) return;
     // tmp fix for https://github.com/rustdesk/rustdesk/pull/3706#issuecomment-1481242389
     // because below rx not used in mobile version, so not initialized, below code will cause crash
     // current our flutter code quality is fucking shit now. !!!!!!!!!!!!!!!!
@@ -4941,7 +4940,7 @@ class Resolution {
 
 class Features {
   bool privacyMode = false;
-  int maxFps = 120;
+  int maxFps = 144;
   bool gameFeedback = false;
   bool lockFps = false;
   bool showDesktopBackground = false;

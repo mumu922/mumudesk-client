@@ -81,6 +81,11 @@ const String kWindowEventSetFullscreen = "set_fullscreen";
 
 const String kWindowEventMoveTabToNewWindow = "move_tab_to_new_window";
 const String kWindowEventGetCachedSessionData = "get_cached_session_data";
+const String kWindowEventDetachedChatSnapshot = "detached_chat_snapshot";
+const String kWindowEventDetachedChatSend = "detached_chat_send";
+const String kWindowEventDetachedVoiceRequest = "detached_voice_request";
+const String kWindowEventDetachedVoiceClose = "detached_voice_close";
+const String kWindowEventDetachedVoiceToggleMute = "detached_voice_toggle_mute";
 const String kWindowEventOpenMonitorSession = "open_monitor_session";
 
 const String kOptionViewStyle = "view_style";
@@ -312,7 +317,7 @@ const double kDesktopFileTransferHeaderHeight = 25.0;
 
 const double kMinFps = 5;
 const double kDefaultFps = 30;
-const double kMaxFps = 120;
+const double kMaxFps = 144;
 
 const double kMinQuality = 10;
 const double kDefaultQuality = 50;

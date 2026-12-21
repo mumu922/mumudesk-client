@@ -517,6 +517,52 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
           .map((e) => '${e.key},${(e.page as RemotePage).ffi.sessionId}')
           .toList()
           .join(';');
+    } else if (call.method == kWindowEventDetachedChatSnapshot ||
+        call.method == kWindowEventDetachedChatSend ||
+        call.method == kWindowEventDetachedVoiceRequest ||
+        call.method == kWindowEventDetachedVoiceClose ||
+        call.method == kWindowEventDetachedVoiceToggleMute) {
+      final args = jsonDecode(call.arguments as String) as Map<String, dynamic>;
+      final id = args['id'] as String? ?? '';
+      RemotePage? remotePage;
+      try {
+        remotePage = tabController.state.value.tabs
+            .firstWhere((tab) => tab.key == id)
+            .page as RemotePage;
+      } catch (_) {
+        returnValue = jsonEncode({'error': '远控会话不存在'});
+      }
+      if (remotePage != null) {
+        final chat = remotePage.ffi.chatModel;
+        if (call.method == kWindowEventDetachedChatSend) {
+          chat.sendTextFromDetachedWindow(id, args['text'] as String? ?? '');
+          returnValue = jsonEncode({'ok': true});
+        } else if (call.method == kWindowEventDetachedVoiceRequest) {
+          bind.sessionRequestVoiceCall(sessionId: remotePage.ffi.sessionId);
+          returnValue = jsonEncode({'ok': true});
+        } else if (call.method == kWindowEventDetachedVoiceClose) {
+          bind.sessionCloseVoiceCall(sessionId: remotePage.ffi.sessionId);
+          returnValue = jsonEncode({'ok': true});
+        } else if (call.method == kWindowEventDetachedVoiceToggleMute) {
+          bind.sessionToggleOption(
+              sessionId: remotePage.ffi.sessionId, value: 'disable-audio');
+          returnValue = jsonEncode({'ok': true});
+        } else {
+          final messages = <Map<String, dynamic>>[];
+          for (final entry in chat.messages.entries) {
+            if (entry.key.peerId != id) continue;
+            for (final message in entry.value.chatMessages) {
+              messages.add({
+                'text': message.text,
+                'mine': message.user.id == chat.me.id,
+                'at': message.createdAt.toIso8601String(),
+              });
+            }
+          }
+          messages.sort((a, b) => (a['at'] as String).compareTo(b['at'] as String));
+          returnValue = jsonEncode({'messages': messages});
+        }
+      }
     } else if (call.method == kWindowEventGetCachedSessionData) {
       // Ready to show new window and close old tab.
       final args = jsonDecode(call.arguments);

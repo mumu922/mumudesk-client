@@ -362,7 +362,7 @@ function connectionGuideModal({ iconName = 'monitor', title, subtitle, id, rows 
         h('div', { class: 'detail-id-value' }, formatId(id)),
         h('div', { class: 'detail-id-actions' },
           h('button', { class: 'btn btn-primary', type: 'button', onclick: () => copyText(id, '已复制设备 ID') }, icon('copy', 15), '复制设备 ID'),
-          h('a', { class: 'btn btn-outline', href: `/remote/?v=1.1.5&device=${encodeURIComponent(String(id))}` }, icon('monitor', 15), '浏览器远控'),
+          h('a', { class: 'btn btn-outline', href: `/remote/?v=1.1.10&device=${encodeURIComponent(String(id))}` }, icon('monitor', 15), '浏览器远控'),
         ),
       ),
       rows.length
@@ -421,7 +421,7 @@ function remoteTarget(path) {
   if (!/^\/remote\/?(?:\?|$)/.test(path)) return '';
   const params = new URL(path, location.origin).searchParams;
   const id = (params.get('device') || params.get('device_id') || '').trim();
-  return id ? '/remote/?v=1.1.5&device=' + encodeURIComponent(id) : '/remote/?v=1.1.5';
+  return id ? '/remote/?v=1.1.10&device=' + encodeURIComponent(id) : '/remote/?v=1.1.10';
 }
 
 function loginTarget() {
@@ -1142,7 +1142,7 @@ function deviceCard(dev) {
   const online = dev.online === true;
   const remoteButton = h('a', {
     class: `btn btn-primary btn-xs device-remote ${online ? '' : 'is-disabled'}`,
-    href: online ? `/remote/?v=1.1.5&device=${encodeURIComponent(String(dev.id || ''))}` : undefined,
+    href: online ? `/remote/?v=1.1.10&device=${encodeURIComponent(String(dev.id || ''))}` : undefined,
     'aria-disabled': String(!online),
     title: online ? '打开浏览器远控' : '设备离线，无法发起 Web 远控',
     onclick: (e) => {
@@ -1630,7 +1630,7 @@ async function renderAddressBook(root) {
         h('div', { class: 'peer-actions' },
           h('a', {
             class: 'btn btn-primary btn-xs',
-            href: `/remote/?v=1.1.5&device=${encodeURIComponent(id)}`,
+            href: `/remote/?v=1.1.10&device=${encodeURIComponent(id)}`,
             onclick: (e) => e.stopPropagation(),
           }, icon('monitor', 13), '远控'),
           h('button', { class: 'icon-btn', type: 'button', title: '编辑备注', 'aria-label': '编辑备注', onclick: (e) => { e.stopPropagation(); editPeer(peer); } }, icon('edit', 15)),
@@ -3148,7 +3148,7 @@ async function renderRelays(root) {
 // Some deployments serve the console's history fallback at /remote/.
 // Mount the standalone entry point without accepting another SPA fallback.
 async function renderRemote(root, { seq }) {
-  const response = await fetch('/remote/index.html?v=1.1.5', { cache: 'no-store', redirect: 'error' });
+  const response = await fetch('/remote/index.html?v=1.1.10', { cache: 'no-store', redirect: 'error' });
   if (!response.ok || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
     throw new Error('远程桌面入口不可用，请检查 /remote/index.html 的部署和文件类型。');
   }
@@ -3158,7 +3158,7 @@ async function renderRemote(root, { seq }) {
   if (seq !== renderSeq) return;
 
   const styles = document.querySelectorAll('link[rel="stylesheet"][href^="/css/"]');
-  const css = h('link', { rel: 'stylesheet', href: '/remote/remote.css?v=1.1.5' });
+  const css = h('link', { rel: 'stylesheet', href: '/remote/remote.css?v=1.1.10' });
   addCleanup(() => {
     css.remove();
     styles.forEach(link => { link.disabled = false; });
@@ -3173,7 +3173,7 @@ async function renderRemote(root, { seq }) {
   const remote = document.importNode(mount, true);
   root.replaceChildren(remote);
   try {
-    const { mountRemote } = await import('/remote/src/page.js?v=1.1.5');
+    const { mountRemote } = await import('/remote/src/page.js?v=1.1.10');
     if (seq !== renderSeq) return;
     addCleanup(mountRemote(remote));
   } catch (err) {

@@ -148,6 +148,8 @@ class Api:
             self.routes.extend(ContributorRegistry(self).routes())
         from .connections import ConnectionHistory
         self.routes.extend(ConnectionHistory(self).routes())
+        from .usage import RelaySessionUsage
+        self.routes.extend(RelaySessionUsage(self).routes())
 
     # ------------------------------------------------------------------ plumbing
 

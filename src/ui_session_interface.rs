@@ -1430,11 +1430,13 @@ impl<T: InvokeUiSession> Session<T> {
         if force_relay {
             let mut lc = self.lc.write().unwrap();
             lc.force_relay = true;
-            // An explicit retry-via-relay is a decision about this peer, not transport
-            // necessity: Relay-only ICE for this round like any force-always-relay session,
-            // and it is the one kind of relay that belongs in the peer's saved config.
+            // Automatic first-frame recovery is scoped to this connection round.
+            // Keep a user's saved preference intact and never turn a transient
+            // relay retry into force-always-relay=Y.
             lc.policy_relay = true;
-            lc.peer_relay = true;
+            if !require_active {
+                lc.peer_relay = true;
+            }
         } else if crate::get_app_name() == crate::mumudesk::NAME {
             self.lc.write().unwrap().refresh_peer_relay();
         }

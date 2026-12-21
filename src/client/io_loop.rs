@@ -27,6 +27,16 @@ const WEBRTC_SUSPECT_GRACE: Duration = Duration::from_secs(3);
 const KCP_PEER_SILENCE_LIMIT: Duration = Duration::from_secs(8);
 #[cfg(windows)]
 const FIRST_VIDEO_FRAME_TIMEOUT: Duration = Duration::from_secs(8);
+
+#[cfg(windows)]
+fn should_watch_first_video_frame(
+    direct: bool,
+    is_connected: bool,
+    first_frame: bool,
+    is_default_session: bool,
+) -> bool {
+    direct && is_connected && !first_frame && is_default_session
+}
 #[cfg(feature = "unix-file-copy-paste")]
 use crate::{clipboard::try_empty_clipboard_files, clipboard_file::unix_file_clip};
 use base::{
@@ -417,8 +427,19 @@ impl<T: InvokeUiSession> Remote<T> {
                         }
                         _ = status_timer.tick() => {
                             #[cfg(windows)]
-                            if self.is_connected
-                                && !self.first_frame
+                            // A first-frame watchdog only applies to a live
+                            // desktop video session that actually chose a
+                            // direct transport. File transfer, terminal and
+                            // other sessions have no video frame by design,
+                            // and relay sessions must be allowed to complete
+                            // their own handshake without this timer killing
+                            // them.
+                            if should_watch_first_video_frame(
+                                direct,
+                                self.is_connected,
+                                self.first_frame,
+                                self.handler.is_default(),
+                            )
                                 && self.last_video_frame_at.elapsed() >= FIRST_VIDEO_FRAME_TIMEOUT
                             {
                                 if round <= 1 && !self.first_frame_retry_requested {
@@ -3741,6 +3762,16 @@ impl Drop for VideoThread {
 mod tests {
     use super::*;
     use crate::flutter::FlutterHandler;
+
+    #[cfg(windows)]
+    #[test]
+    fn first_frame_watchdog_is_only_for_direct_desktop_video() {
+        assert!(should_watch_first_video_frame(true, true, false, true));
+        assert!(!should_watch_first_video_frame(false, true, false, true));
+        assert!(!should_watch_first_video_frame(true, true, false, false));
+        assert!(!should_watch_first_video_frame(true, true, true, true));
+        assert!(!should_watch_first_video_frame(true, false, false, true));
+    }
 
     #[test]
     fn mumudesk_printer_requires_an_explicit_destination() {

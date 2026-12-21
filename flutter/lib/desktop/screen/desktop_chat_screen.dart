@@ -1,154 +1,176 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_hbb/common.dart';
-import 'package:flutter_hbb/common/widgets/chat_page.dart';
+import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_theme.dart';
-import 'package:flutter_hbb/models/chat_model.dart';
-import 'package:flutter_hbb/models/model.dart';
-import 'package:flutter_hbb/models/platform_model.dart';
-import 'package:get/get.dart';
 
-/// Chat is a separate native window so it never covers the remote canvas.
-/// The window attaches to the existing authenticated session instead of
-/// creating a second connection.
+/// Detached chat/voice UI. It never creates an FFI session. All commands are
+/// forwarded to the owning remote tab, so closing this OS window cannot tear
+/// down the desktop connection.
 class DesktopChatScreen extends StatefulWidget {
   final Map<String, dynamic> params;
-
   const DesktopChatScreen({super.key, required this.params});
 
   @override
   State<DesktopChatScreen> createState() => _DesktopChatScreenState();
 }
 
+class _DetachedMessage {
+  final String text;
+  final bool mine;
+  _DetachedMessage(this.text, this.mine);
+}
+
 class _DesktopChatScreenState extends State<DesktopChatScreen> {
-  late final FFI _ffi;
+  late final int _ownerWindowId;
+  late final String _peerId;
+  late final bool _voice;
+  final _input = TextEditingController();
+  final _messages = <_DetachedMessage>[];
+  Timer? _poll;
+  bool _muted = false;
+  DateTime _started = DateTime.now();
 
   @override
   void initState() {
     super.initState();
-    final rawDisplays = widget.params['displays'];
-    final displays = rawDisplays is List
-        ? rawDisplays.whereType<num>().map((v) => v.toInt()).toList()
-        : <int>[0];
-    final display = (widget.params['display'] as num?)?.toInt() ?? 0;
-    _ffi = FFI(SessionID(widget.params['session_id'] as String));
-    _ffi.start(
-      widget.params['id'] as String,
-      tabWindowId: (widget.params['tab_window_id'] as num?)?.toInt(),
-      display: display,
-      displays: displays.isEmpty ? <int>[0] : displays,
+    _ownerWindowId = (widget.params['tab_window_id'] as num?)?.toInt() ?? 0;
+    _peerId = widget.params['id'] as String? ?? '';
+    _voice = widget.params['voice'] == true;
+    if (_voice) {
+      _invoke(kWindowEventDetachedVoiceRequest);
+      _poll = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      _refresh();
+      _poll = Timer.periodic(const Duration(milliseconds: 700), (_) => _refresh());
+    }
+  }
+
+  Future<dynamic> _invoke(String method, [Map<String, dynamic>? extra]) {
+    return DesktopMultiWindow.invokeMethod(
+      _ownerWindowId,
+      method,
+      jsonEncode({'id': _peerId, ...?extra}),
     );
-    _ffi.chatModel.changeCurrentKey(
-        MessageKey(widget.params['id'] as String, ChatModel.clientModeID));
-    if (widget.params['voice'] == true) {
-      bind.sessionRequestVoiceCall(sessionId: _ffi.sessionId);
+  }
+
+  Future<void> _refresh() async {
+    if (!mounted) return;
+    try {
+      final raw = await _invoke(kWindowEventDetachedChatSnapshot);
+      final data = jsonDecode(raw as String) as Map<String, dynamic>;
+      final next = (data['messages'] as List<dynamic>? ?? const [])
+          .map((item) {
+            final value = item as Map<String, dynamic>;
+            return _DetachedMessage(value['text'] as String? ?? '', value['mine'] == true);
+          })
+          .toList();
+      if (mounted) {
+        setState(() {
+          _messages
+            ..clear()
+            ..addAll(next);
+        });
+      }
+    } catch (_) {
+      // The owner tab may be closing. The detached window remains closable.
     }
   }
 
   @override
   void dispose() {
-    // The remote window owns the connection. This window only releases its
-    // session view and must never disconnect the active desktop session.
-    _ffi.close(closeSession: false);
+    _poll?.cancel();
+    _input.dispose();
+    if (_voice) _invoke(kWindowEventDetachedVoiceClose);
     super.dispose();
+  }
+
+  void _send() {
+    final text = _input.text.trim();
+    if (text.isEmpty) return;
+    _input.clear();
+    _invoke(kWindowEventDetachedChatSend, {'text': text});
   }
 
   @override
   Widget build(BuildContext context) {
-    final child = Scaffold(
-      backgroundColor: MuMuPalette.cream,
-      appBar: AppBar(
-        title: const Text('聊天'),
-        leading: const Icon(Icons.chat_bubble_rounded),
-      ),
-      body: widget.params['voice'] == true
-          ? _VoiceCallWindow(model: _ffi.chatModel, sessionId: _ffi.sessionId)
-          : ChatPage(chatModel: _ffi.chatModel),
-    );
     return MuMuPageSurface(
-      title: '聊天',
-      subtitle: '与对方交换文字消息',
-      icon: Icons.chat_bubble_rounded,
-      child: child,
+      title: _voice ? '语音通话' : '聊天',
+      subtitle: _voice ? '独立通话窗口' : '与对方交换文字消息',
+      icon: _voice ? Icons.call_rounded : Icons.chat_bubble_rounded,
+      child: _voice ? _voiceBody() : _chatBody(),
     );
   }
-}
 
-class _VoiceCallWindow extends StatefulWidget {
-  final ChatModel model;
-  final SessionID sessionId;
-
-  const _VoiceCallWindow({required this.model, required this.sessionId});
-
-  @override
-  State<_VoiceCallWindow> createState() => _VoiceCallWindowState();
-}
-
-class _VoiceCallWindowState extends State<_VoiceCallWindow> {
-  final _started = DateTime.now();
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Obx(() {
-      final status = widget.model.voiceCallStatus.value;
-      final elapsed = DateTime.now().difference(_started);
-      final label = switch (status) {
-        VoiceCallStatus.connected => '通话中',
-        VoiceCallStatus.waitingForResponse => '等待对方接听',
-        VoiceCallStatus.incoming => '来电等待接听',
-        VoiceCallStatus.notStarted => '未接通',
-      };
-      return Center(
-        child: Container(
-          width: 330,
-          padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-            color: MuMuPalette.surface,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: MuMuPalette.border),
+  Widget _chatBody() => Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(children: [
+          Expanded(
+            child: ListView.builder(
+              itemCount: _messages.length,
+              itemBuilder: (_, index) {
+                final message = _messages[index];
+                return Align(
+                  alignment: message.mine ? Alignment.centerRight : Alignment.centerLeft,
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(vertical: 3),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: message.mine ? MuMuPalette.forest : MuMuPalette.surfaceMuted,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(message.text,
+                        style: muMuText(color: message.mine ? Colors.white : MuMuPalette.ink)),
+                  ),
+                );
+              },
+            ),
           ),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.call_rounded, size: 38, color: MuMuPalette.teal),
-            const SizedBox(height: 10),
-            Text(label,
-                style: muMuText(fontSize: 18, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            Text(
-                '${elapsed.inMinutes.toString().padLeft(2, '0')}:${(elapsed.inSeconds % 60).toString().padLeft(2, '0')}',
-                style: muMuText(fontSize: 13, color: MuMuPalette.inkMuted)),
-            const SizedBox(height: 18),
-            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              IconButton(
-                tooltip: '静音',
-                onPressed: () {},
-                icon: const Icon(Icons.mic_off_rounded),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _input,
+                minLines: 1,
+                maxLines: 3,
+                onSubmitted: (_) => _send(),
+                decoration: const InputDecoration(hintText: '写一条消息…'),
               ),
-              const SizedBox(width: 14),
-              FilledButton.tonalIcon(
-                onPressed: () =>
-                    bind.sessionCloseVoiceCall(sessionId: widget.sessionId),
-                icon: const Icon(Icons.call_end_rounded),
-                label: const Text('挂断'),
-              ),
-            ]),
+            ),
+            IconButton(onPressed: _send, icon: const Icon(Icons.send_rounded)),
           ]),
-        ),
+        ]),
+      );
+
+  Widget _voiceBody() {
+    return StatefulBuilder(builder: (context, setState) {
+      final elapsed = DateTime.now().difference(_started);
+      return Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.call_rounded, size: 42, color: MuMuPalette.teal),
+          const SizedBox(height: 10),
+          Text('通话中 · ${elapsed.inMinutes.toString().padLeft(2, '0')}:${(elapsed.inSeconds % 60).toString().padLeft(2, '0')}'),
+          const SizedBox(height: 18),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            IconButton(
+              tooltip: _muted ? '取消静音' : '静音',
+              onPressed: () {
+                setState(() => _muted = !_muted);
+                _invoke(kWindowEventDetachedVoiceToggleMute);
+              },
+              icon: Icon(_muted ? Icons.mic_off_rounded : Icons.mic_rounded),
+            ),
+            const SizedBox(width: 12),
+            FilledButton.tonalIcon(
+              onPressed: () => _invoke(kWindowEventDetachedVoiceClose),
+              icon: const Icon(Icons.call_end_rounded),
+              label: const Text('挂断'),
+            ),
+          ]),
+        ]),
       );
     });
   }

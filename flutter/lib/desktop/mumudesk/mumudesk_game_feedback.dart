@@ -28,7 +28,11 @@ String muMuGameErrorText(Object error) {
 /// A queued command, a confirmed change and a legacy send are separate states.
 class MuMuGameFeedback {
   final String status;
+  final String side;
+  final String feature;
+  final String code;
   final String? reason;
+  final String fallback;
   final int? requestId;
   final int? profile;
   final int? fps;
@@ -43,7 +47,11 @@ class MuMuGameFeedback {
 
   MuMuGameFeedback._(Map<String, dynamic> data)
       : status = data['status'] as String,
+        side = data['side'] as String? ?? 'remote',
+        feature = data['feature'] as String? ?? 'game_mode',
+        code = data['code'] as String? ?? (data['status'] as String),
         reason = data['reason'] as String?,
+        fallback = data['fallback'] as String? ?? '',
         requestId = data['id'] as int?,
         profile = data['profile'] as int?,
         fps = data['fps'] as int?,
@@ -71,7 +79,7 @@ class MuMuGameFeedback {
       throw const FormatException('缺少请求编号');
     }
     if (reply.hasSettings &&
-        (!const {0, 1, 2, 3, 4, 60, 90, 120}.contains(reply.profile) ||
+        (!const {0, 1, 2, 3, 4, 60, 90, 120, 144}.contains(reply.profile) ||
             reply.fps == null ||
             reply.fps! < 5 ||
             reply.fps! > 144 ||
@@ -112,6 +120,8 @@ class MuMuGameFeedback {
       'not_ready' =>
         reason?.isNotEmpty == true ? reason! : '远端能力尚未完成握手，请连接稳定后重试',
       'unavailable' => '远端无法应用此设置，请检查驱动、显示器或桌面状态',
+      _ when reason?.isNotEmpty == true =>
+        '$reason${fallback.isNotEmpty ? '（$fallback）' : ''}',
       _ => '无法确认对端状态，请刷新',
     };
   }

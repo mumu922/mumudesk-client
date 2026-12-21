@@ -145,7 +145,7 @@ async fn start_hbbs_sync_async() {
                 let need_upload = (!info_uploaded.uploaded || info_uploaded.username.as_ref() != Some(&sys_username)) &&
                     info_uploaded.last_uploaded.map(|x| x.elapsed() >= UPLOAD_SYSINFO_TIMEOUT).unwrap_or(true);
                 if need_upload {
-                    v["version"] = json!(option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or(crate::VERSION));
+                    v["version"] = json!(crate::PRODUCT_VERSION);
                     v["id"] = json!(id);
                     v["uuid"] = json!(crate::encode64(hbb_common::get_uuid()));
                     let ab_name = Config::get_option(keys::OPTION_PRESET_ADDRESS_BOOK_NAME);
@@ -247,7 +247,7 @@ async fn start_hbbs_sync_async() {
                 let mut v = Value::default();
                 v["id"] = json!(id);
                 v["uuid"] = json!(crate::encode64(hbb_common::get_uuid()));
-                v["ver"] = json!(hbb_common::get_version_number(option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or(crate::VERSION)));
+                v["ver"] = json!(hbb_common::get_version_number(crate::PRODUCT_VERSION));
                 if !conns.is_empty() {
                     v["conns"] = json!(conns);
                 }

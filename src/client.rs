@@ -3590,10 +3590,12 @@ impl LoginConfigHandler {
                 let mut custom_fps = custom_fps.parse().unwrap_or(30);
                 #[cfg(windows)]
                 {
-                    // Peer capabilities arrive after login. Preserve the old
-                    // 120 FPS ceiling until the peer advertises a higher one.
+                    // The negotiated peer capability is represented by the
+                    // game-mode response. Do not use the product version as a
+                    // capability gate, and keep the protocol ceiling aligned
+                    // with the 144 FPS feature field.
                     custom_fps = if (5..=144).contains(&custom_fps) {
-                        custom_fps.min(120)
+                        custom_fps.min(144)
                     } else {
                         30
                     };

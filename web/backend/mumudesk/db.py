@@ -181,6 +181,23 @@ CREATE TABLE IF NOT EXISTS points_ledger (
 );
 CREATE INDEX IF NOT EXISTS idx_points_ledger_user ON points_ledger(user_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS relay_session_usage (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  tx_bytes INTEGER NOT NULL,
+  rx_bytes INTEGER NOT NULL,
+  route TEXT NOT NULL,
+  node_id TEXT NOT NULL DEFAULT '',
+  anomaly TEXT NOT NULL DEFAULT '',
+  observed_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(user_id, session_id, role, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_relay_usage_session
+  ON relay_session_usage(user_id, session_id, role, seq DESC);
+
 CREATE TABLE IF NOT EXISTS console_settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,

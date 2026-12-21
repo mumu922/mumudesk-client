@@ -478,8 +478,8 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
     final pi = ffi.ffiModel.pi;
     final input = ffi.inputModel;
     final codec = ffi.qualityMonitorModel.data.codecFormat;
-    final trueColorSupported = versionCmp(pi.version, '1.2.4') >= 0 &&
-        (codec == 'AV1' || codec == 'VP9');
+    final trueColorSupported = (codec == 'AV1' || codec == 'VP9') &&
+        ffi.ffiModel.pi.features.gameFeedback;
     final trueColor =
         bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: 'i444');
     final hardwareCodecAvailable = bind.mainHasHwcodec() || bind.mainHasVram();

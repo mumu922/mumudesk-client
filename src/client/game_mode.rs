@@ -298,8 +298,26 @@ impl LoginConfigHandler {
         let resolution = result
             .and_then(|r| r.resolution.as_ref())
             .map(|r| [r.width, r.height]);
+        let (reason, fallback) = match status {
+            "applied" => ("远端已确认游戏设置", ""),
+            "fallback" => ("远端不支持请求的子项，已使用可用能力", "保留可用分辨率和编码"),
+            "denied" => ("远端控制权限不足", "仅保留当前画面"),
+            "invalid" => ("请求参数超出远端能力", "保持原设置"),
+            "changed" => ("远端显示器状态已变化", "保持远端当前设置"),
+            "busy" => ("远端已有游戏设置请求处理", "稍后重试"),
+            "timeout" => ("远端未在限定时间返回回执", "保持原设置"),
+            "not_ready" => ("远端能力尚未完成握手", "等待连接稳定后重试"),
+            "save_failed" => ("远端已应用但本机偏好保存失败", "当前会话设置仍有效"),
+            "legacy" => ("远端未提供游戏设置回执", "只显示本机请求值"),
+            _ => ("远端无法应用该游戏设置", "保持原设置"),
+        };
         json!({
             "status": status,
+            "side": "remote",
+            "feature": "game_mode",
+            "code": status,
+            "reason": reason,
+            "fallback": fallback,
             "profile": self.game.profile,
             "fps": result.map_or(fps as u32, |r| r.fps),
             "locked": result.map_or(self.game.locked, |r| r.lock_fps),
@@ -418,13 +436,21 @@ impl<T: crate::ui_session_interface::InvokeUiSession> crate::ui_session_interfac
         if login.conn_type != ConnType::DEFAULT_CONN {
             return Some(json!({
                 "status": "not_ready",
-                "reason": "当前连接类型不支持游戏模式"
+                "side": "remote",
+                "feature": "game_mode",
+                "code": "wrong_connection_type",
+                "reason": "当前连接类型不支持游戏模式",
+                "fallback": "保持当前画面"
             }).to_string());
         }
         if login.peer_info.is_none() {
             return Some(json!({
                 "status": "not_ready",
-                "reason": "远端能力尚未完成握手，请连接稳定后重试"
+                "side": "remote",
+                "feature": "game_mode",
+                "code": "peer_capability_pending",
+                "reason": "远端能力尚未完成握手，请连接稳定后重试",
+                "fallback": "等待能力回执"
             }).to_string());
         }
         match key {

@@ -1,51 +1,42 @@
 # 沐木远控交接
 
-更新于 2026-12-22 05:30 UTC。当前代码版本 1.1.8。本文只记录本轮可复核结论，专项、本机构建和生产真机结果分开描述。
+更新于 2026-12-22 06:56 UTC。当前代码产品版本为 `1.1.10`，协议版本为 `1.5.1`。本文件只把代码、专项测试和真机结果分开记录。
 
-## 已真实通过
+## 已真实通过（限定范围）
 
 | 项目 | 范围与证据 |
 | --- | --- |
-| Web 首帧请求链路修复 | 代码范围。收到 `PeerInfo` 后主动发送 `switch_display` 与 `capture_displays`，修复首帧前被 `painted` 条件静默丢弃的问题。 |
-| 首帧超时保护 | 代码范围。Windows 直连首帧 8 秒无数据自动请求中转重试一次，第二次失败结束连接并显示明确原因。Web 授权后 30 秒无可绘制首帧最多重试一次，成功提示 2.4 秒自动消失。 |
-| 首帧诊断日志 | 代码范围。被控端记录视频订阅、采集器、首帧采集、编码器、首个编码包和发送连接数。主控记录收到首帧字节数、解码成功和绘制。日志可区分订阅、采集、编码、发送、接收和解码断点。 |
-| Web 组件回归 | 本机专项。`npm test --prefix web/remote` 52/52。不是生产双端验收。 |
-| Windows Release 构建 | 本机构建。Rust Release 与 Flutter Windows Release 成功，MSBuild 0 错误，Rust 保留既有 15 条 warning。 |
-| WiX MSI 清单 | 本机打包专项。未使用 IExpress/SED。管理员提取日志退出 0，提取目录 121 个文件，包含 MuMuDesk.exe、librustdesk.dll、desktop_multi_window_plugin.dll、dylib_virtual_display.dll、ViGEmBus、USB/IP、OpenSSH、USB/IP 虚拟显示文件和 SDL3。 |
-| MSI 路径安全 | 本机专项。MSI 二进制未发现打包机绝对路径、IExpress 或 `.sed` 字符串。 |
-| 游戏模式错误回执 | 代码范围。移除错误的 1.2.0 版本闸门，握手未完成时回传具体 `not_ready` 原因，避免统一显示笼统 Bad state。 |
-| 聊天与语音独立窗口 | 代码范围。聊天和语音从远控覆盖层改为可移动、可最小化、可关闭的独立窗口，共用现有会话。真实双端消息和语音仍待验收。 |
-| 积分显示与 HTTP 回执 | 本机专项。积分统一两位小数、负零归零并将路线本地化，HTTP 回执兼容非字符串 body、缺失 headers 和字符串状态码。 |
+| P0-1 协议/产品版本隔离 | 代码与本机编译范围。`Cargo.toml` 保持协议基准 `1.5.1`，产品版本由 `MUMUDESK_PRODUCT_VERSION`/`PRODUCT_VERSION` 提供。PeerInfo 继续发送协议版本，UI、更新器、Windows 版本资源使用产品版本。游戏模式不再按产品版本硬拦截，错误回执带 `side/feature/code/reason/fallback`。 |
+| P0-2 首帧 watchdog | Rust 单测范围。`client::io_loop::tests::first_frame_watchdog_is_only_for_direct_desktop_video` 通过。仅直连默认桌面且未出首帧时触发，文件、终端、端口映射和中转会话不被 8 秒 watchdog 杀死。自动中转重试不写入永久 `peer_relay`。 |
+| P0-3 独立聊天/语音窗口 | 代码与 Dart analyzer 范围。子窗口不创建第二个 FFI 桌面 session，消息和语音命令转发到原已认证会话，原生标题栏可拖动/最小化/关闭。未完成真机消息、语音和 HiDPI 验收。 |
+| P0-4 方向计量回执 | 本地后端单测范围。`python -B -m unittest discover -s web/backend/tests -v` 23/23。`tx_bytes` 与 `rx_bytes` 分别保留，账单为方向求和，计数回退返回 `status=anomaly, settlement=pending`。未部署生产。 |
+| Web 回归 | 本机专项。`npm test --prefix web/remote` 52/52。不是生产双端验收。 |
+| Windows Release 构建 | 本机构建。Rust Release 和 Flutter Windows Release 成功，MSBuild 0 警告/0 错误。Rust 保留项目既有 15 条 warning。 |
+| WiX MSI 包 | 本机打包专项。未使用 IExpress/SED。管理员提取退出码 0，提取 122 个文件。包含 `MuMuDesk.exe`、`librustdesk.dll`、`desktop_multi_window_plugin.dll`、虚拟显示 DLL、ViGEmBus、USB/IP、OpenSSH 和打印驱动资源。MSI 未发现打包机绝对路径、IExpress 或 `.sed` 字符串。 |
 
-## Release 资产
+## v1.1.10 资产（尚未创建 GitHub Release）
 
-- 版本：`v1.1.8`
-- 本机资产目录：`C:\Users\Administrator\Downloads\MuMuDesk-1.1.8-stage`
-- 安装包：`MuMuDesk-1.1.8-windows-x86_64-install.msi`
-- 便携包：`MuMuDesk-1.1.8-windows-x86_64-portable.exe`
-- 校验清单：`SHA256SUMS.txt`
-- SHA-256：MSI `9223cbf83fe2d79a6c4466eba0b0f7232dde2ad54607779b8dc22ecc670fe54b`，便携包 `e07926ab9461ad9e78c8db908e076f0d0a76e1eeb1c81e90868cb2b2d9264054`。
-- WiX 验证：管理员提取退出码 0，提取 121 个文件。核心 DLL、ViGEmBus、USB/IP、虚拟显示、OpenSSH、SDL3 均存在。MSI 未发现打包机绝对路径、IExpress 或 `.sed` 字符串。
-- GitHub Release 待上传。提交号以本轮推送后的 `HEAD` 为准。
+- 资产目录：`C:\Users\Administrator\Downloads\MuMuDesk-1.1.10-stage`
+- 安装包：`MuMuDesk-1.1.10-windows-x86_64-install.msi`
+- 便携包：`MuMuDesk-1.1.10-windows-x86_64-portable.exe`
+- 校验清单：`SHA256SUMS`
+- SHA-256：MSI `a6ae25a7eadbf27490dbe9ceeebf813ed494005b4cd5e94aef074864326d29af`，便携包 `5618bfcdde520a20a1344b61ca7ca4a8f5635818258309ad7ab53c91289ffa48`。
+- 包内文件计数：应用目录 121 个，MSI 管理员提取 122 个。
 
 ## 未通过
 
 | 项目 | 根因和下一步 |
 | --- | --- |
-| 生产 Web 首帧、键鼠、剪贴板 | 未通过。既有真机日志只证明 TCP 直连、鉴权、权限和 PeerInfo 成功，未收到 VideoFrame。新包加入阶段日志，需用户部署/复测后按日志判断唯一断点并取得同会话截图。 |
-| 贡献节点与积分 | 未通过。没有可登记的自有公网 hbbr 数据面，不能伪造非零流量或积分。 |
-| 生产静态部署 | 未交付。本轮未修改生产服务器。 |
-| 真机安装、覆盖升级、卸载、回滚 | 未通过。完成 MSI 管理员提取，尚未在干净 Windows 真机完成完整安装生命周期。 |
-| 聊天、语音、文件独立窗口真机体验 | 未通过。代码已改，尚未取得真实双端消息、语音和文件截图。 |
-| 热切换、4661ms、自适应质量、手柄、文件落盘、权限撤销、无人值守 | 未通过。按约定由真机双端复测，当前没有证据。 |
+| 生产 Web 首帧、键鼠、剪贴板 | 未取得同一生产会话截图和回执，不能宣称可用。需要在线被控端、生产浏览器和日志取证。 |
+| 贡献节点与积分 | 未通过。没有可登记的自有公网 hbbr 数据面，不能伪造非零流量或积分。方向计量接口只完成本地专项。 |
+| 真机安装/覆盖升级/卸载/回滚 | 未通过。只完成 MSI 管理员提取，未在干净真机完成完整生命周期。 |
+| 聊天、语音、文件独立窗口真机体验 | 未通过。代码已改，尚无双端消息、语音、文件截图。 |
+| 热切换、4661ms、自适应质量、手柄、文件落盘、权限撤销、无人值守、UAC 安全桌面和浮条 | 未验证，不能以本机测试代替真机证据。 |
 
-## 本机测不了
+## 生产状态
 
-- 生产 Web 首帧、键鼠、剪贴板同一会话截图，需要在线被控端和生产浏览器会话。
-- 贡献节点真实收益需要可达自有 hbbr 和消费者会话。
-- 真机安装覆盖升级、失败回滚、卸载和浮条/UAC截图需要用户的 Windows 真机。
+本轮未修改生产服务器。四台中转目录和阿里上海配置未触碰。没有生产部署截图、贡献回执或 Web 首帧证据。
 
 ## 回归范围
 
-本轮修改了 `src/client/io_loop.rs`、`src/client.rs`、`src/server/connection.rs`、`src/server/video_service.rs`、`src/ui_session_interface.rs`、`web/remote/src/page.js` 和首帧恢复测试文件，以及版本字段和更新器资产选择。未修改生产服务器、四台中转目录或阿里上海配置，未使用 GitHub Actions 做功能验收。
-
+本轮修改覆盖版本隔离、游戏能力回执、首帧 watchdog、中转临时重试、独立聊天/语音窗口、Web 方向计量回执、Web 版本常量和更新器资产选择。未把任何本机专项写成真机通过。

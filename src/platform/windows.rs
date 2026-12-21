@@ -1700,7 +1700,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
     let mut version_major = "0";
     let mut version_minor = "0";
     let mut version_build = "0";
-    let product_version = option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or(crate::VERSION);
+    let product_version = crate::PRODUCT_VERSION;
     let versions: Vec<&str> = product_version.split(".").collect();
     if versions.len() > 0 {
         version_major = versions[0];
@@ -3616,7 +3616,7 @@ pub fn update_me(debug: bool) -> ResultType<()> {
     let mut version_major = "0";
     let mut version_minor = "0";
     let mut version_build = "0";
-    let product_version = option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or(crate::VERSION);
+    let product_version = crate::PRODUCT_VERSION;
     let versions: Vec<&str> = product_version.split(".").collect();
     if versions.len() > 0 {
         version_major = versions[0];

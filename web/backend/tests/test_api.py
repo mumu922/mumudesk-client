@@ -786,6 +786,32 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(call("DELETE", path, token=owner)[0], 200)
         self.assertEqual(call("GET", path, token=owner)[1]["records"], [])
 
+    def test_relay_usage_keeps_both_directions_and_rejects_counter_reset(self):
+        call = self.srv.call
+        admin = self.login_admin()
+        credentials = {"email": "usage-direction@qq.com", "password": secrets.token_urlsafe(16)}
+        self.assertEqual(call("POST", "/api/admin/users", credentials, admin)[0], 201)
+        owner = call("POST", "/api/login", {
+            "username": credentials["email"], "password": credentials["password"]
+        })[1]["access_token"]
+        path = "/api/relay/sessions/web-direction-1/usage"
+        status, receipt, _ = call("POST", path, {
+            "role": "consumer", "seq": 1, "tx_bytes": 100,
+            "rx_bytes": 900, "route": "official", "observed_at": db.now_ts(),
+        }, owner)
+        self.assertEqual(status, 200, receipt)
+        self.assertEqual(receipt["upstream_bytes"], 100)
+        self.assertEqual(receipt["downstream_bytes"], 900)
+        self.assertEqual(receipt["billable_bytes"], 1000)
+        self.assertEqual(receipt["settlement"], "directional_sum")
+        status, reset, _ = call("POST", path, {
+            "role": "consumer", "seq": 2, "tx_bytes": 90,
+            "rx_bytes": 950, "route": "official", "observed_at": db.now_ts(),
+        }, owner)
+        self.assertEqual(status, 200)
+        self.assertEqual(reset["status"], "anomaly")
+        self.assertEqual(reset["settlement"], "pending")
+
     def test_contributor_fixture_is_only_available_on_loopback_in_dev_mode(self):
         for cfg in (Config(), Config(dev_mode=True, host="0.0.0.0")):
             self.assertEqual(Api(cfg).dispatch(Request("GET", "/api/contributor/me")).status, 404)

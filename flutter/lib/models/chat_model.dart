@@ -571,6 +571,15 @@ class ChatModel with ChangeNotifier {
     inputNode.requestFocus();
   }
 
+  /// Used by the detached chat window. The detached window never starts a
+  /// second remote session. It asks the owning remote tab to send through the
+  /// already authenticated desktop session.
+  void sendTextFromDetachedWindow(String peerId, String text) {
+    if (peerId.isEmpty || text.trim().isEmpty) return;
+    changeCurrentKey(MessageKey(peerId, clientModeID));
+    send(ChatMessage(text: text.trim(), user: me, createdAt: DateTime.now()));
+  }
+
   insertMessage(MessageKey key, ChatMessage message) {
     updateConnIdOfKey(key);
     if (!_messages.containsKey(key)) {
