@@ -14,7 +14,13 @@
 | Web/后台显示专项 | 本机 Web 测试 50/50。北京时间、积分两位小数并清除 -0.00、路线/状态中文映射、告警状态中文化。代码 `web/frontend/js/app.js`、`web/frontend/css/mumu.css`。 |
 | 生产目录只读回读 | 生产 schema=2 revision=5/config_revision=5，恰有 A1、腾讯 QClaw、华为上海、E2，无阿里上海。仅属生产只读回读。 |
 
-## Release 交付\n\n- v1.1.6 正式 Release 已创建并回读资产列表，提交 `71a387a813c022118c0fc57758928682923e8a1f`。\n- Release 页面：[MuMuDesk v1.1.6](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.6)。\n- 安装包：[MSI](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.6/MuMuDesk-1.1.6-windows-x86_64-install.msi)，便携包：[portable](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.6/MuMuDesk-1.1.6-windows-x86_64-portable.exe)，校验：[SHA256SUMS](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.6/SHA256SUMS)。\n\n## 未通过
+## Release 交付
+
+- v1.1.6 正式 Release 已创建并回读资产列表，提交 `71a387a813c022118c0fc57758928682923e8a1f`。
+- Release 页面：[MuMuDesk v1.1.6](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.6)。
+- 安装包：[MSI](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.6/MuMuDesk-1.1.6-windows-x86_64-install.msi)，便携包：[portable](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.6/MuMuDesk-1.1.6-windows-x86_64-portable.exe)，校验：[SHA256SUMS](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.6/SHA256SUMS)。
+
+## 未通过
 
 | 项目 | 根因和下一步 |
 | --- | --- |
@@ -43,4 +49,5 @@
 ## 回归面
 
 本轮改变 `src/mumudesk/update.rs` 的更新资产选择和已验证安装入口，`web/frontend/js/app.js`/`mumu.css` 的后台显示格式，版本字段文件和 Windows workflow。Windows 核心连接、协议和生产中转配置未改。
+
 
