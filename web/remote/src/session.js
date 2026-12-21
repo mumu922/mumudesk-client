@@ -553,6 +553,8 @@ export class WebRemoteSession {
     const active = () => !signal.aborted && !this._relaySwitching;
     const iceServers = Array.isArray(ui.iceServers) ? ui.iceServers : (this.ticket?.ice_servers || []);
     const onlyDirect = directOnly(this.authorization);
+    let candidateCount = 0;
+    clearTimeout(this._candidateWatch);
     this._waitForGateway('WebRTC 通道建立超时', timeoutReason => this._switchToRelay(ui, timeoutReason));
     await (this._mediaReady ??= this._ensureMedia(ui));
     if (!active()) return;
@@ -560,7 +562,10 @@ export class WebRemoteSession {
       const rtc = await this.rtcFactory({
         iceServers: onlyDirect ? iceServers.filter(server =>
           [server.urls].flat().every(url => /^stuns?:/i.test(url))) : iceServers,
-        onCandidate: candidate => { if (active()) this.sendSignal('ice_candidate', { candidate }); },
+        onCandidate: candidate => {
+          candidateCount += 1;
+          if (active()) this.sendSignal('ice_candidate', { candidate });
+        },
         onFallback: reason => { if (active()) void this._switchToRelay(ui, reason); },
         onRoute: (route, details = {}) => {
           if (!active()) return;
@@ -571,6 +576,7 @@ export class WebRemoteSession {
         onOpen: (details = {}) => {
           if (!active()) return;
           clearTimeout(this._gatewayTimer);
+          clearTimeout(this._candidateWatch);
           this._openPeer('webrtc', details);
         },
         onFrame: bytes => { if (active()) this._message(bytes); },
@@ -578,6 +584,18 @@ export class WebRemoteSession {
       if (!active()) { rtc.close(); return; }
       this.transport = rtc;
       this.sendSignal('offer', { sdp: rtc.offer, session_key: rtc.sessionKey });
+      // Some Windows WebView/network stacks emit no ICE candidate at all. Do
+      // not wait for the 30s gateway deadline in that case. A short grace
+      // period preserves normal direct candidates while moving promptly to the
+      // already-authorized WSS relay when gathering is impossible.
+      if (!onlyDirect) {
+        this._candidateWatch = setTimeout(() => {
+          if (active() && candidateCount === 0) {
+            this.onNotice('未收到 ICE 候选，自动切换 WSS 中继');
+            void this._switchToRelay(ui, '未收到 ICE 候选');
+          }
+        }, 5000);
+      }
     } catch (error) {
       if (active()) await this._switchToRelay(ui, error?.message || 'WebRTC 不可用');
     }
@@ -689,6 +707,7 @@ export class WebRemoteSession {
     if (this._closed) return this._closing;
     this._closed = true;
     clearTimeout(this._gatewayTimer);
+    clearTimeout(this._candidateWatch);
     try { this.input?.dispose?.(); } catch (error) { this.onNotice(`释放输入失败：${error.message}`); }
     this._attempt?.abort();
     for (const resource of [this.video, this.peerProtocol, this.transport, this.ws]) {

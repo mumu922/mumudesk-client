@@ -263,6 +263,22 @@ test('relay and signal timeouts release the session, retries ignore stale callba
   assert.equal(h.requests.filter(r => r.method === 'DELETE').length, 4);
 });
 
+test('a WebRTC gather with no ICE candidates switches to the authorized WSS relay early', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = gateway({ direct: true, ticket: { allowed_transports: ['webrtc', 'websocket-relay'] } });
+  h.options.rtcFactory = async () => ({
+    offer: 'webrtc://offer', sessionKey: 'sha-256 AA', send() {}, setAnswer() {}, close() {},
+  });
+  const session = new WebRemoteSession({ ...h.options, maxHandshakeRetries: 0 });
+  await h.start(session);
+  t.mock.timers.tick(5001);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.requests.filter(r => r.path.endsWith('/relay')).length, 1);
+  assert.equal(h.sockets.length, 2);
+  assert.ok(h.notices.some(text => text.includes('未收到 ICE 候选')));
+  await session.close();
+});
+
 test('a direct WebRTC candidate-pair timeout falls back to the authorized WSS relay', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = gateway({ direct: true, ticket: { allowed_transports: ['webrtc', 'websocket-relay'] } });

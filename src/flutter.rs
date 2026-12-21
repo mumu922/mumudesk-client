@@ -2082,6 +2082,7 @@ pub fn session_send_pointer(session_id: SessionID, msg: String) {
                     };
                     if !session.is_default() || raw.len() > crate::whiteboard::ink::MAX_BYTES
                         || (!raw.is_empty() && session.lc.read().unwrap().get_toggle_option("view-only"))
+                        || !*session.server_keyboard_enabled.read().unwrap()
                     {
                         return;
                     }
@@ -2094,7 +2095,9 @@ pub fn session_send_pointer(session_id: SessionID, msg: String) {
                     let Some(session) = sessions::get_session_by_session_id(&session_id) else {
                         return;
                     };
-                    if !session.is_default() {
+                    if !session.is_default()
+                        || !*session.server_keyboard_enabled.read().unwrap()
+                    {
                         return;
                     }
                     let mut event = PointerDeviceEvent::new();

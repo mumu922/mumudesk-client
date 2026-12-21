@@ -15,6 +15,7 @@ import 'package:percent_indicator/linear_percent_indicator.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:window_size/window_size.dart' as window_size;
 
 import '../../common.dart';
 import '../../common/widgets/chat_page.dart';
@@ -67,7 +68,9 @@ class _DesktopServerPageState extends State<DesktopServerPage>
     // Other platforms keep the old behaviour exactly: the ambiguity this guards against is a
     // Linux session logout, which closes every window in the session.
     final byOperator = _cmClosedByOperator || !isLinux;
-    Future.wait([gFFI.serverModel.closeAll(byOperator: byOperator), gFFI.close()]).then((_) {
+    Future.wait(
+            [gFFI.serverModel.closeAll(byOperator: byOperator), gFFI.close()])
+        .then((_) {
       if (isMacOS) {
         RdPlatformChannel.instance.terminate();
       } else {
@@ -363,27 +366,182 @@ class ConnectionManagerState extends State<ConnectionManager>
 
 Widget buildConnectionCard(Client client) {
   return Consumer<ServerModel>(
-    builder: (context, value, child) => Column(
-      mainAxisAlignment: MainAxisAlignment.start,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      key: ValueKey(client.id),
-      children: [
-        _CmHeader(client: client),
-        client.type_() == ClientType.file ||
-                client.type_() == ClientType.portForward ||
-                client.type_() == ClientType.terminal ||
-                client.disconnected
-            ? Offstage()
-            : _PrivilegeBoard(client: client),
-        Expanded(
-          child: Align(
-            alignment: Alignment.bottomCenter,
-            child: _CmControlPanel(client: client),
-          ),
-        )
-      ],
-    ).paddingSymmetric(vertical: 4.0, horizontal: 8.0),
+    builder: (context, value, child) {
+      final compact = isMuMuDeskWindows &&
+          value.cmCompact &&
+          client.authorized &&
+          !client.disconnected;
+      if (isMuMuDeskWindows && !compact && value.cmCompact) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted && value.cmCompact) value.setCmCompact(false);
+        });
+      }
+      if (compact) {
+        return _CompactConnectionCard(client: client);
+      }
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        key: ValueKey(client.id),
+        children: [
+          _CmHeader(client: client),
+          client.type_() == ClientType.file ||
+                  client.type_() == ClientType.portForward ||
+                  client.type_() == ClientType.terminal ||
+                  client.disconnected
+              ? Offstage()
+              : _PrivilegeBoard(client: client),
+          Expanded(
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: _CmControlPanel(client: client),
+            ),
+          )
+        ],
+      ).paddingSymmetric(vertical: 4.0, horizontal: 8.0);
+    },
   );
+}
+
+class _CompactConnectionCard extends StatefulWidget {
+  final Client client;
+
+  const _CompactConnectionCard({Key? key, required this.client})
+      : super(key: key);
+
+  @override
+  State<_CompactConnectionCard> createState() => _CompactConnectionCardState();
+}
+
+class _CompactConnectionCardState extends State<_CompactConnectionCard> {
+  final _time = 0.obs;
+  Timer? _timer;
+  bool _hovered = false;
+
+  Client get client => widget.client;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && client.authorized && !client.disconnected) {
+        _time.value++;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _snapToEdge() async {
+    try {
+      final info = await window_size.getWindowInfo();
+      final screen = info.screen;
+      if (screen == null) return;
+      final position =
+          await windowManager.getPosition(ignoreDevicePixelRatio: true);
+      final size = await windowManager.getSize(ignoreDevicePixelRatio: true);
+      final frame = screen.visibleFrame;
+      final leftGap = (position.dx - frame.left).abs();
+      final rightGap = (frame.right - position.dx - size.width).abs();
+      final x = leftGap <= rightGap ? frame.left : frame.right - size.width;
+      final y = position.dy.clamp(frame.top, frame.bottom - size.height);
+      await windowManager.setPosition(Offset(x, y),
+          ignoreDevicePixelRatio: true);
+    } catch (e) {
+      debugPrint('Failed to snap connection manager: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = client.authorized ? '已连接' : '请求访问';
+    final duration = Obx(() => Text(
+          formatDurationToTime(Duration(seconds: _time.value)),
+          style: muMuText(fontSize: 11, color: MuMuPalette.mint),
+        ));
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: () => gFFI.serverModel.setCmCompact(false),
+        onPanStart: (_) => windowManager.startDragging(),
+        onPanEnd: (_) => _snapToEdge(),
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 180),
+          opacity: _hovered ? 1 : 0.78,
+          child: Container(
+            key: const ValueKey('mumu-compact-connection-bar'),
+            margin: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xff6552b7),
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: const [
+                BoxShadow(
+                    color: Color(0x33000000),
+                    blurRadius: 12,
+                    offset: Offset(0, 4)),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.max,
+              children: [
+                const MuMuCat(size: 26, paws: true),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(status,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: muMuText(
+                              fontSize: 12,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700)),
+                      Row(children: [
+                        duration,
+                        const SizedBox(width: 6),
+                        Icon(Icons.shield_outlined,
+                            size: 13, color: Colors.white.withOpacity(.82)),
+                        const SizedBox(width: 3),
+                        Icon(Icons.keyboard_alt_outlined,
+                            size: 13, color: Colors.white.withOpacity(.82)),
+                      ]),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  constraints:
+                      const BoxConstraints.tightFor(width: 28, height: 28),
+                  padding: EdgeInsets.zero,
+                  tooltip: '展开连接详情',
+                  onPressed: () => gFFI.serverModel.setCmCompact(false),
+                  icon: const Icon(Icons.expand_more_rounded,
+                      color: Colors.white, size: 20),
+                ),
+                IconButton(
+                  constraints:
+                      const BoxConstraints.tightFor(width: 28, height: 28),
+                  padding: EdgeInsets.zero,
+                  tooltip: '断开连接',
+                  onPressed: () => checkClickTime(client.id,
+                      () => gFFI.serverModel.sendLoginResponse(client, false)),
+                  icon: const Icon(Icons.link_off_rounded,
+                      color: Colors.white, size: 17),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _AppIcon extends StatelessWidget {
@@ -457,46 +615,80 @@ class _CmHeaderState extends State<_CmHeader>
   Widget build(BuildContext context) {
     super.build(context);
     if (isMuMuDeskWindows) {
-      final kind = client.type_() == ClientType.terminal ? '终端'
-          : client.type_() == ClientType.file ? '文件传输'
-          : client.type_() == ClientType.camera ? '摄像头'
-          : client.portForward.isNotEmpty ? '端口转发' : '远程桌面';
+      final kind = client.type_() == ClientType.terminal
+          ? '终端'
+          : client.type_() == ClientType.file
+              ? '文件传输'
+              : client.type_() == ClientType.camera
+                  ? '摄像头'
+                  : client.portForward.isNotEmpty
+                      ? '端口转发'
+                      : '远程桌面';
       return Container(
-        margin:const EdgeInsets.fromLTRB(4,6,4,6),
-        padding:const EdgeInsets.fromLTRB(12,10,8,10),
-        decoration:BoxDecoration(borderRadius:BorderRadius.circular(19),
-          gradient:const LinearGradient(colors:[Color(0xff6552b7),Color(0xff8875d5)])),
-        child:Row(children:[
-          const MuMuCat(size:46,paws:true),
-          const SizedBox(width:10),
-          Expanded(child:Column(mainAxisSize:MainAxisSize.min,
-            crossAxisAlignment:CrossAxisAlignment.start, children:[
-              FittedBox(fit:BoxFit.scaleDown,child:Text(
-                client.disconnected ? '连接已结束' : client.authorized ? '$kind · 已连接' : '$kind · 请求访问',
-                style:muMuText(fontSize:12,color:Colors.white))),
-              const SizedBox(height:3),
-              Text(client.name,maxLines:1,overflow:TextOverflow.ellipsis,
-                style:muMuText(fontSize:17,color:Colors.white,fontWeight:FontWeight.w700)),
-              FittedBox(fit:BoxFit.scaleDown,child:Text(client.peerId,
-                style:muMuText(mono:true,fontSize:14,color:Colors.white))),
-              if (client.portForward.isNotEmpty)
-                FittedBox(child: Text(client.portForward,style:muMuText(fontSize:11,color:Colors.white))),
-              if (client.authorized && !client.disconnected)
-                Obx(()=>Text(formatDurationToTime(Duration(seconds:_time.value)),
-                  style:muMuText(fontSize:11,color:MuMuPalette.mint))),
-            ])),
-          if (client.authorized && !client.disconnected &&
-              [ClientType.remote,ClientType.file,ClientType.camera].contains(client.type_()))
+        margin: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+        decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(19),
+            gradient: const LinearGradient(
+                colors: [Color(0xff6552b7), Color(0xff8875d5)])),
+        child: Row(children: [
+          const MuMuCat(size: 46, paws: true),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                        client.disconnected
+                            ? '连接已结束'
+                            : client.authorized
+                                ? '$kind · 已连接'
+                                : '$kind · 请求访问',
+                        style: muMuText(fontSize: 12, color: Colors.white))),
+                const SizedBox(height: 3),
+                Text(client.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: muMuText(
+                        fontSize: 17,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700)),
+                FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(client.peerId,
+                        style: muMuText(
+                            mono: true, fontSize: 14, color: Colors.white))),
+                if (client.portForward.isNotEmpty)
+                  FittedBox(
+                      child: Text(client.portForward,
+                          style: muMuText(fontSize: 11, color: Colors.white))),
+                if (client.authorized && !client.disconnected)
+                  Obx(() => Text(
+                      formatDurationToTime(Duration(seconds: _time.value)),
+                      style: muMuText(fontSize: 11, color: MuMuPalette.mint))),
+              ])),
+          if (client.authorized &&
+              !client.disconnected &&
+              [ClientType.remote, ClientType.file, ClientType.camera]
+                  .contains(client.type_()))
             IconButton(
-              onPressed:()=>checkClickTime(client.id,(){
-                if(client.type_()==ClientType.file){
-                  gFFI.chatModel.toggleCMFilePage();
-                }else{
-                  gFFI.chatModel.toggleCMChatPage(MessageKey(client.peerId,client.id));
-                }
-              }),
-              tooltip:client.type_()==ClientType.file?'传输记录':'聊天',
-              icon:Icon(client.type_()==ClientType.file?Icons.folder_open_rounded:Icons.chat_bubble_rounded,color:Colors.white)),
+                onPressed: () => checkClickTime(client.id, () {
+                      if (client.type_() == ClientType.file) {
+                        gFFI.chatModel.toggleCMFilePage();
+                      } else {
+                        gFFI.chatModel.toggleCMChatPage(
+                            MessageKey(client.peerId, client.id));
+                      }
+                    }),
+                tooltip: client.type_() == ClientType.file ? '传输记录' : '聊天',
+                icon: Icon(
+                    client.type_() == ClientType.file
+                        ? Icons.folder_open_rounded
+                        : Icons.chat_bubble_rounded,
+                    color: Colors.white)),
         ]),
       );
     }
@@ -680,8 +872,10 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
           color: isMuMuDeskWindows
               ? (enabled ? MuMuPalette.creamDeep : MuMuPalette.surfaceMuted)
               : enabled
-              ? (canModify ? MyTheme.accent : MyTheme.accent.withOpacity(0.6))
-              : Colors.grey[700],
+                  ? (canModify
+                      ? MyTheme.accent
+                      : MyTheme.accent.withOpacity(0.6))
+                  : Colors.grey[700],
           borderRadius: BorderRadius.circular(10.0),
         ),
         padding: EdgeInsets.all(isMuMuDeskWindows ? 4 : 8),
@@ -697,26 +891,43 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
                 child: Icon(
                   iconData,
                   size: isMuMuDeskWindows ? 20 : null,
-                  color: isMuMuDeskWindows ? (enabled ? MuMuPalette.tealDark : MuMuPalette.inkMuted) : Colors.white,
+                  color: isMuMuDeskWindows
+                      ? (enabled ? MuMuPalette.tealDark : MuMuPalette.inkMuted)
+                      : Colors.white,
                 ),
               ),
-              if (isMuMuDeskWindows) FittedBox(fit: BoxFit.scaleDown, child: Row(children: [
-                Icon(enabled ? Icons.check_circle : Icons.remove_circle_outline,
-                    size: 11, color: enabled ? MuMuPalette.teal : MuMuPalette.inkMuted),
-                const SizedBox(width: 2),
-                Text({
-                    Icons.keyboard: '键鼠',
-                    Icons.assignment_rounded: '剪贴板',
-                    Icons.volume_up_rounded: '声音',
-                    Icons.upload_file_rounded: '文件',
-                    Icons.restart_alt_rounded: '重启',
-                    Icons.videocam_rounded: '录像',
-                    Icons.block: '屏蔽输入',
-                    Icons.visibility_off: '隐私屏',
-                  }[iconData] ?? tooltipText,
-                maxLines:1,style:muMuText(fontSize:9,
-                  color:enabled ? MuMuPalette.tealDark : MuMuPalette.inkMuted)),
-              ])),
+              if (isMuMuDeskWindows)
+                FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(children: [
+                      Icon(
+                          enabled
+                              ? Icons.check_circle
+                              : Icons.remove_circle_outline,
+                          size: 11,
+                          color: enabled
+                              ? MuMuPalette.teal
+                              : MuMuPalette.inkMuted),
+                      const SizedBox(width: 2),
+                      Text(
+                          {
+                                Icons.keyboard: '键鼠',
+                                Icons.assignment_rounded: '剪贴板',
+                                Icons.volume_up_rounded: '声音',
+                                Icons.upload_file_rounded: '文件',
+                                Icons.restart_alt_rounded: '重启',
+                                Icons.videocam_rounded: '录像',
+                                Icons.block: '屏蔽输入',
+                                Icons.visibility_off: '隐私屏',
+                              }[iconData] ??
+                              tooltipText,
+                          maxLines: 1,
+                          style: muMuText(
+                              fontSize: 9,
+                              color: enabled
+                                  ? MuMuPalette.tealDark
+                                  : MuMuPalette.inkMuted)),
+                    ])),
             ],
           ),
         ),
@@ -738,15 +949,19 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
       padding: EdgeInsets.all(5.0),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10.0),
-        color: isMuMuDeskWindows ? MuMuPalette.surface : Theme.of(context).colorScheme.background,
-        boxShadow: isMuMuDeskWindows ? [] : [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.2),
-            spreadRadius: 1,
-            blurRadius: 1,
-            offset: Offset(0, 1.5),
-          ),
-        ],
+        color: isMuMuDeskWindows
+            ? MuMuPalette.surface
+            : Theme.of(context).colorScheme.background,
+        boxShadow: isMuMuDeskWindows
+            ? []
+            : [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.2),
+                  spreadRadius: 1,
+                  blurRadius: 1,
+                  offset: Offset(0, 1.5),
+                ),
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -948,11 +1163,6 @@ class _CmControlPanel extends StatelessWidget {
   }
 
   buildAuthorized(BuildContext context) {
-    final bool canElevate = bind.cmCanElevate();
-    final model = Provider.of<ServerModel>(context);
-    final showElevation = canElevate &&
-        model.showElevation &&
-        client.type_() == ClientType.remote;
     return Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
@@ -1084,24 +1294,6 @@ class _CmControlPanel extends StatelessWidget {
               text: "Switch Sides",
               textColor: Colors.white),
         ),
-        Offstage(
-          offstage: !showElevation,
-          child: buildButton(
-            context,
-            color: MyTheme.accent,
-            onClick: () {
-              handleElevate(context);
-              windowManager.minimize();
-            },
-            icon: Icon(
-              Icons.security_rounded,
-              color: Colors.white,
-              size: 14,
-            ),
-            text: 'Elevate',
-            textColor: Colors.white,
-          ),
-        ),
         Row(
           children: [
             Expanded(
@@ -1137,34 +1329,11 @@ class _CmControlPanel extends StatelessWidget {
   }
 
   buildUnAuthorized(BuildContext context) {
-    final bool canElevate = bind.cmCanElevate();
     final model = Provider.of<ServerModel>(context);
-    final showElevation = canElevate &&
-        model.showElevation &&
-        client.type_() == ClientType.remote &&
-        bind.mainGetBuildinOption(
-                key: kOptionHideElevateButtonInAcceptWindow) !=
-            'Y';
     final showAccept = model.approveMode != 'password';
     return Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
-        Offstage(
-          offstage: !showElevation || !showAccept,
-          child: buildButton(context, color: Colors.green[700], onClick: () {
-            handleAccept(context);
-            handleElevate(context);
-            windowManager.minimize();
-          },
-              text: 'Accept and Elevate',
-              icon: Icon(
-                Icons.security_rounded,
-                color: Colors.white,
-                size: 14,
-              ),
-              textColor: Colors.white,
-              tooltip: 'accept_and_elevate_btn_tooltip'),
-        ),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -1229,7 +1398,6 @@ class _CmControlPanel extends StatelessWidget {
     }
     if (isMuMuDeskWindows) {
       if (text == 'Accept') color = MuMuPalette.teal;
-      if (text == 'Accept and Elevate') color = MuMuPalette.inkMuted;
     }
     final borderRadius = BorderRadius.circular(isMuMuDeskWindows ? 13 : 10);
     final btn = Container(
@@ -1273,12 +1441,6 @@ class _CmControlPanel extends StatelessWidget {
   void handleAccept(BuildContext context) {
     final model = Provider.of<ServerModel>(context, listen: false);
     model.sendLoginResponse(client, true);
-  }
-
-  void handleElevate(BuildContext context) {
-    final model = Provider.of<ServerModel>(context, listen: false);
-    model.setShowElevation(false);
-    bind.cmElevatePortable(connId: client.id);
   }
 
   void handleClose() async {

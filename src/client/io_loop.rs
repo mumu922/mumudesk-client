@@ -107,6 +107,10 @@ pub struct Remote<T: InvokeUiSession> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     initial_clipboard_pending: bool,
     first_frame: bool,
+    #[cfg(windows)]
+    last_video_frame_at: Instant,
+    #[cfg(windows)]
+    uac_input_was_enabled: Option<bool>,
     #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
     client_conn_id: i32, // used for file clipboard
     #[cfg(all(windows, feature = "flutter"))]
@@ -167,6 +171,10 @@ impl<T: InvokeUiSession> Remote<T> {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             initial_clipboard_pending: false,
             first_frame: false,
+            #[cfg(windows)]
+            last_video_frame_at: Instant::now(),
+            #[cfg(windows)]
+            uac_input_was_enabled: None,
             #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
             client_conn_id: 0,
             #[cfg(all(windows, feature = "flutter"))]
@@ -1951,6 +1959,10 @@ impl<T: InvokeUiSession> Remote<T> {
         if let Ok(msg_in) = Message::parse_from_bytes(&data) {
             match msg_in.union {
                 Some(message::Union::VideoFrame(vf)) => {
+                    #[cfg(windows)]
+                    {
+                        self.last_video_frame_at = Instant::now();
+                    }
                     if !self.first_frame {
                         self.first_frame = true;
                         log::info!("Received first video frame");
@@ -2743,14 +2755,54 @@ impl<T: InvokeUiSession> Remote<T> {
                         }
                     }
                     Some(misc::Union::Uac(uac)) => {
+                        #[cfg(windows)]
+                        let frame_stalled = self.last_video_frame_at.elapsed() > Duration::from_secs(2);
+                        #[cfg(not(windows))]
+                        let frame_stalled = false;
+                        let previous_keyboard =
+                            self.handler.server_keyboard_enabled.read().unwrap().clone();
+                        #[cfg(windows)]
+                        if uac && frame_stalled {
+                            if self.uac_input_was_enabled.is_none() {
+                                self.uac_input_was_enabled = Some(previous_keyboard);
+                            }
+                            if previous_keyboard {
+                                *self.handler.server_keyboard_enabled.write().unwrap() = false;
+                                self.handler.set_permission("keyboard", false);
+                            }
+                        } else if uac && !frame_stalled {
+                            if let Some(was_enabled) = self.uac_input_was_enabled.take() {
+                                *self.handler.server_keyboard_enabled.write().unwrap() = was_enabled;
+                                self.handler.set_permission("keyboard", was_enabled);
+                            }
+                        } else if !uac {
+                            if let Some(was_enabled) = self.uac_input_was_enabled.take() {
+                                *self.handler.server_keyboard_enabled.write().unwrap() = was_enabled;
+                                self.handler.set_permission("keyboard", was_enabled);
+                            }
+                        }
+                        #[cfg(windows)]
                         let keyboard = self.handler.server_keyboard_enabled.read().unwrap().clone();
+                        #[cfg(not(windows))]
+                        let keyboard = previous_keyboard;
                         #[cfg(feature = "flutter")]
                         {
                             if uac && keyboard {
                                 self.handler.msgbox(
                                     "on-uac",
                                     "Prompt",
-                                    "Please wait for confirmation of UAC...",
+                                    if frame_stalled {
+                                        "被控端正在提权，画面尚未恢复，已暂停键鼠输入。"
+                                    } else {
+                                        "Please wait for confirmation of UAC..."
+                                    },
+                                    "",
+                                );
+                            } else if uac && frame_stalled {
+                                self.handler.msgbox(
+                                    "on-uac",
+                                    "Prompt",
+                                    "被控端正在提权，画面尚未恢复，已暂停键鼠输入。",
                                     "",
                                 );
                             } else {

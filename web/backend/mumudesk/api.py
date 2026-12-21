@@ -1572,7 +1572,7 @@ class Api:
             "public_pool_percent": 20,
             "invite_reward_points": 50,
             "invite_reward_after_seconds": 600,
-            "initial_points": 0,
+            "initial_points": 100,
         }
 
     def _read_rules(self, conn) -> Tuple[int, Dict[str, Any]]:
@@ -1588,13 +1588,30 @@ class Api:
             version = 1
         return version, rules
 
+    def _ensure_initial_points(self, conn, user_id: int, floor: int = 100) -> int:
+        """Top up a real account once so the configured welcome balance is visible."""
+        current = self._points_balance_conn(conn, user_id)
+        if current >= floor:
+            return current
+        delta = floor - current
+        now = db.now_ts()
+        conn.execute(
+            "INSERT INTO points_ledger(user_id,delta,balance_after,reason,route,actor_id,request_id,created_at)"
+            " VALUES(?,?,?,?,?,?,?,?)",
+            (user_id, delta, floor, "初始积分补足", "welcome", None,
+             "initial-grant", now),
+        )
+        conn.commit()
+        return floor
+
     def points_balance(self, req: Request) -> Response:
         conn = self._db()
         try:
             user = self._auth(conn, req)
             version, rules = self._read_rules(conn)
-            return json_response({"balance": self._points_balance_conn(conn, user["id"]),
-                                  "balance_points": self._points_balance_conn(conn, user["id"]),
+            balance = self._ensure_initial_points(conn, user["id"], int(rules.get("initial_points", 100) or 100))
+            return json_response({"balance": balance,
+                                  "balance_points": balance,
                                   "reserved": 0, "rule_version": version, "rules": rules,
                                   "source": "local-backend"})
         finally:

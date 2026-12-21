@@ -13,6 +13,7 @@ import 'package:window_manager/window_manager.dart';
 import '../common.dart';
 import '../common/formatter/id_formatter.dart';
 import '../desktop/pages/server_page.dart' as desktop;
+import '../desktop/widgets/windows_cm_window_position.dart';
 import '../desktop/widgets/tabbar_widget.dart';
 import '../mobile/pages/server_page.dart';
 import '../mobile/widgets/android_file_transfer_setup.dart';
@@ -36,6 +37,7 @@ class ServerModel with ChangeNotifier {
   bool _clipboardOk = false;
   bool _showElevation = false;
   bool hideCm = false;
+  bool _cmCompact = true;
   int _connectStatus = 0; // Rendezvous Server status
   String _verificationMethod = "";
   String _temporaryPasswordLength = "";
@@ -70,6 +72,24 @@ class ServerModel with ChangeNotifier {
 
   bool get showElevation => _showElevation;
 
+  bool get cmCompact => _cmCompact;
+
+  Future<void> setCmCompact(bool compact) async {
+    if (_cmCompact == compact) return;
+    _cmCompact = compact;
+    notifyListeners();
+    if (!isDesktop || desktopType != DesktopType.cm) return;
+    final size = compact
+        ? kConnectionManagerWindowSizeCompact
+        : kConnectionManagerWindowSizeClosedChat;
+    await windowManager.show();
+    if (isWindows) {
+      await resizeWindowsCmWindowKeepingPosition(size);
+    } else {
+      await windowManager.setSizeAlignment(size, Alignment.topRight);
+    }
+  }
+
   int get connectStatus =>
       _connectStatus == 1 && localServiceIssue != null ? -1 : _connectStatus;
 
@@ -92,7 +112,8 @@ class ServerModel with ChangeNotifier {
     _lastHostQuery = DateTime.now();
     String raw;
     try {
-      raw = await bind.mainGetCommon(key: 'mumudesk-host-status')
+      raw = await bind
+          .mainGetCommon(key: 'mumudesk-host-status')
           .timeout(const Duration(seconds: 4));
     } catch (_) {
       raw = '';
@@ -202,7 +223,8 @@ class ServerModel with ChangeNotifier {
         final raw = _muMuMain
             ? await request.timeout(const Duration(milliseconds: 400))
             : await request;
-        statusNum = (jsonDecode(raw) as Map<String, dynamic>)['status_num'] as int;
+        statusNum =
+            (jsonDecode(raw) as Map<String, dynamic>)['status_num'] as int;
       } catch (_) {
         if (!_muMuMain) rethrow;
         statusNum = -3;

@@ -818,6 +818,9 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     pub fn send_key_event(&self, evt: &KeyEvent) {
+        if !*self.server_keyboard_enabled.read().unwrap() {
+            return;
+        }
         // mode: legacy(0), map(1), translate(2), auto(3)
 
         let mut msg = evt.clone();
@@ -1297,6 +1300,9 @@ impl<T: InvokeUiSession> Session<T> {
         shift: bool,
         command: bool,
     ) {
+        if !*self.server_keyboard_enabled.read().unwrap() {
+            return;
+        }
         #[allow(unused_mut)]
         let mut command = command;
         #[cfg(windows)]

@@ -27,3 +27,27 @@ Future<void> setWindowsCmWindowBounds(Size size) async {
     ignoreDevicePixelRatio: true,
   );
 }
+
+Future<void> resizeWindowsCmWindowKeepingPosition(Size size) async {
+  try {
+    final info = await window_size.getWindowInfo();
+    final screen = info.screen;
+    final current =
+        await windowManager.getPosition(ignoreDevicePixelRatio: true);
+    if (screen == null) {
+      await windowManager.setSize(size);
+      return;
+    }
+    final scaledSize = size * info.scaleFactor;
+    final frame = screen.visibleFrame;
+    final x = current.dx.clamp(frame.left, frame.right - scaledSize.width);
+    final y = current.dy.clamp(frame.top, frame.bottom - scaledSize.height);
+    await windowManager.setBounds(
+      Rect.fromLTWH(x, y, scaledSize.width, scaledSize.height),
+      ignoreDevicePixelRatio: true,
+    );
+  } catch (e) {
+    debugPrint('Failed to resize connection manager in place: $e');
+    await windowManager.setSize(size);
+  }
+}

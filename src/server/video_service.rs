@@ -708,6 +708,12 @@ fn run(vs: VideoService) -> ResultType<()> {
     #[cfg(windows)]
     let dxgi_recovery_state = vs.dxgi_recovery_state.clone();
     let sp = vs.sp;
+    #[cfg(windows)]
+    if crate::platform::windows::desktop_changed()
+        && !crate::platform::windows::try_change_desktop()
+    {
+        bail!("active Windows desktop is not available for capture yet");
+    }
     let mut c = get_capturer(vs.source, display_idx, last_portable_service_running)?;
     #[cfg(windows)]
     // ACCESS_LOST marks the next successful capturer creation as a recovery. This timestamp is
@@ -897,6 +903,12 @@ fn run(vs: VideoService) -> ResultType<()> {
             if crate::platform::windows::desktop_changed()
                 && !crate::portable_service::client::running()
             {
+                // UAC switches to a separate input desktop. Rebind this worker before
+                // recreating DXGI so the next service iteration captures the secure desktop
+                // instead of keeping a stale duplication object that produces a frozen frame.
+                if crate::platform::windows::try_change_desktop() {
+                    log::info!("video capture rebound to the active Windows desktop");
+                }
                 bail!("Desktop changed");
             }
         }

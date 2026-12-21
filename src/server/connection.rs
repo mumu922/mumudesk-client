@@ -6336,17 +6336,19 @@ impl Connection<'_> {
 
     #[cfg(windows)]
     fn portable_check(&mut self) {
-        if self.portable.is_installed || !self.is_remote() || !self.keyboard {
+        if !self.is_remote() || !self.keyboard {
             return;
         }
         let running = portable_client::running();
-        let show_elevation = !running;
-        self.send_to_cm(ipc::Data::DataPortableService(
-            ipc::DataPortableService::CmShowElevation(show_elevation),
-        ));
+        if !self.portable.is_installed {
+            let show_elevation = !running;
+            self.send_to_cm(ipc::Data::DataPortableService(
+                ipc::DataPortableService::CmShowElevation(show_elevation),
+            ));
+        }
         if self.authorized {
             let p = &mut self.portable;
-            if Some(running) != p.last_running {
+            if !p.is_installed && Some(running) != p.last_running {
                 p.last_running = Some(running);
                 let mut misc = Misc::new();
                 misc.set_portable_service_running(running);
@@ -6357,13 +6359,11 @@ impl Connection<'_> {
             let uac = crate::video_service::IS_UAC_RUNNING.lock().unwrap().clone();
             if p.last_uac != uac {
                 p.last_uac = uac;
-                if !uac || !running {
-                    let mut misc = Misc::new();
-                    misc.set_uac(uac);
-                    let mut msg = Message::new();
-                    msg.set_misc(misc);
-                    self.inner.send(msg.into());
-                }
+                let mut misc = Misc::new();
+                misc.set_uac(uac);
+                let mut msg = Message::new();
+                msg.set_misc(misc);
+                self.inner.send(msg.into());
             }
             let foreground_window_elevated = crate::video_service::IS_FOREGROUND_WINDOW_ELEVATED
                 .lock()
@@ -6371,13 +6371,11 @@ impl Connection<'_> {
                 .clone();
             if p.last_foreground_window_elevated != foreground_window_elevated {
                 p.last_foreground_window_elevated = foreground_window_elevated;
-                if !foreground_window_elevated || !running {
-                    let mut misc = Misc::new();
-                    misc.set_foreground_window_elevated(foreground_window_elevated);
-                    let mut msg = Message::new();
-                    msg.set_misc(misc);
-                    self.inner.send(msg.into());
-                }
+                let mut misc = Misc::new();
+                misc.set_foreground_window_elevated(foreground_window_elevated);
+                let mut msg = Message::new();
+                msg.set_misc(misc);
+                self.inner.send(msg.into());
             }
         }
     }
