@@ -687,6 +687,10 @@ class ServerModel with ChangeNotifier {
   }
 
   void _addTab(Client client) {
+    if (client.authorized && isMuMuDeskWindows) {
+      // Every new controlled session starts with the unobtrusive connection bar.
+      setCmCompact(true);
+    }
     tabController.add(TabInfo(
         key: client.id.toString(),
         label: client.name,
