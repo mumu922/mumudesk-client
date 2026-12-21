@@ -1,6 +1,6 @@
 # 沐木远控交接
 
-更新于 2026-12-21 12:36 UTC。代码提交为 `2227e8af943c29efd4606b36fa643802b6f5b001`。版本仍为 `1.1.2`，本轮没有改版本号，也没有重新打包或发布。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未修改 E2 服务端。
+更新于 2026-12-21 12:36 UTC。功能代码提交为 `2227e8af943c29efd4606b36fa643802b6f5b001`，文档最新提交为 `57b670b3c88a9868e4444d702e3c3443725af6ac`。版本仍为 `1.1.2`，本轮没有改版本号，也没有重新打包或发布。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未修改 E2 服务端。
 
 ## 验收口径
 
@@ -11,7 +11,7 @@
 | 项目 | 结果与范围 | 证据 |
 | --- | --- | --- |
 | 中转目录 | **已真实通过（生产只读回读范围）**。`GET /api/relay/nodes?schema=2` 返回 revision=5，恰有 A1、QClaw、华为上海、E2 四台，无阿里上海。 | `https://desk.521015.xyz/api/relay/nodes?schema=2`，2026-12-21 回读 |
-| 四台中转 TCP 可达 | **已真实通过（本机 Tailscale TCP 探测范围）**。A1、QClaw、华为上海、E2 的 TCP 21117 和 21119 均 `TcpTestSucceeded=True`。这证明路径可达，不等价于客户端当前版本已显示正确。 | 本轮 Tailscale `Test-NetConnection` 回读 |
+| 四台中转 TCP 可达 | **已真实通过（本机 Tailscale TCP 探测范围）**。A1、QClaw、华为上海、E2 的 TCP 21117 和 21119 均 `TcpTestSucceeded=True`。这证明路径可达，不等价于客户端当前版本已显示正确。 | 本轮 Tailscale `Test-NetConnection` 回读，证据文件 `Downloads/MuMuDesk-20261220-local/production-readback-20261221-1237.txt` |
 | 中转探测修复 | **已真实通过（源码专项范围）**。探测始终补齐端口、保留超时或拒绝节点作为连接兜底、去重同 endpoint，并把失败显示为“探测失败，不代表节点离线”。E2 服务端未修改。 | `src/mumudesk/relay.rs`、`flutter/lib/desktop/mumudesk/mumudesk_directory_card.dart`，`mumudesk::relay::tests` 2/2 |
 | Web 视频停滞恢复 | **已真实通过（本机 Web 组件范围）**。连续无解码输出会请求关键帧，持续停滞时重建解码器并清理计时。 | `web/remote/src/video.js`，Web 测试 48/48 |
 | 贡献开关与心跳 | **已真实通过（生产 API 状态和心跳回执范围）**。使用已有登录账号、现有服务端 endpoint 与 public_key 和本机真实 `active_count=0`，PUT 后服务端返回 `enabled=true,status=starting`，随后 heartbeat 返回 `enabled=true,status=online`、`online_until`、`last_heartbeat_at`，没有伪造流量。 | 生产 `PUT /api/contributor/me`、`POST /api/contributor/heartbeat` 回执，2026-12-21 |
@@ -48,3 +48,4 @@
 ## 明确未做
 
 没有把本机专项、Tailscale TCP 探测、WSS 101、服务端 `online` 状态、同机回环或静态截图写成生产双端通过。正式包和 Release 未因本轮代码变更而更新。
+
