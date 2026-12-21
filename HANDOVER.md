@@ -1,6 +1,6 @@
 # 沐木远控交接
 
-更新于 2026-12-21 01:20 UTC。当前代码提交为 `8e5c4517a`。版本目标 `1.1.2`，构建日期以最终 Windows 包记录为准。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未发送真实邮件。
+更新于 2026-12-21 01:30 UTC。代码提交为 `819e5c0c8`（功能提交 `8e5c4517a`）。版本 `1.1.2`，本机 Windows 包构建于 2026-12-21。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未发送真实邮件。
 
 ## 验收口径
 
@@ -13,7 +13,7 @@
 | 版本上报 | **已真实通过（源码/协议字段范围）**。Cargo、Flutter、Runner、便携打包器、更新器和 Web LoginRequest 统一为 `1.1.2`，不再发送 `1.5.5`。 | `Cargo.toml`、`Cargo.lock`、`flutter/pubspec.yaml`、`flutter/windows/runner/Runner.rc`、`web/remote/src/peer.js` |
 | 更新事务 | **已真实通过（Rust 单元/代码审查范围）**。安装版和便携版均校验 Release SHA-256，保留配置目录，替换前创建 `.previous`，复制、服务、打印或启动失败回滚。便携版由更新卡直接“更新并重启”，不再要求用户定位文件。 | `src/mumudesk/update.rs`、`src/platform/windows.rs`、`libs/portable/src/main.rs`，便携测试 6/6 |
 | Windows Release 编译 | **已真实通过（本机 Windows Release 编译范围）**。MSVC 构建成功。Rust 仍有既有 16 条 warning，未宣称警告清零。 | `Downloads/MuMuDesk-20261220-local/release-1.1.2/` 历史构建日志 |
-| 包内容 | **已真实通过（本机发行目录/打包器内容范围）**。安装包和便携包包含 ViGEmBus、USB/IP、虚拟显示、OpenSSH、SDL3、打印文件和许可证。 | `Downloads/MuMuDesk-20261220-local/release-1.1.2/`，旧包 SHA-256 `d41e28cf4f6ade88e87dc1047ff4840d4bb74353e2d971acbc0af0a606953d68` |
+| 包内容 | **已真实通过（本机发行目录/打包器内容范围）**。安装包和便携包包含 ViGEmBus、USB/IP、虚拟显示、OpenSSH、SDL3、打印文件和许可证。 | `Downloads/MuMuDesk-20261220-local/release-final-819e5c0/`，安装版和便携版 SHA-256 均为 `e9d44dfda00716356d8f8c8a258438b181dfab86760568a5d7b76a0d376f8aa2` |
 | 地址簿与设备去重 | **已真实通过（本机接口回归范围）**。空分组保留，设备响应多种 envelope 均能解析，按 UUID 去重，地址簿密码不上传。目录选择器兼容 `id` 与 `node_id`。 | `web/frontend/js/app.js`、`flutter/lib/desktop/mumudesk/mumudesk_directory_card.dart`，后端 22/22 |
 | 积分回执解析 | **已真实通过（本机字段兼容范围）**。余额、流水和商品兼容 `balance`、`entries`、`products`、`data`，缺少可选商品不会遮蔽余额和流水。 | `flutter/lib/desktop/mumudesk/mumudesk_points.dart`、`web/frontend/js/app.js` |
 | 连接状态与被控残留 | **已真实通过（本机 Flutter/CM 状态范围）**。连接失败清理旧 FPS/延迟/码率，关闭连接立即清除授权连接标记，游戏状态缺失返回结构化 unavailable，避免 Bad state。 | `src/server/connection.rs`、`src/flutter_ffi.rs`，定向测试 1 passed，既有 Flutter 针对性测试 17 passed |
