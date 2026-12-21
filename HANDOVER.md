@@ -1,6 +1,6 @@
 # 沐木远控交接
 
-更新于 2026-12-21 09:31 UTC。代码提交为 `d4be2dc7f`。版本 `1.1.2`，本机 Windows 包构建于 2026-12-21。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未发送真实邮件。
+更新于 2026-12-21 09:31 UTC。代码提交为 `5ace8f9c1`。版本 `1.1.2`，本机 Windows 包构建于 2026-12-21。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未发送真实邮件。
 
 ## 验收口径
 
@@ -20,7 +20,7 @@
 | Web 计量字段 | **已真实通过（本机 Web 会话组件范围）**。usage route 取服务端 authorize 回执的 `official/contributor/direct`，不再发送无效 `relay`。 | `web/remote/src/session.js`，Web 组件 48/48 |
 | Web 组件 | **已真实通过（本机 JavaScript 组件范围）**。剪贴板、文件、键鼠、WebRTC/WSS、身份链、H.264、重试和 zstd 测试通过。 | `Downloads/MuMuDesk-20261220-local/web-session-natural-exit-20261221.txt`，48 passed |
 | QoS 防重复限速 | **已真实通过（本机 Rust 专项范围）**。relay cap 以首个未限速编码码率为基准，避免每个 tick 重复压低。 | `src/server/video_qos.rs`，`signed_relay_bandwidth_cap_reduces_encoder_ratio` 1 passed |
-| 生产静态前端与目录 | **已真实通过（A1 只读回读范围）**。A1 后端 active，静态树、`/remote/`、`session.js`、签名目录均 200，握手 30 秒、最多重试 3 次。 | `/opt/mumudesk-backups/console-before-20261221-0711.tgz`，SHA-256 `118df7e11cdf1d8bb5cd2fca3b25b96c0580d0222af56bf5ab1fe246e177f156` |
+| 生产静态前端与目录 | **已真实通过（A1 备份后部署与公开回读范围）**。已将仓库静态树部署到 A1，部署前备份为 `/opt/mumudesk-backups/console-before-v112-20261221-093448.tgz`。现场 `/remote/src/session.js` SHA-256 为 `4d5f553aa8b07601c3cf301bd59a40ee720b3561ecc2f92cb1c41845a241ac1b`。首页与 `/remote/` 返回 200，签名目录 schema=2 revision=5 且恰有四台节点。 | `Downloads/MuMuDesk-20261220-local/delivery-v112/production-readback.txt` |
 
 ## 未通过
 
@@ -57,4 +57,4 @@
 
 
 
-
+`n
