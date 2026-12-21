@@ -1,6 +1,6 @@
 # 沐木远控交接
 
-更新于 2026-12-21 13:49 UTC。功能代码提交为 `32cde073e91844426f865516c350ef39d3be2636`，当前版本递增为 `1.1.3`。Windows Release 已重新编译并生成安装/便携单文件包和 SHA256SUMS，GitHub Release 待上传。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未修改 E2 服务端。
+更新于 2026-12-21 14:22 UTC。功能代码待提交（本轮版本为 `1.1.4`）。Windows Release 已重新编译并生成安装/便携单文件包和 SHA256SUMS，GitHub Release `v1.1.4` 待上传。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未修改 E2 服务端。
 
 ## 验收口径
 
@@ -15,11 +15,11 @@
 | 中转探测修复 | **已真实通过（源码专项范围）**。探测始终补齐端口、保留超时或拒绝节点作为连接兜底、去重同 endpoint，并把失败显示为“探测失败，不代表节点离线”。E2 服务端未修改。 | `src/mumudesk/relay.rs`、`flutter/lib/desktop/mumudesk/mumudesk_directory_card.dart`，`mumudesk::relay::tests` 2/2 |
 | Web 视频停滞恢复 | **已真实通过（本机 Web 组件范围）**。连续无解码输出会请求关键帧，持续停滞时重建解码器并清理计时。 | `web/remote/src/video.js`，Web 测试 48/48 |
 | WebRTC 无候选对中继兜底 | **已真实通过（本机 Web 组件范围）**。直连在信令阶段超时且仍未建立传输时会申请授权的 WSS 中继，已覆盖无候选对回归测试。已建立传输后的断开仍按失败处理，不静默降级。 | `web/remote/src/session.js`、`web/remote/test/session.test.mjs`，Web 测试 49/49 |
-| 控制台总览与积分显示 | **已真实通过（本机前端/隔离后端范围）**。总览字段使用中文标签并将服务端时间转为北京时间，积分统一保留两位小数。 | `web/frontend/js/app.js`，后端测试 22/22 |
-| 管理后台表格对齐 | **已真实通过（本机前端样式范围）**。状态列固定最小宽度，操作列统一宽度并对齐按钮，邮箱允许安全换行。 | `web/frontend/css/mumu.css` |
+| 控制台总览与积分显示 | **已真实通过（本机前端/隔离后端范围）**。总览已覆盖常见英文统计字段并对未知下划线字段做中文兜底，服务端时间转为北京时间，积分统一保留两位小数。 | `web/frontend/js/app.js`，后端测试 22/22 |
+| 管理后台表格对齐 | **已真实通过（本机前端样式范围）**。用户列表新增固定表格列宽，状态列居中，操作列统一左对齐并允许按钮换行，邮箱允许安全换行，移动端仍使用卡片式字段布局。 | `web/frontend/css/mumu.css`、`web/frontend/js/app.js` |
 | 贡献离线告警恢复 | **已真实通过（本机前端/隔离后端范围）**。管理员告警接口按 `online_until` 实时计算，heartbeat 后告警返回空，管理页每 30 秒自动刷新。 | `web/backend/tests/test_api.py`，`test_15_local_contributor_state_requires_isolated_receipts` |
 | 贡献开关与心跳 | **已真实通过（生产 API 状态和心跳回执范围）**。使用已有登录账号、现有服务端 endpoint 与 public_key 和本机真实 `active_count=0`，PUT 后服务端返回 `enabled=true,status=starting`，随后 heartbeat 返回 `enabled=true,status=online`、`online_until`、`last_heartbeat_at`，没有伪造流量。 | 生产 `PUT /api/contributor/me`、`POST /api/contributor/heartbeat` 回执，2026-12-21 |
-| 设备版本上报 | **已真实通过（生产控制台设备字段范围）**。生产 /api/console/devices 回读 mumu922 的版本为 1.1.2，在线字段为 true。源码与新包已统一为 1.1.3，生产设备尚未安装新包。 | 生产 /api/console/devices 回执，2026-12-21；源码版本常量与 Release 构建 |
+| 设备版本上报 | **已真实通过（生产控制台设备字段范围）**。生产 /api/console/devices 回读 mumu922 的版本为 1.1.2，在线字段为 true。源码与新包已统一为 1.1.4，生产设备尚未安装新包。 | 生产 /api/console/devices 回执，2026-12-21；源码版本常量与 Release 构建 |
 
 ## 未通过
 
@@ -54,11 +54,11 @@
 
 1. Lux 部署包含 WSS fallback 的静态 Web 树，重新执行生产 Web 普通授权会话，拿到真实首帧、FPS、延迟、码率、中转节点、目录版本、键鼠和剪贴板截图。
 2. 为贡献账号提供真实可达 hbbr 数据面，再验证目录出现和 A、B、C 计量回执。
-3. 上传并回读 v1.1.3 Release 的安装包、便携包和 SHA256SUMS，随后由使用者安装新包复测真实 Web 会话。
+3. 上传并回读 v1.1.4 Release 的安装包、便携包和 SHA256SUMS，随后由使用者安装新包复测真实 Web 会话。
 
 ## 明确未做
 
-没有把本机专项、Tailscale TCP 探测、WSS 101、服务端 `online` 状态、同机回环或静态截图写成生产双端通过。v1.1.3 本机产物位于 `release-1.1.3/`，包含安装包、便携包、`SHA256SUMS.txt` 和许可证，尚未上传 GitHub Release。最新本机验证为 Web 49/49、后端 22/22，Windows Release 构建成功。
+没有把本机专项、Tailscale TCP 探测、WSS 101、服务端 `online` 状态、同机回环或静态截图写成生产双端通过。v1.1.4 本机产物位于 `release-1.1.4/`，包含安装包、便携包、`SHA256SUMS.txt` 和安装说明。v1.1.3 已上传，v1.1.4 待上传 GitHub Release。最新本机验证为 Web 49/49、后端 22/22，Windows Release 构建成功。管理告警由 `online_until` 实时计算，贡献节点恢复心跳后下一次刷新自动消失。
 
 
 

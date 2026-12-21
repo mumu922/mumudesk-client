@@ -105,7 +105,7 @@ fn make_tray() -> hbb_common::ResultType<()> {
 
         let title = format!(
             "沐木远控   v{}",
-            option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.3")
+            option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.4")
         );
         let heading = MenuItem::new(title, false, None);
         let open = IconMenuItem::with_id(

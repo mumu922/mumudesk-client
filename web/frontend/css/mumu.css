@@ -50,6 +50,15 @@
 .shell .data-table th:last-child, .shell .data-table td[data-label="操作"] { width: 1%; min-width: 250px; text-align: right; }
 .shell .data-table td[data-label="状态"] { min-width: 128px; white-space: nowrap; }
 .shell .data-table td[data-label="操作"] .row-actions { width: 100%; justify-content: flex-start; }
+.admin-pane .data-table { table-layout: fixed; }
+.admin-pane .data-table th:nth-child(1), .admin-pane .data-table td[data-label="用户"] { width: 18%; }
+.admin-pane .data-table th:nth-child(2), .admin-pane .data-table td[data-label="邮箱"] { width: 19%; }
+.admin-pane .data-table th:nth-child(3), .admin-pane .data-table td[data-label="设备 ID 数"] { width: 10%; text-align: center; }
+.admin-pane .data-table th:nth-child(4), .admin-pane .data-table td[data-label="状态"] { width: 13%; text-align: center; }
+.admin-pane .data-table th:nth-child(5), .admin-pane .data-table td[data-label="注册时间"] { width: 16%; white-space: nowrap; }
+.admin-pane .data-table th:nth-child(6), .admin-pane .data-table td[data-label="操作"] { width: 24%; text-align: left; }
+.admin-pane .data-table td[data-label="操作"] .row-actions { justify-content: flex-start; align-items: flex-start; }
+.admin-pane .data-table td[data-label="邮箱"] { min-width: 0; }
 .contributor-hero { overflow: hidden; }
 .contributor-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 13px 0 16px; }
 .switch-row { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }

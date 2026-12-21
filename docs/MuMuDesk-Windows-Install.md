@@ -6,12 +6,12 @@
 
 ## 安装
 
-双击 `MuMuDesk-1.1.3-windows-x86_64-install.exe`，安装页勾选“安装 ViGEmBus 手柄驱动”即可随沐木远控一起安装。该选项会调用 Windows 已提升的安装流程，用户仍会看到 Windows 的授权提示，拒绝授权会保留沐木远控本体并显示真实失败原因。
+双击 `MuMuDesk-1.1.4-windows-x86_64-install.exe`，安装页勾选“安装 ViGEmBus 手柄驱动”即可随沐木远控一起安装。该选项会调用 Windows 已提升的安装流程，用户仍会看到 Windows 的授权提示，拒绝授权会保留沐木远控本体并显示真实失败原因。
 
 无人值守安装可以使用：
 
 ```text
-MuMuDesk-1.1.3-windows-x86_64-install.exe --silent-install vigembus=1
+MuMuDesk-1.1.4-windows-x86_64-install.exe --silent-install vigembus=1
 ```
 
 该参数只选择驱动安装，不绕过 Windows 的系统授权策略。需要完全不安装驱动时省略 `vigembus=1`。

@@ -337,7 +337,7 @@ function connectionGuideModal({ iconName = 'monitor', title, subtitle, id, rows 
         h('div', { class: 'detail-id-value' }, formatId(id)),
         h('div', { class: 'detail-id-actions' },
           h('button', { class: 'btn btn-primary', type: 'button', onclick: () => copyText(id, '已复制设备 ID') }, icon('copy', 15), '复制设备 ID'),
-          h('a', { class: 'btn btn-outline', href: `/remote/?v=1.1.3&device=${encodeURIComponent(String(id))}` }, icon('monitor', 15), '浏览器远控'),
+          h('a', { class: 'btn btn-outline', href: `/remote/?v=1.1.4&device=${encodeURIComponent(String(id))}` }, icon('monitor', 15), '浏览器远控'),
         ),
       ),
       rows.length
@@ -396,7 +396,7 @@ function remoteTarget(path) {
   if (!/^\/remote\/?(?:\?|$)/.test(path)) return '';
   const params = new URL(path, location.origin).searchParams;
   const id = (params.get('device') || params.get('device_id') || '').trim();
-  return id ? '/remote/?v=1.1.3&device=' + encodeURIComponent(id) : '/remote/?v=1.1.3';
+  return id ? '/remote/?v=1.1.4&device=' + encodeURIComponent(id) : '/remote/?v=1.1.4';
 }
 
 function loginTarget() {
@@ -1117,7 +1117,7 @@ function deviceCard(dev) {
   const online = dev.online === true;
   const remoteButton = h('a', {
     class: `btn btn-primary btn-xs device-remote ${online ? '' : 'is-disabled'}`,
-    href: online ? `/remote/?v=1.1.3&device=${encodeURIComponent(String(dev.id || ''))}` : undefined,
+    href: online ? `/remote/?v=1.1.4&device=${encodeURIComponent(String(dev.id || ''))}` : undefined,
     'aria-disabled': String(!online),
     title: online ? '打开浏览器远控' : '设备离线，无法发起 Web 远控',
     onclick: (e) => {
@@ -1605,7 +1605,7 @@ async function renderAddressBook(root) {
         h('div', { class: 'peer-actions' },
           h('a', {
             class: 'btn btn-primary btn-xs',
-            href: `/remote/?v=1.1.3&device=${encodeURIComponent(id)}`,
+            href: `/remote/?v=1.1.4&device=${encodeURIComponent(id)}`,
             onclick: (e) => e.stopPropagation(),
           }, icon('monitor', 13), '远控'),
           h('button', { class: 'icon-btn', type: 'button', title: '编辑备注', 'aria-label': '编辑备注', onclick: (e) => { e.stopPropagation(); editPeer(peer); } }, icon('edit', 15)),
@@ -2023,7 +2023,7 @@ async function renderAdmin(root) {
 
   const state = { active: 'users', users: [], userSearch: '', deviceSearch: '' };
   const tabBar = h('div', { class: 'tabs' });
-  const pane = h('div', { class: 'tab-pane' });
+  const pane = h('div', { class: 'tab-pane admin-pane' });
   content.append(tabBar, pane);
   let paneGen = 0;
   let alertsTimer = null;
@@ -2085,6 +2085,10 @@ async function renderAdmin(root) {
       users: '用户数', devices: '设备数', online_devices: '在线设备', points_issued: '累计发放积分',
       points_reclaimed: '累计回收积分', points_balance: '积分净余额', relays: '中转节点',
       relay_bytes: '中转流量', direct_success_rate: '打洞成功率', server_time: '服务端时间',
+      user_count: '用户数', device_count: '设备数', online_count: '在线设备',
+      points_total: '积分总量', points_available: '可用积分', points_reserved: '冻结积分',
+      official_bytes: '官方中转流量', contribution_bytes: '贡献节点流量',
+      relay_count: '中转节点数', direct_connections: '直连会话数', relay_connections: '中转会话数',
     };
     const source = data && typeof data === 'object' && !Array.isArray(data)
       ? (data.metrics && typeof data.metrics === 'object' ? data.metrics : data)
@@ -2097,7 +2101,11 @@ async function renderAdmin(root) {
         active_users: '当前使用人数', active_count: '当前连接数', relay_count: '中转节点数',
         relay_nodes: '中转节点数', contribution_bytes: '贡献流量', official_bytes: '官方中转流量',
         p2p_success_rate: '打洞成功率', cpu_usage: 'CPU 使用率', memory_usage: '内存使用率',
-      }[key] || '统计项');
+        bandwidth_mbps: '带宽（Mbps）', latency_ms: '延迟（毫秒）', uptime_seconds: '运行时长（秒）',
+      }[key] || key.replace(/_/g, ' ').replace(/\b(server|time|users|devices|points|relay|online|count|rate|bytes)\b/gi, (word) => ({
+        server: '服务端', time: '时间', users: '用户', devices: '设备', points: '积分',
+        relay: '中转', online: '在线', count: '数量', rate: '比例', bytes: '流量',
+      }[word.toLowerCase()] || word)) || '统计项');
       const display = key === 'server_time' ? beijingTime(value) :
         key.endsWith('_bytes') || key === 'relay_bytes' ? formatBytes(value) :
         key.endsWith('_rate') && typeof value === 'number' ? `${value}%` :
@@ -3107,7 +3115,7 @@ async function renderRelays(root) {
 // Some deployments serve the console's history fallback at /remote/.
 // Mount the standalone entry point without accepting another SPA fallback.
 async function renderRemote(root, { seq }) {
-  const response = await fetch('/remote/index.html?v=1.1.3', { cache: 'no-store', redirect: 'error' });
+  const response = await fetch('/remote/index.html?v=1.1.4', { cache: 'no-store', redirect: 'error' });
   if (!response.ok || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
     throw new Error('远程桌面入口不可用，请检查 /remote/index.html 的部署和文件类型。');
   }
@@ -3117,7 +3125,7 @@ async function renderRemote(root, { seq }) {
   if (seq !== renderSeq) return;
 
   const styles = document.querySelectorAll('link[rel="stylesheet"][href^="/css/"]');
-  const css = h('link', { rel: 'stylesheet', href: '/remote/remote.css?v=1.1.3' });
+  const css = h('link', { rel: 'stylesheet', href: '/remote/remote.css?v=1.1.4' });
   addCleanup(() => {
     css.remove();
     styles.forEach(link => { link.disabled = false; });
@@ -3132,7 +3140,7 @@ async function renderRemote(root, { seq }) {
   const remote = document.importNode(mount, true);
   root.replaceChildren(remote);
   try {
-    const { mountRemote } = await import('/remote/src/page.js?v=1.1.3');
+    const { mountRemote } = await import('/remote/src/page.js?v=1.1.4');
     if (seq !== renderSeq) return;
     addCleanup(mountRemote(remote));
   } catch (err) {
