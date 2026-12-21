@@ -86,7 +86,40 @@ fn release_version(tag: &str) -> ResultType<Vec<u64>> {
 }
 
 fn current_version() -> ResultType<Vec<u64>> {
-    release_version(option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.5"))
+    release_version(option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.6"))
+}
+
+fn windows_asset_name(version: &str, installed: bool) -> String {
+    let kind = if installed { "install" } else { "portable" };
+    let extension = if installed { "msi" } else { "exe" };
+    format!("{ASSET_PREFIX}{version}-windows-x86_64-{kind}.{extension}")
+}
+
+fn windows_asset_candidates(version: &str, installed: bool) -> Vec<String> {
+    let preferred = windows_asset_name(version, installed);
+    if installed {
+        // MSI is the transactional installer when a Release contains it. Keep
+        // compatibility with existing MuMuDesk Releases whose install asset is
+        // the signed portable-packer EXE and let its --update path handle the
+        // replacement.
+        vec![
+            preferred,
+            format!("{ASSET_PREFIX}{version}-windows-x86_64-install.exe"),
+        ]
+    } else {
+        vec![preferred]
+    }
+}
+
+fn current_package_is_installed() -> bool {
+    #[cfg(windows)]
+    {
+        return crate::platform::windows::is_cur_exe_the_installed();
+    }
+    #[cfg(not(windows))]
+    {
+        crate::platform::is_installed()
+    }
 }
 
 fn asset_url<'a>(asset: &'a Asset, tag: &str) -> ResultType<&'a str> {
@@ -190,15 +223,17 @@ fn request(action: &str) -> ResultType<serde_json::Value> {
     let release = latest_release()?;
     let version = release_version(&release.tag_name)?;
     let current = current_version()?;
-    let installed = crate::platform::is_installed();
-    let kind = if installed { "install" } else { "portable" };
+    // An installed copy may exist while a portable copy is running. Select the
+    // asset from the process that owns this update session, not from registry
+    // state left by another copy.
+    let installed = current_package_is_installed();
     let number = release.tag_name.trim_start_matches('v');
-    let name = format!("{ASSET_PREFIX}{number}-windows-x86_64-{kind}.exe");
-    let install = release
-        .assets
+    let candidates = windows_asset_candidates(number, installed);
+    let install = candidates
         .iter()
-        .find(|asset| asset.name == name)
+        .find_map(|name| release.assets.iter().find(|asset| asset.name == *name))
         .ok_or_else(|| anyhow!("Release 没有 Windows 安装包"))?;
+    let name = install.name.clone();
     if install.size == 0 || install.size > MAX_PACKAGE_SIZE {
         bail!("Windows 更新包大小无效");
     }
@@ -233,7 +268,7 @@ fn request(action: &str) -> ResultType<serde_json::Value> {
     let ready = verified(&path, &expected_hash, install.size);
     let notes = release.body.clone().unwrap_or_default();
     let base = json!({
-        "current": option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.5"),
+        "current": option_env!("MUMUDESK_PRODUCT_VERSION").unwrap_or("1.1.6"),
         "version": release.tag_name,
         "release_name": release.name,
         "notes": notes,
@@ -283,11 +318,11 @@ fn request(action: &str) -> ResultType<serde_json::Value> {
         {
             bail!("仍有活动会话或服务未确认空闲，安装已延后");
         }
-        crate::platform::windows::update_to_verified(
-            path.to_str().ok_or_else(|| anyhow!("更新路径无效"))?,
-            &expected_hash,
-            install.size,
-        )?;
+        let update_path = path.to_str().ok_or_else(|| anyhow!("更新路径无效"))?;
+        // The verified updater handles both signed EXE and MSI assets. MSI is
+        // launched through msiexec with the same hash/size verification and
+        // staged handoff, so it never gets executed as a normal process.
+        crate::platform::windows::update_to_verified(update_path, &expected_hash, install.size)?;
         return Ok(with_state(base, "launched"));
     }
     bail!("未知更新操作")
@@ -307,19 +342,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_release_uses_msi_for_installed_and_exe_for_portable() {
+        assert_eq!(
+            windows_asset_name("1.1.6", true),
+            "MuMuDesk-1.1.6-windows-x86_64-install.msi"
+        );
+        assert_eq!(
+            windows_asset_name("1.1.6", false),
+            "MuMuDesk-1.1.6-windows-x86_64-portable.exe"
+        );
+        assert_eq!(
+            windows_asset_candidates("1.1.6", true),
+            vec![
+                "MuMuDesk-1.1.6-windows-x86_64-install.msi",
+                "MuMuDesk-1.1.6-windows-x86_64-install.exe"
+            ]
+        );
+        assert_eq!(
+            windows_asset_candidates("1.1.6", false),
+            vec!["MuMuDesk-1.1.6-windows-x86_64-portable.exe"]
+        );
+    }
+
+    #[test]
     fn stable_release_points_at_the_versioned_windows_asset() {
         assert!(release_version("v1.10.0").unwrap() > release_version("v1.9.9").unwrap());
         assert!(release_version("build-1234").is_err());
-        let name = "MuMuDesk-1.1.5-windows-x86_64-install.exe";
+        let name = "MuMuDesk-1.1.6-windows-x86_64-install.msi";
         let hash = "ab".repeat(32);
         assert_eq!(checksum(&format!("{hash}  {name}"), name).unwrap(), hash);
         let asset = Asset {
             name: name.into(),
-            browser_download_url: format!("{RELEASE_DOWNLOAD_PREFIX}v1.1.5/{name}"),
+            browser_download_url: format!("{RELEASE_DOWNLOAD_PREFIX}v1.1.6/{name}"),
             digest: None,
             size: 64,
         };
-        assert!(asset_url(&asset, "v1.1.5").is_ok());
+        assert!(asset_url(&asset, "v1.1.6").is_ok());
         assert!(asset_url(&asset, "v1.0.0").is_err());
     }
 }

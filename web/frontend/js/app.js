@@ -113,20 +113,33 @@ function formatId(id) {
 
 function fullTime(ts) {
   if (!ts) return '—';
-  const d = new Date(Number(ts) * 1000);
+  const d = parseTimestamp(ts);
   if (Number.isNaN(d.getTime())) return '—';
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(d).replaceAll('/', '-');
 }
 
 function beijingTime(ts) {
   if (!ts) return '—';
-  const d = new Date(Number(ts) * 1000);
+  const d = parseTimestamp(ts);
   if (Number.isNaN(d.getTime())) return '—';
   return new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
   }).format(d).replaceAll('/', '-');
+}
+
+// API responses use both Unix seconds and ISO/RFC3339 strings. Keep all
+// operator-facing timestamps in one deterministic Beijing representation.
+function parseTimestamp(value) {
+  if (value instanceof Date) return value;
+  if (typeof value === 'number' || /^\d+(?:\.\d+)?$/.test(String(value))) {
+    const n = Number(value);
+    return new Date(n < 1e12 ? n * 1000 : n);
+  }
+  return new Date(String(value));
 }
 
 function formatBytes(value) {
@@ -141,8 +154,20 @@ function formatBytes(value) {
 function formatPoints(value) {
   const n = Number(value);
   return Number.isFinite(n)
-    ? n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    ? (Math.abs(n) < 0.005 ? 0 : n).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : '—';
+}
+
+function displayLedgerText(value, fallback = '未知') {
+  const key = String(value ?? '').trim().toLowerCase();
+  const labels = {
+    pool: '公共池', public_pool: '公共池', official: '官方中转', official_relay: '官方中转',
+    contribution: '贡献节点', contributor: '贡献节点', contribution_relay: '贡献节点',
+    direct: '打洞直连', p2p: '打洞直连', webrtc: '打洞直连',
+    settled: '已结算', pending: '待结算', anomaly: '异常',
+    credit: '入账', debit: '扣除', refund: '退回', unknown: '未知',
+  };
+  return labels[key] || (value == null || key === '' ? fallback : String(value));
 }
 
 function relTime(ts) {
@@ -2089,6 +2114,13 @@ async function renderAdmin(root) {
       points_total: '积分总量', points_available: '可用积分', points_reserved: '冻结积分',
       official_bytes: '官方中转流量', contribution_bytes: '贡献节点流量',
       relay_count: '中转节点数', direct_connections: '直连会话数', relay_connections: '中转会话数',
+      contributor: '贡献节点', contributors: '贡献节点',
+      sessions_settled: '已结算会话', settled_sessions: '已结算会话',
+      settled_bytes: '已结算流量', settled_traffic: '已结算流量',
+      anomaly: '异常记录', anomalies: '异常记录',
+      redeemed: '已兑换积分', redeemed_points: '已兑换积分',
+      pool_balance: '公共池余额', public_pool_balance: '公共池余额',
+      web_sessions_active: '当前网页会话', active_web_sessions: '当前网页会话',
     };
     const source = data && typeof data === 'object' && !Array.isArray(data)
       ? (data.metrics && typeof data.metrics === 'object' ? data.metrics : data)
@@ -2109,7 +2141,7 @@ async function renderAdmin(root) {
       const display = key === 'server_time' ? beijingTime(value) :
         key.endsWith('_bytes') || key === 'relay_bytes' ? formatBytes(value) :
         key.endsWith('_rate') && typeof value === 'number' ? `${value}%` :
-        key.includes('points') ? `${formatPoints(value)} 分` : String(value);
+        (key.includes('points') || key.includes('balance') || key === 'pool_balance') ? `${formatPoints(value)} 分` : String(value);
       return h('div', { class: `metric-card metric-${key.replace(/[^a-z0-9_-]/gi, '-')}` },
         h('div', { class: 'metric-label' }, label), h('div', { class: 'metric-value' }, display));
     })
@@ -2134,8 +2166,9 @@ async function renderAdmin(root) {
     const rows = Array.isArray(data?.items) ? data.items : Array.isArray(data?.alerts) ? data.alerts : [];
     const list = rows.length ? rows.map((item) => h('article', { class: 'mm-device' },
       h('div', { class: 'mm-line' }, h('strong', { class: 'mm-grow' }, item.title || item.type || '告警'),
-        h('span', { class: 'badge badge-warn' }, item.status || 'active')),
-      h('div', { class: 'cell-sub' }, [item.message || item.detail, item.at || item.created_at].filter(Boolean).join(' · ') || '服务端未提供详情')))
+        h('span', { class: `badge ${String(item.status).toLowerCase() === 'resolved' ? 'badge-ok' : 'badge-warn'}` },
+          String(item.status).toLowerCase() === 'resolved' ? '已恢复' : '进行中')),
+      h('div', { class: 'cell-sub' }, [item.message || item.detail, item.at || item.created_at ? beijingTime(item.at || item.created_at) : ''].filter(Boolean).join(' · ') || '服务端未提供详情')))
       : [h('div', { class: 'table-empty' }, '当前没有服务端告警')];
     pane.replaceChildren(h('div', { class: 'toolbar' }, h('strong', {}, '告警'), h('span', { class: 'toolbar-spacer' }),
       h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => loadPane() }, icon('refresh', 14), '刷新')), h('div', { class: 'mm-stack' }, list));
@@ -2191,9 +2224,9 @@ async function renderAdmin(root) {
     const rows = Array.isArray(data?.items) ? data.items : Array.isArray(data?.ledger) ? data.ledger : [];
     const body = rows.length
       ? rows.map((row) => h('tr', {},
-        h('td', {}, row.at || row.created_at || '—'), h('td', {}, row.user_ref || row.username || '—'),
-        h('td', {}, formatPoints(row.points ?? row.delta)), h('td', {}, row.reason || row.route || '—'),
-        h('td', {}, row.status || '未知')))
+        h('td', {}, beijingTime(row.at || row.created_at)), h('td', {}, row.user_ref || row.username || '—'),
+        h('td', {}, formatPoints(row.points ?? row.delta)), h('td', {}, displayLedgerText(row.reason || row.route)),
+        h('td', {}, displayLedgerText(row.status))))
       : h('tr', {}, h('td', { colspan: '5' }, h('div', { class: 'table-empty' }, '服务端暂无积分流水')));
     const table = h('table', { class: 'data-table' },
       h('thead', {}, h('tr', {}, ['时间', '用户', '变化', '来源', '状态'].map((title) => h('th', {}, title)))),
@@ -2982,12 +3015,12 @@ async function renderPoints(root) {
       if (!balance || typeof balance !== 'object' || !Array.isArray(ledger?.items)) throw new Error('服务端未返回完整积分回执');
       const items = ledger.items;
       const rows = items.length ? items.map((row) => h('tr', {},
-        h('td', { 'data-label': '时间' }, fullTime(row.at)),
+        h('td', { 'data-label': '时间' }, fullTime(row.at || row.created_at)),
         h('td', { 'data-label': '连接' }, row.connection_id || row.ledger_id || '—'),
-        h('td', { 'data-label': '方向' }, row.kind === 'credit' ? '入账' : row.kind === 'debit' ? '扣除' : row.kind || '异常'),
+        h('td', { 'data-label': '方向' }, displayLedgerText(row.kind, '异常')),
         h('td', { 'data-label': '积分' }, formatPoints(row.points)),
-        h('td', { 'data-label': '路线' }, row.route || '—'),
-        h('td', { 'data-label': '状态' }, row.status || '未知'),
+        h('td', { 'data-label': '路线' }, displayLedgerText(row.route)),
+        h('td', { 'data-label': '状态' }, displayLedgerText(row.status)),
       )) : [h('tr', {}, h('td', { colspan: '6' }, h('div', { class: 'table-empty' }, '暂无积分流水')))];
       const value = balance.balance_points == null ? '状态未知' : `${formatPoints(balance.balance_points)} 分`;
       body.replaceChildren(
