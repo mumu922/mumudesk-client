@@ -157,6 +157,7 @@ export async function createVideo({ canvas, video, send, paint, notice, fail } =
   let presented = 0;
   let waitingKey = true;
   let waitingSince = 0;
+  let stallCount = 0;
   let lastRefresh = -Infinity;
   const software = new Set();
 
@@ -170,7 +171,11 @@ export async function createVideo({ canvas, video, send, paint, notice, fail } =
     if (waitingSince && Date.now() - waitingSince > STALL_MS) {
       waitingSince = Date.now();
       waitingKey = true;
-      refresh();
+      stallCount += 1;
+      // Some decoders accept an access unit but never call output or error.
+      // With ACKs enabled the host then waits forever for video_received.
+      if (current && stallCount >= 2) recover(current, Error('解码器未产生画面'));
+      else refresh();
     }
   }, 500);
   const release = () => {
@@ -181,10 +186,12 @@ export async function createVideo({ canvas, video, send, paint, notice, fail } =
     current = null;
     waitingKey = true;
     waitingSince = 0;
+    stallCount = 0;
   };
   const render = (width, height, pts) => {
     if (closed || !width || !height) return;
     waitingSince = 0;
+    stallCount = 0;
     paint?.({ width, height, pts, codec: current, presented: ++presented, renderer: mse ? 'video' : 'canvas' });
     if (!closed) sendMisc(send, 'video_received');
   };

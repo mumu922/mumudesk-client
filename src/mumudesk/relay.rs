@@ -246,6 +246,16 @@ pub(crate) fn report(force: bool) -> String {
             status,
         }
     }
+    fn probe_endpoint(endpoint: &str) -> ProbeResult {
+        let endpoint = crate::check_port(endpoint, RELAY_PORT);
+        match endpoint.parse::<SocketAddr>() {
+            Ok(addr) => probe(&addr),
+            Err(_) => ProbeResult {
+                latency_ms: None,
+                status: "invalid-endpoint",
+            },
+        }
+    }
     let view = directory::load(force);
     let shared = Config::get_option("allow-mumudesk-shared-relay") == "Y";
     let proxy = Config::is_proxy();
@@ -264,16 +274,9 @@ pub(crate) fn report(force: bool) -> String {
                             })
                             .ok();
                     }
-                    let Ok(addr) = n.endpoint.parse::<SocketAddr>() else {
-                        return thread::Builder::new()
-                            .spawn_scoped(scope, move || ProbeResult {
-                                latency_ms: None,
-                                status: "invalid-endpoint",
-                            })
-                            .ok();
-                    };
+                    let endpoint = n.endpoint.clone();
                     thread::Builder::new()
-                        .spawn_scoped(scope, move || probe(&addr))
+                        .spawn_scoped(scope, move || probe_endpoint(&endpoint))
                         .ok()
                 })
                 .collect();
