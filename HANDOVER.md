@@ -1,6 +1,6 @@
 # 沐木远控交接
 
-更新于 2026-12-21 09:09 UTC。代码提交为 `d0a5e7fce`。版本 `1.1.2`，本机 Windows 包构建于 2026-12-21。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未发送真实邮件。
+更新于 2026-12-21 09:09 UTC。代码提交为 `3af7b9fce`。版本 `1.1.2`，本机 Windows 包构建于 2026-12-21。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未发送真实邮件。
 
 ## 验收口径
 
@@ -26,7 +26,7 @@
 
 | 项目 | 根因和下一步 |
 | --- | --- |
-| GitHub v1.1.2 Release | **未通过（公开发布范围）**。本机尚未取得 `v1.1.2` Release 资产公开回读，旧公开版本仍是 `v1.1.1`。需在最终提交和重新构建后用已授权发布凭据创建 Release，上传安装包、便携包和 `SHA256SUMS.txt`，再回读资产哈希。 |
+| GitHub v1.1.2 Release | **已真实通过（GitHub 公开 Release 资产范围）**。正式 Release 已发布，包含安装版、便携版和 `SHA256SUMS.txt`，资产状态为 uploaded，安装版与便携版 SHA-256 均为 `e9d44dfda00716356d8f8c8a258438b181dfab86760568a5d7b76a0d376f8aa2`。Windows 文件未签名。 | `https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.2` |
 | 生产 Web 首帧、键鼠、剪贴板 | **未通过（生产真实双端范围）**。生产 WSS 会话可到 ready，但尚无在线 Windows 被控端完整 `web_invitation` 配对后的首帧、键鼠和剪贴板同会话截图。仍需真实被控端邀请回执、signed identity 和第二张票据。 |
 | 贡献节点、心跳和积分结算 | **未通过（生产范围）**。生产 `GET /api/contributor/me` 仍为 `enabled=false,status=stopped`，不能冒充官方节点或虚构 endpoint、流量、积分。需要用户主动开启真实自有节点并取得 heartbeat 及 A/B/C usage/ledger 回执。 |
 | 中转手选、自动故障切换、热切换 | **未通过（真实双机范围）**。当前控制端目录测速和排序有专项测试，但 PunchHoleRequest 没有携带 relay node 字段，被控端首轮仍固定 QClaw。一次性 switch_code 失败后不能安全复用到下一节点，热切换是 Close + 新 io_loop 的有损重连，不是无缝迁移。需 Lux/hbbs 增加受签名 node_id/relay ticket 和切换握手。 |
@@ -51,6 +51,7 @@
 
 ## 明确未做
 
-没有把本机专项、隔离接口、WSS 101、同机回环或静态截图写成生产双端通过。没有发布未经公开回读的 Release，没有正式包声称已完成真机验收。
+没有把本机专项、隔离接口、WSS 101、同机回环或静态截图写成生产双端通过。已公开发布 v1.1.2 Release。正式包发布不代表生产双端验收完成，真机未通过项仍按下表保留。
+
 
 
