@@ -2637,6 +2637,14 @@ impl Connection<'_> {
         let is_remote = self.is_remote();
         if is_remote && !self.services_subed {
             self.services_subed = true;
+            log::info!(
+                "remote video subscription starting: conn={} display={} keyboard={} cursor={} audio={}",
+                self.inner.id(),
+                self.display_idx,
+                self.peer_keyboard_enabled(),
+                self.show_remote_cursor,
+                self.audio_enabled(),
+            );
             if let Some(s) = self.server.upgrade() {
                 let mut noperms = Vec::new();
                 if !self.peer_keyboard_enabled() && !self.show_remote_cursor {
@@ -2664,6 +2672,12 @@ impl Connection<'_> {
                 self.auto_disconnect_timer = Self::get_auto_disconenct_timer();
                 s.try_add_monitor_service(self.display_idx);
                 s.add_monitor_connection(self.inner.clone(), &noperms, self.display_idx);
+                log::info!(
+                    "remote video subscription ready: conn={} display={} monitor_service={}",
+                    self.inner.id(),
+                    self.display_idx,
+                    video_service::get_service_name(VideoSource::Monitor, self.display_idx),
+                );
             }
         }
     }

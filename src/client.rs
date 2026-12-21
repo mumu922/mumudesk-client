@@ -2833,6 +2833,14 @@ impl VideoHandler {
                 );
                 if res.as_ref().is_ok_and(|x| *x) {
                     self.fail_counter = 0;
+                    if self.first_frame {
+                        log::info!(
+                            "Video decoder first frame decoded display={} codec={:?} pixelbuffer={}",
+                            self._display,
+                            format,
+                            *pixelbuffer
+                        );
+                    }
                 } else {
                     if self.fail_counter < usize::MAX {
                         if self.first_frame && self.fail_counter < MAX_DECODE_FAIL_COUNTER {

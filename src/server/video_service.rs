@@ -802,6 +802,18 @@ fn run(vs: VideoService) -> ResultType<()> {
         .unwrap()
         .set_support_changing_quality(&sp.name(), encoder.support_changing_quality());
     log::info!("initial quality: {quality:?}");
+    let capture_width = c.width;
+    let capture_height = c.height;
+    log::info!(
+        "video encoder ready: source={:?} display={} codec={:?} hardware={} bitrate={} size={}x{}",
+        vs.source,
+        display_idx,
+        codec_format,
+        encoder.is_hardware(),
+        encoder.bitrate(),
+        capture_width,
+        capture_height
+    );
 
     if sp.is_option_true(OPTION_REFRESH) {
         sp.set_option_bool(OPTION_REFRESH, false);
@@ -826,10 +838,9 @@ fn run(vs: VideoService) -> ResultType<()> {
     let repeat_encode_max = 10;
     let mut encode_fail_counter = 0;
     let mut first_frame = true;
+    let mut capture_warmed_up = false;
     // Set once the encoder emits its first packet; until then it may legitimately return nothing.
     let mut encoder_warmed_up = false;
-    let capture_width = c.width;
-    let capture_height = c.height;
     let mut static_refresh = static_refresh::StaticRefresh::new(
         vs.source,
         codec_format,
@@ -841,6 +852,19 @@ fn run(vs: VideoService) -> ResultType<()> {
         capture_height,
     );
     let (mut second_instant, mut send_counter) = (Instant::now(), 0);
+    #[cfg(windows)]
+    let capture_backend = if c.is_gdi() { "gdi" } else { "dxgi" };
+    #[cfg(not(windows))]
+    let capture_backend = "native";
+    log::info!(
+        "video capture ready source={:?} display={display_idx} size={}x{} capturer={} codec={codec_format:?} hardware={} subscribers={}",
+        vs.source,
+        capture_width,
+        capture_height,
+        capture_backend,
+        encoder.is_hardware(),
+        sp.has_subscribes(),
+    );
 
     while sp.ok() {
         #[cfg(windows)]
@@ -947,6 +971,16 @@ fn run(vs: VideoService) -> ResultType<()> {
             Ok(frame) => {
                 repeat_encode_counter = 0;
                 if frame.valid() {
+                    if !capture_warmed_up {
+                        capture_warmed_up = true;
+                        log::info!(
+                            "video capture first frame: source={:?} display={} size={}x{}",
+                            vs.source,
+                            display_idx,
+                            capture_width,
+                            capture_height
+                        );
+                    }
                     let screenshot_key = (vs.source, display_idx);
                     let screenshot = SCREENSHOTS.lock().unwrap().remove(&screenshot_key);
                     if let Some(mut screenshot) = screenshot {
@@ -1527,12 +1561,23 @@ fn handle_one_frame(
     let mut send_conn_ids: HashSet<i32> = Default::default();
     let mut vpx_no_output = false;
     let first = *first_frame;
-    *first_frame = false;
     match encoder.encode_to_message(frame, ms) {
         Ok(mut vf) => {
             *encode_fail_counter = 0;
             *encoder_warmed_up = true;
+            // Keep the first-frame state through hardware warm-up packets that
+            // produce no output. Recovery must still know that no real frame
+            // has reached the subscriber yet.
+            *first_frame = false;
             vf.display = display as _;
+            if first {
+                log::info!(
+                    "video encoder first packet display={display} codec={:?} hardware={} subscribers={}",
+                    CodecFormat::from(&vf),
+                    encoder.is_hardware(),
+                    sp.has_subscribes(),
+                );
+            }
             let mut msg = Message::new();
             msg.set_video_frame(vf);
             recorder
@@ -1541,6 +1586,12 @@ fn handle_one_frame(
                 .as_mut()
                 .map(|r| r.write_message(&msg, width, height));
             send_conn_ids = sp.send_video_frame(msg);
+            if first {
+                log::info!(
+                    "video first packet dispatched display={display} connections={}",
+                    send_conn_ids.len()
+                );
+            }
         }
         Err(e) => {
             vpx_no_output = e.is::<scrap::VpxNoOutput>();

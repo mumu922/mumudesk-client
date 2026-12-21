@@ -1372,14 +1372,24 @@ impl<T: InvokeUiSession> Session<T> {
 
     #[cfg(all(windows, feature = "flutter"))]
     pub(crate) fn reconnect_after_relay_change(&self, force_relay: bool) -> bool {
-        {
+        // An automatic first-frame recovery explicitly asks for a relay even when
+        // the saved peer preference is direct.  The old guard compared the
+        // persisted `force-always-relay` option for both paths, so a normal direct
+        // session returned false and never got the retry.  Keep the preference
+        // consistency check for user initiated N/Y changes, while allowing the
+        // recovery path to force the next round through relay.
+        if !force_relay {
             let login = self.lc.read().unwrap();
             if login.conn_type != ConnType::DEFAULT_CONN || login.peer_info.is_none() {
                 return false;
             }
             let stored = login.load_config();
-            let expected = if force_relay { "Y" } else { "N" };
-            if stored.options.get("force-always-relay").map(String::as_str) != Some(expected) {
+            if stored.options.get("force-always-relay").map(String::as_str) != Some("N") {
+                return false;
+            }
+        } else {
+            let login = self.lc.read().unwrap();
+            if login.conn_type != ConnType::DEFAULT_CONN || login.peer_info.is_none() {
                 return false;
             }
         }

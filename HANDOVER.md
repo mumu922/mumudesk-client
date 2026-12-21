@@ -1,54 +1,45 @@
 # 沐木远控交接
 
-更新于 2026-12-21 19:29 UTC。代码提交 `509b5491a3def7956b92ca22f9f6ebf8784e7c60`，Release 构建提交 `71a387a813c022118c0fc57758928682923e8a1f`，代码版本 1.1.6。本文档为当前唯一结论，覆盖此前旧版本记录。状态只使用已真实通过、未通过、本机测不了，专项结果不等同真机双端验收。
+更新于 2026-12-22 04:37 UTC。当前代码版本 1.1.7。本文只记录本轮可复核结论，专项、本机构建和生产真机结果分开描述。
 
 ## 已真实通过
 
 | 项目 | 范围与证据 |
 | --- | --- |
-| WiX Windows MSI | 本机生成与管理员提取通过。未使用 IExpress/SED，MSI 提取退出码 0，共 121 个文件。证据 `Downloads/MuMuDesk-1.1.6-final-stage/MuMuDesk-1.1.6-windows-x86_64-install.msi` 与 `msiexec-final.log`。 |
-| MSI 文件内容 | 包含 `MuMuDesk.exe`、`librustdesk.dll`、`desktop_multi_window_plugin.dll`、`dylib_virtual_display.dll`、ViGEmBus、USB/IP、OpenSSH、`usbmmidd_v2/deviceinstaller64.exe`。证据 `Downloads/MuMuDesk-1.1.6-final-stage/extract-final/`。 |
-| MSI 路径安全 | MSI 二进制扫描未发现 `C:\Users\Administrator\Desktop\RustDesk`、`IExpress` 或 `package-stage` 字符串。 |
-| 便携包与校验 | 本机生成 `MuMuDesk-1.1.6-windows-x86_64-portable.exe` 和 `SHA256SUMS`。哈希为 MSI `90eac3f65d4f5044ea47ae03213c9f3ac9bc0fece8651a8fe02c14590c7abae8`，便携包 `355693631ac780b1fe877b84e16509e7eef4e13494e6d186d1d65c3aedf777ae`。 |
-| 更新器资产选择 | Rust 单元测试 2/2。安装版优先 MSI，兼容旧版 install.exe，便携版选择 portable.exe。代码 `src/mumudesk/update.rs`。 |
-| Web/后台显示专项 | 本机 Web 测试 50/50。北京时间、积分两位小数并清除 -0.00、路线/状态中文映射、告警状态中文化。代码 `web/frontend/js/app.js`、`web/frontend/css/mumu.css`。 |
-| 生产目录只读回读 | 生产 schema=2 revision=5/config_revision=5，恰有 A1、腾讯 QClaw、华为上海、E2，无阿里上海。仅属生产只读回读。 |
+| Web 首帧请求链路修复 | 代码范围。收到 `PeerInfo` 后主动发送 `switch_display` 与 `capture_displays`，修复首帧前被 `painted` 条件静默丢弃的问题。 |
+| 首帧超时保护 | 代码范围。Windows 直连首帧 8 秒无数据自动请求中转重试一次，第二次失败结束连接并显示明确原因。Web 授权后 30 秒无可绘制首帧最多重试一次，成功提示 2.4 秒自动消失。 |
+| 首帧诊断日志 | 代码范围。被控端记录视频订阅、采集器、首帧采集、编码器、首个编码包和发送连接数。主控记录收到首帧字节数、解码成功和绘制。日志可区分订阅、采集、编码、发送、接收和解码断点。 |
+| Web 组件回归 | 本机专项。`npm test --prefix web/remote` 52/52。不是生产双端验收。 |
+| Windows Release 构建 | 本机构建。Rust Release 与 Flutter Windows Release 成功，MSBuild 0 错误，Rust 保留既有 15 条 warning。 |
+| WiX MSI 清单 | 本机打包专项。未使用 IExpress/SED。管理员提取日志退出 0，提取目录 121 个文件，包含 MuMuDesk.exe、librustdesk.dll、desktop_multi_window_plugin.dll、dylib_virtual_display.dll、ViGEmBus、USB/IP、OpenSSH、USB/IP 虚拟显示文件和 SDL3。 |
+| MSI 路径安全 | 本机专项。MSI 二进制未发现打包机绝对路径、IExpress 或 `.sed` 字符串。 |
 
-## Release 交付
+## Release 资产
 
-- v1.1.6 正式 Release 已创建并回读资产列表，提交 `71a387a813c022118c0fc57758928682923e8a1f`。
-- Release 页面：[MuMuDesk v1.1.6](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.6)。
-- 安装包：[MSI](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.6/MuMuDesk-1.1.6-windows-x86_64-install.msi)，便携包：[portable](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.6/MuMuDesk-1.1.6-windows-x86_64-portable.exe)，校验：[SHA256SUMS](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.6/SHA256SUMS)。
+- 版本：`v1.1.7`
+- 本机资产目录：`C:\Users\Administrator\Downloads\MuMuDesk-1.1.7-stage`
+- 安装包：`MuMuDesk-1.1.7-windows-x86_64-install.msi`
+- 便携包：`MuMuDesk-1.1.7-windows-x86_64-portable.exe`
+- 校验清单：`SHA256SUMS.txt`
+- SHA-256：MSI `97779abd6bc29831a73e93eea0045727f9eaa3e2277cd7e9eab7f571b021bdfd`，便携包 `510888d94dfa31c72764dd984363ab6010fc32cd75202b4fffe1baea3170d61e`
+- GitHub Release 尚未创建。提交并推送后创建并回读资产链接。
 
 ## 未通过
 
 | 项目 | 根因和下一步 |
 | --- | --- |
-| 真机安装、覆盖升级、卸载、回滚 | 未通过。只完成 MSI 管理员提取，未在干净 Windows 上双击安装和覆盖升级。 |
-| 生产静态部署 | 未交付。本轮没有生产部署权限，生产 `app.js` 哈希与本地不同，未覆盖生产。 |
-| Web 首帧、键鼠、剪贴板 | 未通过。生产日志仍显示 ICE/DTLS 无候选和首帧超时，缺真实首帧、键鼠、剪贴板同会话截图。 |
-| 贡献节点与积分 | 未通过。没有可登记的自有公网 hbbr 数据面和真实消费者会话，不能伪造非零流量或积分。 |
-| 热切换、4661ms、自适应质量 | 未通过。缺第二台正常 Windows 和弱网实测数据。 |
-| UAC/安全桌面与被控浮条真机截图 | 未通过。代码已有画面恢复保护和小浮条，尚未取得弹窗可见、操作生效、画面恢复及收起/展开/拖动的真机截图。 |
+| 生产 Web 首帧、键鼠、剪贴板 | 未通过。既有真机日志只证明 TCP 直连、鉴权、权限和 PeerInfo 成功，未收到 VideoFrame。新包加入阶段日志，需用户部署/复测后按日志判断唯一断点并取得同会话截图。 |
+| 贡献节点与积分 | 未通过。没有可登记的自有公网 hbbr 数据面，不能伪造非零流量或积分。 |
+| 生产静态部署 | 未交付。本轮未修改生产服务器。 |
+| 真机安装、覆盖升级、卸载、回滚 | 未通过。完成 MSI 管理员提取，尚未在干净 Windows 真机完成完整安装生命周期。 |
+| 热切换、4661ms、自适应质量、手柄、文件落盘、权限撤销、无人值守 | 未通过。按约定由真机双端复测，当前没有证据。 |
 
 ## 本机测不了
 
-- 真实安装覆盖升级与失败回滚，需要用户提供的干净 Windows 真机。
-- Web 生产首帧和同会话键鼠/剪贴板，需要在线被控端与可控浏览器取证条件。
-- 贡献节点真实收益，需要可达自有 hbbr 和消费者 B 经 A 连接 C。
-- 手柄、文件落盘、权限撤销、无人值守、热切换和 4661ms，需要两台正常 Windows 的双端会话。
+- 生产 Web 首帧、键鼠、剪贴板同一会话截图，需要在线被控端和生产浏览器会话。
+- 贡献节点真实收益需要可达自有 hbbr 和消费者会话。
+- 真机安装覆盖升级、失败回滚、卸载和浮条/UAC截图需要用户的 Windows 真机。
 
-## 构建与回归范围
+## 回归范围
 
-- Cargo、Flutter、Runner 资源、便携 crate、workflow、更新器版本字段统一为 1.1.6。
-- Windows Release Rust 与 Flutter 构建完成，MSBuild 0 警告/0 错误。Rust 仍有既有 15/16 条 warning，未宣称清零。
-- Web 测试 50/50，更新器测试 2/2。
-- 未使用 GitHub Actions 做功能验收，未修改生产服务器或四台中转，未连接阿里上海。
-
-## 回归面
-
-本轮改变 `src/mumudesk/update.rs` 的更新资产选择和已验证安装入口，`web/frontend/js/app.js`/`mumu.css` 的后台显示格式，版本字段文件和 Windows workflow。Windows 核心连接、协议和生产中转配置未改。
-
-
-
-
+本轮修改了 `src/client/io_loop.rs`、`src/client.rs`、`src/server/connection.rs`、`src/server/video_service.rs`、`src/ui_session_interface.rs`、`web/remote/src/page.js` 和首帧恢复测试文件，以及版本字段和更新器资产选择。未修改生产服务器、四台中转目录或阿里上海配置，未使用 GitHub Actions 做功能验收。

@@ -5,6 +5,7 @@ import { createClipboard } from './clipboard.js';
 import { createFilePanel } from './file-panel.js';
 import { createWebGatewayConnect } from './gateway.js';
 import { decompress } from './zstd.js';
+import { firstFrameRecovery } from './first-frame-recovery.js';
 
 const states = {
   'requesting-ticket': '正在申请连接',
@@ -113,7 +114,10 @@ export function mountRemote(root) {
     tell(reason || defaultInfo);
   }
   function send(message) {
-    if (!active?.painted) return;
+    // Subscription and authentication messages must be sent after PeerInfo but
+    // before the first frame is painted.  Gating all sends on `painted` dropped
+    // the initial capture request and left the remote surface black forever.
+    if (!active?.session) return;
     try { active.session.send(message); }
     catch (error) { tell(error.message); }
   }
@@ -151,6 +155,23 @@ export function mountRemote(root) {
       display.value = String(peer.current_display);
       ctx.monitor = peer.displays[peer.current_display];
       if (!display.options.length) display.add(new Option('显示器'));
+      // Native clients request the initial monitor subscription immediately after
+      // PeerInfo.  The Web client previously only populated the selector, so the
+      // remote video service never started and the session stayed black forever.
+      if (!ctx.initialDisplayRequested) {
+        const index = Number.isInteger(peer.current_display) ? peer.current_display : 0;
+        ctx.initialDisplayRequested = true;
+        try {
+          // This runs before the first frame, so the normal input guard in
+          // send() must not suppress the capture subscription bootstrap.
+          ctx.session.send({ misc: { switch_display: { display: index } } });
+          ctx.session.send({ misc: { capture_displays: { set: [index] } } });
+          tell('已请求远端屏幕，等待首帧。');
+        } catch (error) {
+          ctx.initialDisplayRequested = false;
+          tell('无法启动远程画面采集：' + (error.message || '发送显示器订阅失败'));
+        }
+      }
       controls();
     }
     if (misc?.switch_display) {
@@ -204,6 +225,9 @@ export function mountRemote(root) {
     empty.hidden = true;
     status('connected', '已连接');
     tell('点击远程画面使用键鼠。');
+    setTimeout(() => {
+      if (active === ctx && byId('notice').textContent === '点击远程画面使用键鼠。') tell('');
+    }, 2400);
     controls();
     let last = performance.now();
     ctx.timer = setInterval(() => {
@@ -215,11 +239,11 @@ export function mountRemote(root) {
     }, 1000);
   }
 
-  async function connect() {
+  async function connect(firstFrameAttempt = 0) {
     const target = id.value.trim();
     if (!target || active || !ready) return;
     lastDevice = target;
-    const ctx = active = { id: target, frames: 0, bytes: 0, seq: 0, permissions: {} };
+    const ctx = active = { id: target, frames: 0, bytes: 0, seq: 0, permissions: {}, firstFrameAttempt };
     let secret = password.value;
     password.value = '';
     controls();
@@ -265,7 +289,20 @@ export function mountRemote(root) {
         if (active !== ctx) return;
         if (state === 'failed' || state === 'closed') return finish(detail || '连接已断开');
         if (state === 'authorized') {
-          ctx.deadline = setTimeout(() => fail('对方已授权，30 秒内未收到可绘制的首帧。'), 30000);
+          ctx.deadline = setTimeout(() => {
+            if (active !== ctx || ctx.painted) return;
+            const reason = '首帧超时：直连已建立但未收到视频数据';
+            if (firstFrameRecovery(ctx.firstFrameAttempt) === 'retry') {
+              const nextAttempt = ctx.firstFrameAttempt + 1;
+              finish(`${reason}，正在自动重新连接`);
+              tell(`${reason}，正在自动重试（${nextAttempt}/1）`);
+              setTimeout(() => {
+                if (!active && lastDevice === ctx.id) void connect(nextAttempt);
+              }, 0);
+            } else {
+              fail(`${reason}。已自动重试 1 次仍失败，请检查被控端采集/编码，并改用中转后重试。`);
+            }
+          }, 30000);
         }
         if (states[state] && !ctx.painted) {
           status('connecting', states[state], detail || '正在通过同源网关协商连接。');

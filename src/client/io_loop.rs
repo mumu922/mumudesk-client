@@ -25,6 +25,8 @@ const WEBRTC_SUSPECT_GRACE: Duration = Duration::from_secs(3);
 // KCP gets no such hint, only how long since a packet arrived; its endpoint pings an idle peer
 // about every 2s, so this is several missed pings, and matches the 8s WebRTC arrives at.
 const KCP_PEER_SILENCE_LIMIT: Duration = Duration::from_secs(8);
+#[cfg(windows)]
+const FIRST_VIDEO_FRAME_TIMEOUT: Duration = Duration::from_secs(8);
 #[cfg(feature = "unix-file-copy-paste")]
 use crate::{clipboard::try_empty_clipboard_files, clipboard_file::unix_file_clip};
 use base::{
@@ -110,6 +112,8 @@ pub struct Remote<T: InvokeUiSession> {
     #[cfg(windows)]
     last_video_frame_at: Instant,
     #[cfg(windows)]
+    first_frame_retry_requested: bool,
+    #[cfg(windows)]
     uac_input_was_enabled: Option<bool>,
     #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
     client_conn_id: i32, // used for file clipboard
@@ -173,6 +177,8 @@ impl<T: InvokeUiSession> Remote<T> {
             first_frame: false,
             #[cfg(windows)]
             last_video_frame_at: Instant::now(),
+            #[cfg(windows)]
+            first_frame_retry_requested: false,
             #[cfg(windows)]
             uac_input_was_enabled: None,
             #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
@@ -410,6 +416,43 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         _ = status_timer.tick() => {
+                            #[cfg(windows)]
+                            if self.is_connected
+                                && !self.first_frame
+                                && self.last_video_frame_at.elapsed() >= FIRST_VIDEO_FRAME_TIMEOUT
+                            {
+                                if round <= 1 && !self.first_frame_retry_requested {
+                                    self.first_frame_retry_requested = true;
+                                    log::warn!(
+                                        "No first video frame after {:?}; retrying through relay",
+                                        FIRST_VIDEO_FRAME_TIMEOUT
+                                    );
+                                    self.handler.msgbox(
+                                        "restarting-show",
+                                        "画面无数据",
+                                        "直连已建立但首帧未到，正在切换中转重试。",
+                                        "",
+                                    );
+                                    #[cfg(all(windows, feature = "flutter"))]
+                                    let reconnected = self.handler.reconnect_after_relay_change(true);
+                                    #[cfg(all(windows, not(feature = "flutter")))]
+                                    let reconnected = {
+                                        self.handler.reconnect(true);
+                                        true
+                                    };
+                                    if reconnected {
+                                        break;
+                                    }
+                                } else {
+                                    log::error!(
+                                        "No first video frame after relay retry; ending connection"
+                                    );
+                                    self.handler.on_error(
+                                        "首帧超时：采集或编码端没有发送画面，已停止等待。",
+                                    );
+                                    break;
+                                }
+                            }
                             if self.handler.is_restarting_remote_device()
                                 && last_recv_time.elapsed() >= RESTART_REMOTE_DEVICE_NO_DATA_TIMEOUT
                             {
@@ -1965,7 +2008,12 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                     if !self.first_frame {
                         self.first_frame = true;
-                        log::info!("Received first video frame");
+                        log::info!(
+                            "Received first video frame bytes={} display={} codec={:?}",
+                            data.len(),
+                            vf.display,
+                            CodecFormat::from(&vf)
+                        );
                         self.handler.close_success();
                         self.handler.adapt_size();
                         self.send_toggle_virtual_display_msg(peer).await;
@@ -2037,6 +2085,23 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         self.handler.handle_peer_info(pi);
+                        // The native UI normally sends this after it renders the
+                        // display selector.  Keep the protocol path self-starting
+                        // as well so a delayed or headless UI cannot leave the
+                        // authorized session connected with no video service.
+                        if self.handler.is_default() {
+                            let display = self
+                                .handler
+                                .lc
+                                .read()
+                                .unwrap()
+                                .peer_info
+                                .as_ref()
+                                .map(|info| info.current_display)
+                                .unwrap_or(0);
+                            log::info!("Requesting initial remote display subscription: {display}");
+                            self.handler.capture_displays(vec![], vec![], vec![display]);
+                        }
                         #[cfg(all(windows, feature = "flutter"))]
                         {
                             let higher_cap = self.handler.lc.write().unwrap().negotiated_fps_update();
@@ -2107,6 +2172,10 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         self.is_connected = true;
+                        #[cfg(windows)]
+                        {
+                            self.last_video_frame_at = Instant::now();
+                        }
                     }
                     _ => {}
                 },
@@ -3418,7 +3487,11 @@ impl<T: InvokeUiSession> Remote<T> {
                   data: &mut scrap::ImageRgb,
                   _texture: *mut c_void,
                   pixelbuffer: bool| {
-                *frame_count.write().unwrap() += 1;
+                let mut count = frame_count.write().unwrap();
+                if *count == 0 {
+                    log::info!("Video frame rendered display={display} pixelbuffer={pixelbuffer}");
+                }
+                *count += 1;
                 if pixelbuffer {
                     handler.on_rgba(display, data);
                 } else {
