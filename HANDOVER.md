@@ -1,6 +1,6 @@
 # 沐木远控交接
 
-更新于 2026-12-21 09:37 UTC。代码提交为 `88801b8a6`。版本 `1.1.2`，本机 Windows 包构建于 2026-12-21。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未发送真实邮件。
+更新于 2026-12-21 11:14 UTC。代码提交为待提交的中转探测修复。版本 `1.1.2`，本机 Windows 包构建于 2026-12-21。录像跳过，HDR 仅预览。未复测会话 652，未使用 GitHub Actions 做功能验收，未连接阿里上海，未发送真实邮件。
 
 ## 验收口径
 
@@ -21,13 +21,15 @@
 | Web 组件 | **已真实通过（本机 JavaScript 组件范围）**。剪贴板、文件、键鼠、WebRTC/WSS、身份链、H.264、重试和 zstd 测试通过。 | `Downloads/MuMuDesk-20261220-local/web-session-natural-exit-20261221.txt`，48 passed |
 | QoS 防重复限速 | **已真实通过（本机 Rust 专项范围）**。relay cap 以首个未限速编码码率为基准，避免每个 tick 重复压低。 | `src/server/video_qos.rs`，`signed_relay_bandwidth_cap_reduces_encoder_ratio` 1 passed |
 | 生产静态前端与目录 | **已真实通过（A1 备份后部署与公开回读范围）**。已将仓库静态树部署到 A1，部署前备份为 `/opt/mumudesk-backups/console-before-v112-20261221-093448.tgz`。现场 `/remote/src/session.js` SHA-256 为 `4d5f553aa8b07601c3cf301bd59a40ee720b3561ecc2f92cb1c41845a241ac1b`。首页与 `/remote/` 返回 200，签名目录 schema=2 revision=5 且恰有四台节点。 | `Downloads/MuMuDesk-20261220-local/delivery-v112/production-readback.txt` |
+| 中转目录探测策略 | **已真实通过（源码专项范围）**。探测超时、拒绝、错误和未测节点保留为连接兜底候选，界面明确“不代表节点离线”。E2 服务端未修改。 | `src/mumudesk/relay.rs`、`flutter/lib/desktop/mumudesk/mumudesk_directory_card.dart`，专项测试 3/3 |
+| A1 生产回读 | **已真实通过（Tailscale 只读/端口回读范围）**。A1、QClaw、华为上海、E2 目录正好四台，无阿里节点。A1 API、控制台和 `/remote/` HTTP 200。 | A1 Tailscale 回读，目录 revision=5 |
 
 ## 未通过
 
 | 项目 | 根因和下一步 |
 | --- | --- |
 | GitHub v1.1.2 Release | **已真实通过（GitHub 公开 Release 资产范围）**。正式 Release 已发布，包含安装版、便携版和 `SHA256SUMS.txt`，资产状态为 uploaded，安装版与便携版 SHA-256 均为 `e9d44dfda00716356d8f8c8a258438b181dfab86760568a5d7b76a0d376f8aa2`。Windows 文件未签名。 | `https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.2` |
-| 生产 Web 首帧、键鼠、剪贴板 | **未通过（生产真实双端范围）**。生产 WSS 会话可到 ready，但尚无在线 Windows 被控端完整 `web_invitation` 配对后的首帧、键鼠和剪贴板同会话截图。仍需真实被控端邀请回执、signed identity 和第二张票据。 |
+| 生产 Web 首帧、键鼠、剪贴板 | **未通过（生产真实双端范围）**。WSS 已真实到 ready，当前浏览器已停在被控端普通授权，尚无首帧、键鼠和剪贴板同会话截图。此前签名失败根因已定位为 A1 hbbs `mumu922` 记录被旧 RustDesk 实例的 `f9b9…064c` 公钥持续覆盖，当前 MuMuDesk 配置为 `8624…2380`。已做备份 `/opt/mumudesk-backups/hbbs-db-before-web-key-repair-20261221-185629.sqlite3`，但旧实例仍在注册，不能把临时映射写成通过。下一步是停止旧实例或让 Lux 清理重复注册后，再点普通接受抓证据。 |
 | 贡献节点、心跳和积分结算 | **未通过（生产范围）**。生产 `GET /api/contributor/me` 仍为 `enabled=false,status=stopped`，不能冒充官方节点或虚构 endpoint、流量、积分。需要用户主动开启真实自有节点并取得 heartbeat 及 A/B/C usage/ledger 回执。 |
 | 中转手选、自动故障切换、热切换 | **未通过（真实双机范围）**。当前控制端目录测速和排序有专项测试，但 PunchHoleRequest 没有携带 relay node 字段，被控端首轮仍固定 QClaw。一次性 switch_code 失败后不能安全复用到下一节点，热切换是 Close + 新 io_loop 的有损重连，不是无缝迁移。需 Lux/hbbs 增加受签名 node_id/relay ticket 和切换握手。 |
 | 4661ms 高延迟 | **未通过（真实复现范围）**。本机未复现 4661ms，QoS 防重复限速已修但没有两台正常电脑经中转的实测延迟/FPS/带宽证据。 |
@@ -40,7 +42,7 @@
 | 异网打洞和真实中转 | 缺第二条真实网络及两台正常 Windows。 |
 | 生产 Web 端到端 | 缺在线被控端邀请回执、真实首帧截图和同会话操作证据。 |
 | 贡献节点收益 | 缺用户主动开启的自有 endpoint/public_key、受管 hbbr 数据面和 A/B/C 同时在线。 |
-| QClaw、华为上海、E2 运行状态 | 本机只拥有 A1 Tailscale 只读凭据，另外三台 SSH 凭据不可用，未声称已核对。 |
+| QClaw、华为上海、E2 运行状态 | A1 目录和从 A1 的端口回读均显示四节点在目录中。三台独立主机的服务进程未改动，QClaw/华为 SSH 密钥不可用，不能把独立服务状态写成已登录验证。 |
 
 ## 给 Lux 的部署事项
 

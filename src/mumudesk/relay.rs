@@ -106,10 +106,13 @@ pub(crate) async fn approved(endpoint: &str) -> bool {
 }
 
 fn rank(mut tests: Vec<(Node, Option<Duration>)>) -> Vec<String> {
+    use std::collections::HashSet;
+
     let fastest = tests.iter().filter_map(|(_, time)| *time).min();
-    if fastest.is_some() {
-        tests.retain(|(_, time)| time.is_some());
-    }
+    // Keep nodes whose probe timed out or was refused as fallback candidates.
+    // A probe runs from this client and can fail because of its local route,
+    // proxy, or firewall even while the relay is serving other clients.  The
+    // connection attempt remains the authority for availability.
     tests.sort_by_key(|(n, time)| {
         let near = time
             .zip(fastest)
@@ -122,10 +125,20 @@ fn rank(mut tests: Vec<(Node, Option<Duration>)>) -> Vec<String> {
             n.kind != "official",
         )
     });
-    tests.into_iter().map(|(n, _)| n.endpoint).collect()
+    // A signed directory can temporarily contain the same endpoint under
+    // more than one node record. Keep the best result after sorting, while
+    // retaining one failed probe as a fallback when no successful record
+    // exists for that endpoint.
+    let mut seen = HashSet::new();
+    tests
+        .into_iter()
+        .filter_map(|(n, _)| seen.insert(n.endpoint.clone()).then_some(n.endpoint))
+        .collect()
 }
 
 pub(crate) async fn ranked() -> Vec<String> {
+    use std::collections::HashSet;
+
     let shared = Config::get_option("allow-mumudesk-shared-relay") == "Y";
     let view = directory().await;
     let mut nodes: Vec<_> = view
@@ -135,7 +148,9 @@ pub(crate) async fn ranked() -> Vec<String> {
         .filter(|n| allowed(n, shared))
         .collect();
     nodes.sort_by_key(|n| (n.kind != "official", std::cmp::Reverse(n.weight)));
+    let candidates = nodes.clone();
     let mut tests = Vec::new();
+    let mut tested_endpoints = HashSet::new();
     let mut pending = stream::iter(nodes)
         .map(|node| async move {
             let started = Instant::now();
@@ -149,7 +164,16 @@ pub(crate) async fn ranked() -> Vec<String> {
     let deadline = tokio::time::Instant::now() + Duration::from_millis(1200);
     while let Ok(Some(result)) = tokio::time::timeout_at(deadline, pending.next()).await {
         if allowed(&result.0, shared) {
+            tested_endpoints.insert(result.0.endpoint.clone());
             tests.push(result);
+        }
+    }
+    // The aggregate deadline bounds route selection. A slow local path must
+    // not erase a signed node from the fallback list just because its probe
+    // did not finish before that deadline.
+    for node in candidates {
+        if !tested_endpoints.contains(&node.endpoint) && allowed(&node, shared) {
+            tests.push((node, None));
         }
     }
     if view.expires.is_some_and(|t| directory::now() >= t) {
@@ -185,6 +209,43 @@ pub(crate) async fn inbound(requested: String, initiate: bool) -> hbb_common::Re
 pub(crate) fn report(force: bool) -> String {
     use serde_json::json;
     use std::{net::TcpStream, thread};
+    #[derive(Clone, Copy)]
+    struct ProbeResult {
+        latency_ms: Option<u64>,
+        status: &'static str,
+    }
+    fn probe(addr: &SocketAddr) -> ProbeResult {
+        const ATTEMPTS: usize = 2;
+        const ATTEMPT_TIMEOUT: Duration = Duration::from_millis(600);
+        let since = Instant::now();
+        let mut status = "timeout";
+        for _ in 0..ATTEMPTS {
+            match TcpStream::connect_timeout(addr, ATTEMPT_TIMEOUT) {
+                Ok(_) => {
+                    return ProbeResult {
+                        latency_ms: Some(since.elapsed().as_millis().max(1) as u64),
+                        status: "reachable",
+                    };
+                }
+                Err(error) => {
+                    status = match error.kind() {
+                        std::io::ErrorKind::TimedOut => "timeout",
+                        std::io::ErrorKind::ConnectionRefused => "refused",
+                        _ => "error",
+                    };
+                    // A refused port is a deterministic result. Retrying it
+                    // only delays selection of another relay.
+                    if status == "refused" {
+                        break;
+                    }
+                }
+            }
+        }
+        ProbeResult {
+            latency_ms: None,
+            status,
+        }
+    }
     let view = directory::load(force);
     let shared = Config::get_option("allow-mumudesk-shared-relay") == "Y";
     let proxy = Config::is_proxy();
@@ -196,26 +257,39 @@ pub(crate) fn report(force: bool) -> String {
                 .iter()
                 .map(|n| {
                     if proxy || !allowed(n, shared) || start.elapsed() >= Duration::from_secs(6) {
-                        return None;
+                        return thread::Builder::new()
+                            .spawn_scoped(scope, move || ProbeResult {
+                                latency_ms: None,
+                                status: "not-tested",
+                            })
+                            .ok();
                     }
-                    let addr = n.endpoint.parse::<SocketAddr>().ok()?;
+                    let Ok(addr) = n.endpoint.parse::<SocketAddr>() else {
+                        return thread::Builder::new()
+                            .spawn_scoped(scope, move || ProbeResult {
+                                latency_ms: None,
+                                status: "invalid-endpoint",
+                            })
+                            .ok();
+                    };
                     thread::Builder::new()
-                        .spawn_scoped(scope, move || {
-                            let since = Instant::now();
-                            TcpStream::connect_timeout(&addr, Duration::from_millis(1100))
-                                .ok()
-                                .map(|_| since.elapsed().as_millis().max(1) as u64)
-                        })
+                        .spawn_scoped(scope, move || probe(&addr))
                         .ok()
                 })
                 .collect();
             for (n, worker) in chunk.iter().zip(workers) {
-                let result = worker.and_then(|job| job.join().ok());
+                let result = worker
+                    .and_then(|job| job.join().ok())
+                    .unwrap_or(ProbeResult {
+                        latency_ms: None,
+                        status: "not-tested",
+                    });
                 rows.push(json!({
                     "id": n.id, "kind": n.kind, "name": n.name, "endpoint": n.endpoint,
                     "region": n.region, "carrier": n.carrier, "bandwidth_mbps": n.bandwidth_mbps,
-                    "weight": n.weight, "online_until": n.online_until, "measured": result.is_some(),
-                    "latency_ms": result.flatten(), "measured_at": directory::now(),
+                    "weight": n.weight, "online_until": n.online_until,
+                    "measured": result.latency_ms.is_some(), "latency_ms": result.latency_ms,
+                    "probe_status": result.status, "measured_at": directory::now(),
                 }));
             }
         });
@@ -251,5 +325,30 @@ mod tests {
         ] {
             assert!(!valid_address(address, false));
         }
+    }
+
+    #[test]
+    fn relay_rank_keeps_unprobed_nodes_as_fallbacks() {
+        let node = |id: &str, endpoint: &str, weight| Node {
+            id: id.into(),
+            kind: "official".into(),
+            name: id.into(),
+            endpoint: endpoint.into(),
+            public_key: String::new(),
+            region: String::new(),
+            carrier: String::new(),
+            bandwidth_mbps: 1,
+            shared: false,
+            online_until: None,
+            weight,
+        };
+        let ranked = rank(vec![
+            (
+                node("online", "1.1.1.1:21117", 100),
+                Some(Duration::from_millis(14)),
+            ),
+            (node("unprobed", "1.1.1.2:21117", 100), None),
+        ]);
+        assert_eq!(ranked, vec!["1.1.1.1:21117", "1.1.1.2:21117"]);
     }
 }

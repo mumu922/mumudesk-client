@@ -147,14 +147,22 @@ class _MuMuDirectoryCardState extends State<MuMuDirectoryCard> {
     final contributor = node['kind'] == 'contributor';
     final expired = contributor && (node['online_until'] as int? ?? 0) <= now;
     final latency = node['latency_ms'] as int?;
+    final probeStatus = node['probe_status']?.toString();
     final status = expired
         ? '心跳过期'
         : contributor && !shared
             ? '未启用'
             : node['measured'] != true
-                ? '未测'
+                ? switch (probeStatus) {
+                    'timeout' => '探测超时（不代表节点离线）',
+                    'refused' => '端口拒绝（不代表节点离线）',
+                    'error' => '路径探测失败（不代表节点离线）',
+                    'invalid-endpoint' => '地址无效',
+                    'not-tested' => '未测',
+                    _ => '未确认',
+                  }
                 : latency == null
-                    ? '不可达'
+                    ? '未确认'
                     : '$latency ms';
     final detail = [
       node['endpoint'],
