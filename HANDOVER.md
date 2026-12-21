@@ -15,6 +15,7 @@
 | 中转探测修复 | **已真实通过（源码专项范围）**。探测始终补齐端口、保留超时或拒绝节点作为连接兜底、去重同 endpoint，并把失败显示为“探测失败，不代表节点离线”。E2 服务端未修改。 | `src/mumudesk/relay.rs`、`flutter/lib/desktop/mumudesk/mumudesk_directory_card.dart`，`mumudesk::relay::tests` 2/2 |
 | Web 视频停滞恢复 | **已真实通过（本机 Web 组件范围）**。连续无解码输出会请求关键帧，持续停滞时重建解码器并清理计时。 | `web/remote/src/video.js`，Web 测试 48/48 |
 | 贡献开关与心跳 | **已真实通过（生产 API 状态和心跳回执范围）**。使用已有登录账号、现有服务端 endpoint 与 public_key 和本机真实 `active_count=0`，PUT 后服务端返回 `enabled=true,status=starting`，随后 heartbeat 返回 `enabled=true,status=online`、`online_until`、`last_heartbeat_at`，没有伪造流量。 | 生产 `PUT /api/contributor/me`、`POST /api/contributor/heartbeat` 回执，2026-12-21 |
+| 设备版本上报 | **已真实通过（生产控制台设备字段范围）**。生产 /api/console/devices 回读 mumu922 的版本为 1.1.2，在线字段为 true。 | 生产 /api/console/devices 回执，2026-12-21 |
 
 ## 未通过
 
@@ -48,4 +49,5 @@
 ## 明确未做
 
 没有把本机专项、Tailscale TCP 探测、WSS 101、服务端 `online` 状态、同机回环或静态截图写成生产双端通过。正式包和 Release 未因本轮代码变更而更新。
+
 
