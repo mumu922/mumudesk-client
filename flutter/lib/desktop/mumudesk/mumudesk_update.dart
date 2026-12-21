@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Process;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -62,7 +61,7 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
           'available' =>
             '发现 ${reply['version']}，下载大小 ${_size(reply['size'])}。',
           'ready' => '${reply['version']} 的 SHA-256 已核对。' +
-              (reply['installed'] == true ? '安装前请结束所有连接。' : '请退出旧版，再打开新版便携文件。'),
+              (reply['installed'] == true ? '安装前请结束所有连接。' : '将自动替换便携版并重启，配置与地址簿会保留。'),
           'launched' => '已交给 Windows 安装。请确认系统提示，重启后核对版本。',
           _ => '未收到有效的更新信息',
         };
@@ -157,14 +156,8 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
                   child: const Text('安装并重启')),
             if (ready && _result['installed'] != true)
               FilledButton(
-                  onPressed: _busy ? null : () async {
-                    try {
-                      await Process.start('explorer.exe', ['/select,', _result['path'] as String]);
-                    } catch (_) {
-                      showToast('无法打开目录，请复制文件路径');
-                    }
-                  },
-                  child: const Text('定位新版便携文件')),
+                  onPressed: _busy ? null : () => _run('apply'),
+                  child: const Text('更新并重启')),
             if (ready)
               TextButton(
                   onPressed: () async {

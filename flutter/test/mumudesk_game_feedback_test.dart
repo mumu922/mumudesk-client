@@ -39,4 +39,11 @@ void main() {
     expect(legacy.background, isNull);
     expect(legacy.description, contains('不提供回执'));
   });
+
+  test('closed sessions use an explicit unavailable game reply', () {
+    final unavailable =
+        MuMuGameFeedback.parse('{"status":"unavailable"}');
+    expect(unavailable.hasSettings, isFalse);
+    expect(unavailable.description, contains('无法应用'));
+  });
 }

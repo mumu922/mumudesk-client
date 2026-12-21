@@ -192,7 +192,10 @@ test('only authorized encrypted WSS is opened once and only successful binary wr
   assert.ok(h.requests.slice(3).every(r => r.keepalive && r.mode === 'same-origin'));
   const { observed_at, ...payload } = h.requests[3].body;
   assert.ok(Number.isInteger(observed_at));
-  assert.deepEqual(payload, { role: 'consumer', seq: 1, tx_bytes: 2, rx_bytes: 3, route: 'relay' });
+  assert.deepEqual(payload, {
+    role: 'consumer', seq: 1, tx_bytes: 2, rx_bytes: 3,
+    route: 'official', node_id: 'example-node',
+  });
   assert.match(h.notices.at(-1), /对账异常/);
 });
 
@@ -291,9 +294,11 @@ test('bad gateway endpoints and missing relay tickets are rejected before the so
   assert.equal(h.requests.at(-1).method, 'DELETE');
   for (const relay of [{ relay_url: '/ws?ticket=secret' }, { relay_ticket: '' }]) {
     const blocked = gateway({ direct: false, relay });
-    await blocked.start(new WebRemoteSession(blocked.options));
+    const blockedSession = new WebRemoteSession(blocked.options);
+    await blocked.start(blockedSession);
     assert.equal(blocked.sockets.length, 1);
     assert.ok(!blocked.sockets[0].sent.some(f => f.type === 'relay_required'));
+    await blockedSession.close();
   }
 });
 

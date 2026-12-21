@@ -229,13 +229,14 @@ fn is_windows_7() -> bool {
     false
 }
 
-fn execute(path: PathBuf, args: Vec<String>, _ui: bool) {
+fn execute(path: PathBuf, args: Vec<String>, _ui: bool) -> Result<(), String> {
     println!("executing {}", path.display());
     // setup env
     let exe = std::env::current_exe().unwrap_or_default();
     let exe_name = exe.file_name().unwrap_or_default();
     // run executable
-    let mut cmd = Command::new(path);
+    let display_path = path.display().to_string();
+    let mut cmd = Command::new(&path);
     cmd.args(args);
     #[cfg(windows)]
     {
@@ -259,19 +260,17 @@ fn execute(path: PathBuf, args: Vec<String>, _ui: bool) {
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
     }
-    let _child = cmd.spawn();
+    let child = cmd
+        .spawn()
+        .map_err(|error| format!("failed to start {display_path}: {error}"))?;
 
     #[cfg(windows)]
     if _ui {
-        match _child {
-            Ok(child) => unsafe {
-                winapi::um::winuser::AllowSetForegroundWindow(child.id() as u32);
-            },
-            Err(e) => {
-                eprintln!("{:?}", e);
-            }
+        unsafe {
+            winapi::um::winuser::AllowSetForegroundWindow(child.id() as u32);
         }
     }
+    Ok(())
 }
 
 fn main() -> Result<(), String> {
@@ -313,7 +312,7 @@ fn main() -> Result<(), String> {
         } else if quick_support {
             args = vec!["--quick_support".to_owned()];
         }
-        execute(exe, args, ui);
+        execute(exe, args, ui)?;
     }
     Ok(())
 }
@@ -385,6 +384,20 @@ mod win {
 #[cfg(test)]
 mod meta_tests {
     use super::*;
+
+    #[test]
+    fn execute_propagates_child_start_failure() {
+        let path = std::env::temp_dir().join(format!(
+            "mumudesk-portable-missing-{}-{}.exe",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock before unix epoch")
+                .as_nanos()
+        ));
+        let error = execute(path, Vec::new(), false).expect_err("missing child must fail");
+        assert!(error.contains("failed to start"));
+    }
 
     #[test]
     fn resolve_within_rejects_paths_that_escape() {

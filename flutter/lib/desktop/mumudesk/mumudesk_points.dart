@@ -78,9 +78,9 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
       final productsResponse = await http
           .get(server.resolve('/api/points/products'), headers: _headers);
       final products = _body(productsResponse);
-      if (productsResponse.statusCode != 200 || products == null) {
-        throw FormatException(products?['error']?.toString() ?? '兑换商品读取失败');
-      }
+      // Products are optional for accounts with no redeemable offers. A
+      // missing products endpoint must not hide a valid balance and ledger.
+      final productsError = productsResponse.statusCode != 200 || products == null;
       if (!mounted) return;
       setState(() {
         final balanceValue = _first(balance,
@@ -89,7 +89,9 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
             _first(balance, const ['reserved_points', 'reserved']);
         final ledgerValue =
             _first(ledger, const ['items', 'entries', 'ledger']);
-        final productsValue = _first(products, const ['items', 'products']);
+        final productsValue = productsError
+            ? const <dynamic>[]
+            : _first(products!, const ['items', 'products', 'data']);
         _balance = balanceValue is num ? balanceValue.toInt() : null;
         _reserved = reservedValue is num ? reservedValue.toInt() : null;
         _ledger = (ledgerValue is List)

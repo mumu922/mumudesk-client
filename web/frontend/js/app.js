@@ -1210,6 +1210,30 @@ function parseAbResponse(resp) {
   return { tags: [], peers, tag_colors: '{}' };
 }
 
+// Production and older console deployments use different envelopes for the
+// account device list. Normalize them here so an otherwise valid response
+// never renders as an empty cloud address book.
+function parseAccountDevicesResponse(resp) {
+  const rows = Array.isArray(resp) ? resp
+    : Array.isArray(resp?.devices) ? resp.devices
+      : Array.isArray(resp?.items) ? resp.items
+        : Array.isArray(resp?.data?.devices) ? resp.data.devices
+          : Array.isArray(resp?.account_devices) ? resp.account_devices : null;
+  if (!rows) return null;
+  const devices = new Map();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const id = String(row.id ?? row.device_id ?? row.peer_id ?? '').trim();
+    if (!/^[A-Za-z0-9_-]{3,64}$/.test(id) || devices.has(id)) continue;
+    devices.set(id, {
+      id,
+      alias: String(row.hostname ?? row.name ?? row.alias ?? row.display_name ?? '').trim(),
+      online: row.online === true,
+    });
+  }
+  return [...devices.values()];
+}
+
 function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -1504,15 +1528,7 @@ async function renderAddressBook(root) {
       if (!currentAccount()) return;
       ab = parseAbResponse(data);
       accountDevices = null;
-      if (Array.isArray(owned?.devices)) {
-        const devices = new Map();
-        for (const device of owned.devices) {
-          const id = String(device?.id ?? '').trim();
-          if (!/^[A-Za-z0-9_-]{3,64}$/.test(id) || devices.has(id)) continue;
-          devices.set(id, { id, alias: String(device.hostname || device.name || '').trim() });
-        }
-        accountDevices = [...devices.values()];
-      }
+      accountDevices = parseAccountDevicesResponse(owned);
       bookTag = etag;
       await loadGroups();
       if (!currentAccount()) return;
@@ -2928,9 +2944,13 @@ async function renderPoints(root) {
         ? { ...rawLedger, items: rawLedger.items ?? rawLedger.ledger ?? rawLedger.entries,
             observed_at: rawLedger.observed_at ?? rawLedger.at }
         : rawLedger;
+      if (ledger && !Array.isArray(ledger.items) && Array.isArray(ledger.data)) {
+        ledger.items = ledger.data;
+      }
       const products = rawProducts && typeof rawProducts === 'object'
         ? (Array.isArray(rawProducts.products) ? rawProducts.products :
-          Array.isArray(rawProducts.items) ? rawProducts.items : [])
+          Array.isArray(rawProducts.items) ? rawProducts.items :
+            Array.isArray(rawProducts.data) ? rawProducts.data : [])
         : [];
       if (!balance || typeof balance !== 'object' || !Array.isArray(ledger?.items)) throw new Error('服务端未返回完整积分回执');
       const items = ledger.items;

@@ -5978,6 +5978,12 @@ impl Connection<'_> {
             }
         }
         self.tx_to_cm.send(data).ok();
+        // Remove the authorized-session marker as soon as the connection has
+        // entered its closed state. The outer connection loop may wait for a
+        // peer-close grace period before dropping `Connection`, while the tray
+        // and host-status IPC must stop reporting an active controlled session
+        // immediately after the close notification.
+        self.authed_conn_id.take();
         self.port_forward_socket.take();
         if let Some(mut mux) = self.port_forward_mux.take() {
             mux.close_all();

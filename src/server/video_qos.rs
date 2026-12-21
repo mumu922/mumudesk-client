@@ -355,6 +355,11 @@ pub struct VideoQoS {
     users: HashMap<i32, UserData>,
     displays: HashMap<String, DisplayData>,
     bitrate_store: u32,
+    // The first encoder bitrate is the uncapped reference for this stream. The
+    // encoder reports its already-capped bitrate after a quality update, so
+    // using the latest value here would compound the relay cap on every tick.
+    base_bitrate_store: u32,
+    base_ratio_store: f32,
     adjust_ratio_instant: Instant,
     abr_config: bool,
     /// The most restrictive signed-directory relay cap among active viewers.
@@ -372,6 +377,8 @@ impl Default for VideoQoS {
             users: Default::default(),
             displays: Default::default(),
             bitrate_store: 0,
+            base_bitrate_store: 0,
+            base_ratio_store: BR_BALANCED,
             adjust_ratio_instant: Instant::now(),
             abr_config: true,
             relay_bandwidth_mbps: None,
@@ -422,6 +429,10 @@ impl VideoQoS {
     // Store bitrate for later use
     pub fn store_bitrate(&mut self, bitrate: u32) {
         self.bitrate_store = bitrate;
+        if self.base_bitrate_store == 0 && bitrate > 0 {
+            self.base_bitrate_store = bitrate;
+            self.base_ratio_store = self.ratio.clamp(BR_MIN_HIGH_RESOLUTION, BR_MAX);
+        }
     }
 
     // Get stored bitrate
@@ -436,9 +447,12 @@ impl VideoQoS {
         }
         if let Some(mbps) = self.relay_bandwidth_mbps {
             let cap_kbps = mbps.saturating_mul(800);
-            if self.bitrate_store > cap_kbps {
-                let scale = cap_kbps as f32 / self.bitrate_store as f32;
-                self.ratio = (self.ratio * scale).max(BR_MIN_HIGH_RESOLUTION);
+            if self.base_bitrate_store > 0 {
+                let base_bitrate = self.base_bitrate_store as f32 / self.base_ratio_store;
+                let cap_ratio = cap_kbps as f32 / base_bitrate;
+                if cap_ratio < self.ratio {
+                    return cap_ratio.max(BR_MIN_HIGH_RESOLUTION);
+                }
             }
         }
         self.ratio
@@ -1161,6 +1175,11 @@ mod tests {
         let ratio = qos.ratio();
         assert!(ratio < BR_BALANCED);
         assert!(ratio >= BR_MIN_HIGH_RESOLUTION);
+        assert_eq!(qos.ratio(), ratio, "relay cap must not compound on each tick");
+        // Encoder quality changes report the newly capped bitrate back to QoS.
+        // The cap still has to be derived from the original stream baseline.
+        qos.store_bitrate(2400);
+        assert_eq!(qos.ratio(), ratio, "encoder feedback must not compound the relay cap");
         qos.on_connection_close(1);
         qos.store_bitrate(4000);
         assert_eq!(qos.ratio(), BR_BALANCED);

@@ -3155,6 +3155,40 @@ pub fn session_get_common_sync(
     SyncReturn(session_get_common(session_id, key, param))
 }
 
+#[cfg(windows)]
+fn mumudesk_game_fallback(key: &str) -> Option<String> {
+    match key {
+        // HDR is a preview state machine. Keep its existing terminal state so
+        // the preview can close cleanly when the desktop session disappears.
+        "mumudesk-game-hdr" => Some("lost".to_owned()),
+        "mumudesk-game-fps" => Some("0".to_owned()),
+        "mumudesk-game-request" | "mumudesk-game-result" => {
+            Some(r#"{"status":"unavailable"}"#.to_owned())
+        }
+        _ => None,
+    }
+}
+
+#[cfg(all(test, windows))]
+mod mumudesk_game_fallback_tests {
+    use super::mumudesk_game_fallback;
+
+    #[test]
+    fn closed_session_returns_structured_game_replies() {
+        assert_eq!(
+            mumudesk_game_fallback("mumudesk-game-request").as_deref(),
+            Some(r#"{"status":"unavailable"}"#)
+        );
+        assert_eq!(
+            mumudesk_game_fallback("mumudesk-game-result").as_deref(),
+            Some(r#"{"status":"unavailable"}"#)
+        );
+        assert_eq!(mumudesk_game_fallback("mumudesk-game-hdr").as_deref(), Some("lost"));
+        assert_eq!(mumudesk_game_fallback("mumudesk-game-fps").as_deref(), Some("0"));
+        assert_eq!(mumudesk_game_fallback("other"), None);
+    }
+}
+
 pub fn session_get_common(
     session_id: SessionID,
     key: String,
@@ -3171,7 +3205,9 @@ pub fn session_get_common(
         }
         #[cfg(windows)]
         if key.starts_with("mumudesk-game-") {
-            return s.game_command(&key, &param);
+            return s
+                .game_command(&key, &param)
+                .or_else(|| mumudesk_game_fallback(&key));
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if key == "mumudesk-open-local-service" {
@@ -3190,6 +3226,10 @@ pub fn session_get_common(
         };
         Some(v)
     } else {
+        #[cfg(windows)]
+        if key.starts_with("mumudesk-game-") {
+            return mumudesk_game_fallback(&key);
+        }
         None
     }
 }

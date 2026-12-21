@@ -1535,6 +1535,24 @@ pub fn copy_exe_cmd(src_exe: &str, exe: &str, path: &str) -> ResultType<String> 
     ))
 }
 
+// The normal install path intentionally keeps XCOPY's /C compatibility with
+// the legacy installer. Updates use a strict copy so a single failed file
+// cannot leave a partially replaced installation behind.
+fn copy_exe_update_cmd(src_exe: &str, path: &str) -> ResultType<String> {
+    let source_dir = PathBuf::from(src_exe)
+        .parent()
+        .ok_or(anyhow!("Can't get parent directory of {src_exe}"))?
+        .to_string_lossy()
+        .to_string();
+    Ok(format!(
+        "XCOPY \"{source_dir}\" \"{path}\" /Y /E /H /I /K /R /Z\r\n\
+         if errorlevel 2 goto rustdesk_update_rollback\r\n\
+         copy /Y \"{ORIGIN_PROCESS_EXE}\" \"{path}\\{broker_exe}\"",
+        ORIGIN_PROCESS_EXE = win_topmost_window::ORIGIN_PROCESS_EXE,
+        broker_exe = win_topmost_window::INJECTED_PROCESS_EXE,
+    ))
+}
+
 #[inline]
 pub fn rename_exe_cmd(src_exe: &str, path: &str) -> ResultType<String> {
     let src_exe_filename = PathBuf::from(src_exe)
@@ -3672,7 +3690,10 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
 
     let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
     let restore_service_cmd = if is_service_running {
-        format!("sc start {}", &app_name)
+        format!(
+            "sc start {}\r\nif errorlevel 1 goto rustdesk_update_rollback",
+            &app_name
+        )
     } else {
         "".to_owned()
     };
@@ -3682,44 +3703,69 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
     // Do nothing if the printer is not installed or failed to query if the printer is installed.
     let (uninstall_printer_cmd, install_printer_cmd) = if is_printer_installed {
         (
-            format!("\"{}\" --uninstall-remote-printer", &src_exe),
-            format!("\"{}\" --install-remote-printer", &src_exe),
+            format!(
+                "\"{}\" --uninstall-remote-printer\r\nif errorlevel 1 goto rustdesk_update_rollback",
+                &src_exe
+            ),
+            format!(
+                "\"{}\" --install-remote-printer\r\nif errorlevel 1 goto rustdesk_update_rollback",
+                &src_exe
+            ),
         )
     } else {
         ("".to_owned(), "".to_owned())
     };
 
-    // We do not try to remove all files in the old version.
-    // Because I don't know whether additional files will be installed here after installation, such as drivers.
-    // Just copy files to the installation directory works fine.
-    //if exist \"{path}\" rd /s /q \"{path}\"
-    // md \"{path}\"
-    //
     // We need `taskkill` because:
     // 1. There may be some other processes like `rustdesk --connect` are running.
     // 2. Sometimes, the main window and the tray icon are showing
     // while I cannot find them by `tasklist` or the methods above.
     // There's should be 4 processes running: service, server, tray and main window.
     // But only 2 processes are shown in the tasklist.
+    let install_backup = format!("{path}.previous");
+    let strict_copy_exe = copy_exe_update_cmd(&src_exe, &path)?;
     let cmds = format!(
         "
 chcp 65001
 sc stop {app_name}
 taskkill /F /IM {app_name}.exe{filter}
-copy /B /Y \"{exe}\" \"{exe}.previous\" || exit /b 1
+set \"RUSTDESK_UPDATE_BACKUP={install_backup}\"
+set \"RUSTDESK_UPDATE_SERVICE_WAS_RUNNING={service_was_running}\"
+if exist \"%RUSTDESK_UPDATE_BACKUP%\" rd /s /q \"%RUSTDESK_UPDATE_BACKUP%\"
+if exist \"%RUSTDESK_UPDATE_BACKUP%\" goto rustdesk_update_abort
+robocopy \"{path}\" \"%RUSTDESK_UPDATE_BACKUP%\" /E /COPY:DAT /DCOPY:T /R:1 /W:1 /XJ > nul
+if errorlevel 8 goto rustdesk_update_abort
 {reg_cmd}
-{copy_exe}
-if errorlevel 1 (copy /B /Y \"{exe}.previous\" \"{exe}\" > nul & exit /b 1)
+if errorlevel 1 goto rustdesk_update_rollback
+{strict_copy_exe}
+if errorlevel 1 goto rustdesk_update_rollback
 {rename_exe}
+if errorlevel 1 goto rustdesk_update_rollback
 {remove_meta_toml}
 {restore_service_cmd}
 {uninstall_printer_cmd}
 {install_printer_cmd}
-del /F /Q \"{exe}.previous\" > nul 2>&1
+if not exist \"{exe}\" goto rustdesk_update_rollback
+rd /s /q \"%RUSTDESK_UPDATE_BACKUP%\" > nul 2>&1
+if exist \"%RUSTDESK_UPDATE_BACKUP%\" goto rustdesk_update_rollback
 {sleep}
+exit /b 0
+
+:rustdesk_update_rollback
+rd /s /q \"{path}\" > nul 2>&1
+md \"{path}\" > nul 2>&1
+robocopy \"%RUSTDESK_UPDATE_BACKUP%\" \"{path}\" /E /COPY:DAT /DCOPY:T /R:1 /W:1 /XJ > nul
+if \"%RUSTDESK_UPDATE_SERVICE_WAS_RUNNING%\"==\"1\" sc start {app_name} > nul 2>&1
+exit /b 1
+
+:rustdesk_update_abort
+if \"%RUSTDESK_UPDATE_SERVICE_WAS_RUNNING%\"==\"1\" sc start {app_name} > nul 2>&1
+exit /b 1
     ",
         app_name = app_name,
-        copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
+        install_backup = install_backup,
+        service_was_running = if is_service_running { "1" } else { "0" },
+        strict_copy_exe = strict_copy_exe,
         rename_exe = rename_exe_cmd(&src_exe, &path)?,
         remove_meta_toml = remove_meta_toml_cmd(is_msi.unwrap_or(true), &path),
         sleep = if debug { "timeout 300" } else { "" },

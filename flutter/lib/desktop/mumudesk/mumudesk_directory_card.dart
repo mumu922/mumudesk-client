@@ -104,7 +104,7 @@ class _MuMuDirectoryCardState extends State<MuMuDirectoryCard> {
 
   Widget _preferencePicker(List<Map> nodes) {
     final known = nodes
-        .map((node) => node['node_id']?.toString() ?? '')
+        .map((node) => (node['id'] ?? node['node_id'])?.toString() ?? '')
         .where((id) => id.isNotEmpty)
         .toSet();
     final selected = known.contains(_preference) ? _preference : 'auto';
@@ -125,9 +125,9 @@ class _MuMuDirectoryCardState extends State<MuMuDirectoryCard> {
               for (final node
                   in nodes.where((node) => node['kind'] == 'official'))
                 DropdownMenuItem(
-                  value: node['node_id']?.toString(),
+                  value: (node['id'] ?? node['node_id'])?.toString(),
                   child: Text(
-                      '${node['name'] ?? node['node_id']} · ${node['region'] ?? ''}'),
+                      '${node['name'] ?? node['id'] ?? node['node_id']} · ${node['region'] ?? ''}'),
                 ),
             ],
             onChanged: (value) async {

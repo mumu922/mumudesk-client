@@ -223,6 +223,8 @@ export class WebRemoteSession {
     this.onNotice = onNotice;
     this.state = 'idle';
     this.route = 'unknown';
+    this._usageRoute = null;
+    this._usageNodeId = null;
     this.ws = null;
     this.transport = null;
     this.video = null;
@@ -265,6 +267,8 @@ export class WebRemoteSession {
     this._opening = false;
     this._relaySwitching = false;
     this.route = 'unknown';
+    this._usageRoute = null;
+    this._usageNodeId = null;
     this._txBytes = 0;
     this._rxBytes = 0;
     this._usageSeq = 0;
@@ -284,6 +288,12 @@ export class WebRemoteSession {
       }, { ...options, requireSession: false });
       if (signal.aborted) return;
       this.authorization = auth;
+      // Metering uses the server's accounting route names.  `relay` is a
+      // transport label used by the browser UI, not an accepted settlement
+      // route.  Keep the authorization response as the source of truth and
+      // fall back to official for the legacy auto-authorize response.
+      this._usageRoute = ['official', 'contributor', 'direct'].includes(auth.route)
+        ? auth.route : 'official';
       if (directOnly(auth)) {
         this.onStats({ direct_only: true });
         this.onNotice(`${auth.message || '未获中转授权'}，仅允许打洞直连，中转不会尝试。`);
@@ -340,6 +350,8 @@ export class WebRemoteSession {
     }
     this.transport = this.ws = null;
     this.ticket = this.authorization = null;
+    this._usageRoute = null;
+    this._usageNodeId = null;
     this.route = 'unknown';
     this._opening = false;
     this._relaySwitching = false;
@@ -486,9 +498,12 @@ export class WebRemoteSession {
         clearTimeout(this._gatewayTimer);
         if (details.session_id && details.session_id !== this.ticket.session_id) throw Error('中继会话不匹配');
         if (details.signed_id_pk) this.ticket.signed_id_pk = details.signed_id_pk;
+        if (details.node_id || relay.node_id || details.relay_id || relay.relay_id) {
+          this._usageNodeId = details.node_id || relay.node_id || details.relay_id || relay.relay_id;
+        }
         this.route = 'relay';
         this.onStats({
-          route: 'relay', transport: 'websocket-relay', relay: details.relay_id || relay.relay_id || null,
+          route: 'relay', transport: 'websocket-relay', relay: this._usageNodeId,
           directory_revision: this.ticket.directory_revision ?? null,
         });
         this._openPeer('relay', {});
@@ -498,6 +513,7 @@ export class WebRemoteSession {
       onClose: () => { if (!this._closed) this.fail('WSS 中继已关闭'); },
     });
     this.transport = transport;
+    this._usageNodeId = relay.node_id || relay.relay_id || null;
     if (ws.readyState === 1) ws.onopen();
     if (!signal.aborted) this.onNotice(`已申请 WSS 中继${reason ? `：${reason}` : ''}，等待网关确认。`);
   }
@@ -613,7 +629,8 @@ export class WebRemoteSession {
         seq,
         tx_bytes: this._txBytes,
         rx_bytes: this._rxBytes,
-        route: 'relay',
+        route: this._usageRoute || 'official',
+        ...(this._usageNodeId ? { node_id: this._usageNodeId } : {}),
         observed_at: Math.floor(Date.now() / 1000),
       }, { fetchImpl: this.fetchImpl, token: this.token, requireSession: false, keepalive: true });
       const status = receipt.status || receipt.state;
@@ -676,6 +693,8 @@ export class WebRemoteSession {
     ]);
     this._mediaReady = this.input = this.video = this.transport = this.ws = null;
     this.ticket = this.authorization = null;
+    this._usageRoute = null;
+    this._usageNodeId = null;
     this.route = 'unknown';
     this._frameListeners.clear();
     this._messageListeners.clear();

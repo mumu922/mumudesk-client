@@ -58,6 +58,7 @@ test('the WebRTC login answers the device challenge, then waits for native autho
   const salted = createHash('sha256').update(password).update(hash.salt).digest();
   assert.deepEqual(Buffer.from(login.password), createHash('sha256').update(salted).update(hash.challenge).digest());
   assert.equal(login.username, 'test');
+  assert.equal(login.version, '1.1.2');
   assert.equal(login.option.custom_fps, 20);
   const key = { key_event: { seq: '中文' } };
   assert.throws(() => peer.send(key), /等待/);
