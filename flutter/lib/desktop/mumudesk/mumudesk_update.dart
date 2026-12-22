@@ -19,8 +19,10 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
   bool _busy = false;
   String _channel = 'stable';
   int _downloaded = 0;
+  int _operationId = 0;
   Map<String, dynamic> _result = {};
   String? _message;
+  String? _phase;
 
   @override
   void initState() {
@@ -39,11 +41,36 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
 
   String _size(int bytes) => '${(bytes / 1048576).toStringAsFixed(2)} MiB';
 
+  String _phaseLabel(String? phase) => switch (phase) {
+        'check' => '检查阶段',
+        'download' => '下载阶段',
+        'verify' => '校验阶段',
+        'apply' => '安装阶段',
+        'cancel' => '已取消',
+        _ => '更新阶段',
+      };
+
+  Future<void> _cancelInFlight() async {
+    if (!_busy) return;
+    _operationId++;
+    await bind.mainSetCommon(key: 'mumudesk-update-cancel', value: '1');
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _downloaded = 0;
+      _result = {};
+      _phase = 'cancel';
+      _message = '已取消当前更新任务，可以切换通道后重新检查。';
+    });
+  }
+
   Future<void> _run(String action) async {
     if (_busy) return;
+    final operationId = ++_operationId;
     setState(() {
       _busy = true;
       _downloaded = 0;
+      _phase = action == 'check' ? 'check' : action == 'stage' ? 'download' : 'apply';
       _message = action == 'stage'
           ? '正在下载 Windows 更新包，完成后将核对 SHA-256…'
           : action == 'apply'
@@ -66,13 +93,15 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
     try {
       final reply =
           jsonDecode(await bind.mainGetCommon(key: 'mumudesk-update/$key'));
-      if (!mounted) return;
+      if (!mounted || operationId != _operationId) return;
       final status = reply['state'];
       if (status == 'error') {
-        if (action != 'apply') _result = {};
-        _message = reply['message'] ?? '无法确认更新状态';
+        _result = {'state': 'error'};
+        _phase = reply['phase']?.toString() ?? _phase;
+        _message = '${_phaseLabel(_phase)}：${reply['message'] ?? '无法确认更新状态'}';
       } else {
         _result = Map<String, dynamic>.from(reply);
+        _phase = null;
         _message = switch (status) {
           'current' => '本机 v$kMuMuAppVersion 已是最新${_channelLabel.split('（').first}',
           'available' =>
@@ -83,12 +112,14 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
           _ => '未收到有效的更新信息',
         };
       }
-    } catch (_) {
-      _result = {};
-      _message = '检查或下载失败，请重新检查更新';
+    } catch (error) {
+      if (!mounted || operationId != _operationId) return;
+      _result = {'state': 'error'};
+      _phase = action == 'check' ? 'check' : action == 'stage' ? 'download' : 'apply';
+      _message = '${_phaseLabel(_phase)}：$error';
     } finally {
       progress?.cancel();
-      if (mounted) setState(() => _busy = false);
+      if (mounted && operationId == _operationId) setState(() => _busy = false);
     }
   }
 
@@ -102,6 +133,42 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
         icon: Icons.system_update_alt_rounded,
         subtitle: _message ?? '当前 v$kMuMuAppVersion  ·  $_channelLabel',
         children: [
+          if (_message != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: _phase == 'cancel' || _result['state'] == 'error'
+                    ? MuMuPalette.coralSoft
+                    : MuMuPalette.surfaceMuted,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: MuMuPalette.border),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    _phase == 'cancel' || _result['state'] == 'error'
+                        ? Icons.info_outline_rounded
+                        : _busy
+                            ? Icons.sync_rounded
+                            : Icons.check_circle_outline_rounded,
+                    size: 18,
+                    color: _phase == 'cancel' || _result['state'] == 'error'
+                        ? MuMuPalette.coral
+                        : MuMuPalette.teal,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${_phaseLabel(_phase)}：$_message',
+                      style: muMuText(fontSize: 12, color: MuMuPalette.ink),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Row(
             children: [
               Text('更新通道', style: muMuText(fontSize: 13, fontWeight: FontWeight.w700)),
@@ -114,10 +181,9 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
                   DropdownMenuItem(value: 'rc', child: Text('RC 测试版')),
                   DropdownMenuItem(value: 'beta', child: Text('Beta（最不稳定）')),
                 ],
-                onChanged: _busy
-                    ? null
-                    : (value) async {
+                onChanged: (value) async {
                         if (value == null) return;
+                        if (_busy) await _cancelInFlight();
                         setState(() {
                           _channel = value;
                           _result = {};
@@ -224,6 +290,12 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
                       ClipboardData(text: _result['source'].toString()));
                   showToast('已复制 Release 地址');
                 },
+              ),
+            if (_busy)
+              TextButton.icon(
+                icon: const Icon(Icons.close_rounded, size: 16),
+                label: const Text('取消当前任务'),
+                onPressed: _cancelInFlight,
               ),
           ]),
         ]);

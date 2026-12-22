@@ -2960,6 +2960,11 @@ fn verified_update_artifact_for_release_page_url(
 
 pub fn main_set_common(_key: String, _value: String) {
     #[cfg(windows)]
+    if _key == "mumudesk-update-cancel" && crate::mumudesk::is_windows_client() {
+        crate::mumudesk::update::cancel();
+        return;
+    }
+    #[cfg(windows)]
     if _key == "mumudesk-account-session" && crate::mumudesk::is_windows_client() {
         crate::mumudesk::account::start(&_value);
         return;

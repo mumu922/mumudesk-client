@@ -14,7 +14,7 @@ on:
         description: 'Product version (X.Y.Z, X.Y.Z-rcN or X.Y.Z-betaN)'
         required: true
         type: string
-        default: '1.1.13-rc2'
+        default: '1.1.13-rc3'
 
 permissions:
   contents: read

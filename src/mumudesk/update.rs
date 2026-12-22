@@ -14,7 +14,7 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const RELEASE_API: &str = "https://api.github.com/repos/mumu922/mumudesk-client/releases/latest";
 const RELEASE_LIST_API: &str = "https://api.github.com/repos/mumu922/mumudesk-client/releases?per_page=50";
@@ -25,6 +25,18 @@ const SUMS_ASSET: &str = "SHA256SUMS.txt";
 const MAX_PACKAGE_SIZE: u64 = 512 * 1024 * 1024;
 static UPDATE: Mutex<()> = Mutex::new(());
 static DOWNLOADED: AtomicU64 = AtomicU64::new(0);
+static CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn cancel() {
+    CANCEL_REQUESTED.store(true, Ordering::Release);
+}
+
+fn check_cancelled() -> ResultType<()> {
+    if CANCEL_REQUESTED.load(Ordering::Acquire) {
+        bail!("更新已取消");
+    }
+    Ok(())
+}
 
 pub(crate) fn downloaded_bytes() -> u64 {
     DOWNLOADED.load(Ordering::Relaxed)
@@ -194,6 +206,7 @@ fn verified(path: &Path, hash: &str, size: u64) -> bool {
 }
 
 fn download_verified(url: &str, path: &Path, hash: &str, size: u64) -> ResultType<()> {
+    check_cancelled()?;
     let response = client(url)?
         .get(url)
         .header(reqwest::header::USER_AGENT, "MuMuDesk-Update")
@@ -217,6 +230,7 @@ fn download_verified(url: &str, path: &Path, hash: &str, size: u64) -> ResultTyp
         let mut buffer = [0; 64 * 1024];
         let mut total = 0;
         loop {
+            check_cancelled()?;
             let count = input.read(&mut buffer)?;
             if count == 0 { break; }
             total += count as u64;
@@ -250,16 +264,29 @@ fn with_state(mut value: serde_json::Value, state: &str) -> serde_json::Value {
     value
 }
 
+fn error_phase(operation: &str, message: &str) -> &'static str {
+    match operation {
+        "check" => "check",
+        "stage" if message.contains("SHA-256") || message.contains("校验") => "verify",
+        "stage" => "download",
+        "apply" => "apply",
+        _ => "request",
+    }
+}
+
 fn request(action: &str) -> ResultType<serde_json::Value> {
     let _guard = UPDATE
         .try_lock()
         .map_err(|_| anyhow!("已有更新操作正在进行"))?;
     DOWNLOADED.store(0, Ordering::Relaxed);
+    CANCEL_REQUESTED.store(false, Ordering::Release);
+    check_cancelled()?;
     let (channel, action) = action.split_once('/').unwrap_or(("stable", action));
     if !matches!(channel, "stable" | "rc" | "beta") {
         bail!("更新通道无效，请选择正式版、RC 或 Beta");
     }
     let release = latest_release(channel)?;
+    check_cancelled()?;
     let version = release_version(&release.tag_name)?;
     let current = current_version()?;
     // An installed copy may exist while a portable copy is running. Select the
@@ -326,6 +353,7 @@ fn request(action: &str) -> ResultType<serde_json::Value> {
         return Ok(with_state(base, if ready { "ready" } else { "available" }));
     }
     if let Some(hash) = action.strip_prefix("stage/") {
+        check_cancelled()?;
         if hash != expected_hash {
             bail!("可用版本已变化，请重新检查");
         }
@@ -335,6 +363,7 @@ fn request(action: &str) -> ResultType<serde_json::Value> {
         return Ok(with_state(base, "ready"));
     }
     if let Some(hash) = action.strip_prefix("apply/") {
+        check_cancelled()?;
         if hash != expected_hash || !ready {
             bail!("更新文件已变化，请重新检查并下载");
         }
@@ -369,10 +398,11 @@ fn request(action: &str) -> ResultType<serde_json::Value> {
 }
 
 pub(crate) fn run(action: &str) -> String {
-    request(action)
-        .unwrap_or_else(|err| {
+    let operation = action.split('/').next().unwrap_or("check");
+    request(action).unwrap_or_else(|err| {
             log::debug!("GitHub Release 更新失败：{}", err);
-            json!({"state":"error","message":err.to_string()})
+            let message = err.to_string();
+            json!({"state":"error","phase":error_phase(operation, &message),"message":message})
         })
         .to_string()
 }
@@ -427,5 +457,23 @@ mod tests {
     fn update_action_keeps_channel_in_request_key() {
         assert_eq!("rc/check".split_once('/'), Some(("rc", "check")));
         assert_eq!("stable/stage/abc".split_once('/'), Some(("stable", "stage/abc")));
+    }
+
+    #[test]
+    fn cancellation_is_observed_and_cleared_for_the_next_request() {
+        CANCEL_REQUESTED.store(false, Ordering::Release);
+        assert!(check_cancelled().is_ok());
+        cancel();
+        assert!(check_cancelled().is_err());
+        CANCEL_REQUESTED.store(false, Ordering::Release);
+        assert!(check_cancelled().is_ok());
+    }
+
+    #[test]
+    fn update_errors_report_their_stage() {
+        assert_eq!(error_phase("check", "network"), "check");
+        assert_eq!(error_phase("stage", "下载失败"), "download");
+        assert_eq!(error_phase("stage", "SHA-256 校验失败"), "verify");
+        assert_eq!(error_phase("apply", "安装失败"), "apply");
     }
 }
