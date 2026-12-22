@@ -23,7 +23,8 @@ class _DetachedMessage {
   _DetachedMessage(this.text, this.mine);
 }
 
-class _DesktopChatScreenState extends State<DesktopChatScreen> {
+class _DesktopChatScreenState extends State<DesktopChatScreen>
+    with MultiWindowListener {
   late final int _ownerWindowId;
   late final String _peerId;
   late final bool _voice;
@@ -36,6 +37,7 @@ class _DesktopChatScreenState extends State<DesktopChatScreen> {
   @override
   void initState() {
     super.initState();
+    DesktopMultiWindow.addListener(this);
     _ownerWindowId = (widget.params['tab_window_id'] as num?)?.toInt() ?? 0;
     _peerId = widget.params['id'] as String? ?? '';
     _voice = widget.params['voice'] == true;
@@ -83,10 +85,22 @@ class _DesktopChatScreenState extends State<DesktopChatScreen> {
 
   @override
   void dispose() {
+    DesktopMultiWindow.removeListener(this);
     _poll?.cancel();
     _input.dispose();
     if (_voice) _invoke(kWindowEventDetachedVoiceClose);
     super.dispose();
+  }
+
+  @override
+  void onWindowClose() {
+    if (_voice) {
+      unawaited(_invoke(kWindowEventDetachedVoiceClose));
+    }
+    final windowId = (widget.params['windowId'] as num?)?.toInt();
+    if (windowId == null) return;
+    final controller = WindowController.fromWindowId(windowId);
+    unawaited(controller.setPreventClose(false).then((_) => controller.close()));
   }
 
   void _send() {
@@ -159,7 +173,7 @@ class _DesktopChatScreenState extends State<DesktopChatScreen> {
               tooltip: _muted ? '取消静音' : '静音',
               onPressed: () {
                 setState(() => _muted = !_muted);
-                _invoke(kWindowEventDetachedVoiceToggleMute);
+                _invoke(kWindowEventDetachedVoiceToggleMute, {'muted': !_muted});
               },
               icon: Icon(_muted ? Icons.mic_off_rounded : Icons.mic_rounded),
             ),

@@ -466,6 +466,7 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
   List<TTextMenu> v = [];
   // elevation
   if (isDefaultConn &&
+      !isMuMuDeskWindows &&
       perms['keyboard'] != false &&
       ffi.elevationModel.showRequestMenu) {
     v.add(

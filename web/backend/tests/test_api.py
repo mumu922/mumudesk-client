@@ -803,7 +803,8 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(receipt["upstream_bytes"], 100)
         self.assertEqual(receipt["downstream_bytes"], 900)
         self.assertEqual(receipt["billable_bytes"], 1000)
-        self.assertEqual(receipt["settlement"], "directional_sum")
+        self.assertEqual(receipt["settlement"], "pending")
+        self.assertEqual(receipt["status"], "recorded_unsettled")
         status, reset, _ = call("POST", path, {
             "role": "consumer", "seq": 2, "tx_bytes": 90,
             "rx_bytes": 950, "route": "official", "observed_at": db.now_ts(),

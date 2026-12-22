@@ -544,8 +544,11 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
           bind.sessionCloseVoiceCall(sessionId: remotePage.ffi.sessionId);
           returnValue = jsonEncode({'ok': true});
         } else if (call.method == kWindowEventDetachedVoiceToggleMute) {
-          bind.sessionToggleOption(
-              sessionId: remotePage.ffi.sessionId, value: 'disable-audio');
+          final muted = args['muted'] == true;
+          await bind.sessionSetCommon(
+              sessionId: remotePage.ffi.sessionId,
+              key: 'mumudesk-voice-mute',
+              value: muted ? 'Y' : 'N');
           returnValue = jsonEncode({'ok': true});
         } else {
           final messages = <Map<String, dynamic>>[];

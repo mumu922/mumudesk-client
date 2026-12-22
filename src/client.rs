@@ -3004,6 +3004,9 @@ pub struct LoginConfigHandler {
     pub policy_relay: bool,
     // The peer-scoped part of it, and the only part that may be written back to the peer.
     pub peer_relay: bool,
+    // Automatic first-frame recovery is relay-only for one round and must not
+    // become a persisted peer preference.
+    pub ephemeral_relay: bool,
     pub direct: Option<bool>,
     pub received: bool,
     switch_uuid: Option<String>,
@@ -3130,6 +3133,7 @@ impl LoginConfigHandler {
         self.peer_relay =
             config::option2bool("force-always-relay", &self.get_option("force-always-relay"))
                 || force_relay;
+        self.ephemeral_relay = false;
         self.policy_relay = self.peer_relay || Config::is_proxy();
         self.force_relay = self.policy_relay || use_ws();
         if let Some((real_id, server, key)) = &self.other_server {
@@ -3199,6 +3203,12 @@ impl LoginConfigHandler {
     }
 
     pub(crate) fn refresh_peer_relay(&mut self) {
+        let was_ephemeral = self.ephemeral_relay;
+        self.ephemeral_relay = false;
+        if was_ephemeral {
+            self.policy_relay = self.peer_relay || Config::is_proxy();
+            self.force_relay = self.policy_relay || use_ws();
+        }
         // A /r request is only persisted after login. Keep it on pre-login retries.
         if self.conn_type != ConnType::DEFAULT_CONN || self.peer_info.is_none() {
             return;

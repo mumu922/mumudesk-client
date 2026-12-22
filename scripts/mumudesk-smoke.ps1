@@ -98,9 +98,11 @@ try {
     $report.serviceAutomatic = $service.StartMode -eq 'Auto'
     if (!$report.serviceAutomatic) { throw 'MuMuDesk service does not start automatically' }
     $version = (& $installedPath --version | Out-String).Trim()
-    $coreVersion = (Select-String -Path ./Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-    if ($LASTEXITCODE -ne 0 -or !$coreVersion -or $version -ne $coreVersion) { throw "Installed core version mismatch: $version" }
+    $productVersionSource = (Get-Content -Raw ./MUMUDESK_VERSION).Trim()
+    if ($LASTEXITCODE -ne 0 -or !$productVersionSource -or $version -ne $productVersionSource) { throw "Installed product version mismatch: $version" }
     $report.installedVersion = $version
+    $protocolVersion = (& $installedPath --protocol-version | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $protocolVersion -ne '1.5.1') { throw "Installed protocol version mismatch: $protocolVersion" }
     $productVersion = (Get-Item -LiteralPath $installedPath).VersionInfo
     $report.productVersion = '{0}.{1}.{2}' -f $productVersion.ProductMajorPart, $productVersion.ProductMinorPart, $productVersion.ProductBuildPart
     if ($report.productVersion -ne $env:VERSION) { throw "Installed product version mismatch: $($report.productVersion)" }

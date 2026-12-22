@@ -4,8 +4,6 @@ use crate::common::SimpleCallOnReturn;
 use crate::platform::linux::is_x11;
 #[cfg(windows)]
 use crate::virtual_display_manager;
-#[cfg(windows)]
-use hbb_common::get_version_number;
 use hbb_common::protobuf::MessageField;
 use scrap::Display;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -638,8 +636,10 @@ pub fn capture_cursor_embedded() -> bool {
 #[inline]
 #[cfg(windows)]
 pub fn is_privacy_mode_mag_supported() -> bool {
-    return *IS_CAPTURER_MAGNIFIER_SUPPORTED
-        && get_version_number(&crate::VERSION) >= get_version_number("1.2.0");
+    // Capability is determined by the runtime capturer probe. The wire
+    // protocol version is unrelated to the product release and must never be
+    // used as a feature gate.
+    *IS_CAPTURER_MAGNIFIER_SUPPORTED
 }
 
 pub fn new() -> GenericService {

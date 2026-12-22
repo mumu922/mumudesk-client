@@ -344,23 +344,23 @@ mod tests {
     #[test]
     fn windows_release_uses_msi_for_installed_and_exe_for_portable() {
         assert_eq!(
-            windows_asset_name("1.1.10", true),
-            "MuMuDesk-1.1.10-windows-x86_64-install.msi"
+            windows_asset_name("1.1.11", true),
+            "MuMuDesk-1.1.11-windows-x86_64-install.msi"
         );
         assert_eq!(
-            windows_asset_name("1.1.10", false),
-            "MuMuDesk-1.1.10-windows-x86_64-portable.exe"
+            windows_asset_name("1.1.11", false),
+            "MuMuDesk-1.1.11-windows-x86_64-portable.exe"
         );
         assert_eq!(
-            windows_asset_candidates("1.1.10", true),
+            windows_asset_candidates("1.1.11", true),
             vec![
-                "MuMuDesk-1.1.10-windows-x86_64-install.msi",
-                "MuMuDesk-1.1.10-windows-x86_64-install.exe"
+                "MuMuDesk-1.1.11-windows-x86_64-install.msi",
+                "MuMuDesk-1.1.11-windows-x86_64-install.exe"
             ]
         );
         assert_eq!(
-            windows_asset_candidates("1.1.10", false),
-            vec!["MuMuDesk-1.1.10-windows-x86_64-portable.exe"]
+            windows_asset_candidates("1.1.11", false),
+            vec!["MuMuDesk-1.1.11-windows-x86_64-portable.exe"]
         );
     }
 
@@ -368,16 +368,16 @@ mod tests {
     fn stable_release_points_at_the_versioned_windows_asset() {
         assert!(release_version("v1.10.0").unwrap() > release_version("v1.9.9").unwrap());
         assert!(release_version("build-1234").is_err());
-        let name = "MuMuDesk-1.1.10-windows-x86_64-install.msi";
+        let name = "MuMuDesk-1.1.11-windows-x86_64-install.msi";
         let hash = "ab".repeat(32);
         assert_eq!(checksum(&format!("{hash}  {name}"), name).unwrap(), hash);
         let asset = Asset {
             name: name.into(),
-            browser_download_url: format!("{RELEASE_DOWNLOAD_PREFIX}v1.1.10/{name}"),
+            browser_download_url: format!("{RELEASE_DOWNLOAD_PREFIX}v1.1.11/{name}"),
             digest: None,
             size: 64,
         };
-        assert!(asset_url(&asset, "v1.1.10").is_ok());
+        assert!(asset_url(&asset, "v1.1.11").is_ok());
         assert!(asset_url(&asset, "v1.0.0").is_err());
     }
 }

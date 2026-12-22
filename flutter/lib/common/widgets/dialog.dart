@@ -1210,6 +1210,7 @@ void showWaitUacDialog(
 // Another username && password dialog?
 void showRequestElevationDialog(
     SessionID sessionId, OverlayDialogManager dialogManager) {
+  if (isMuMuDeskWindows) return;
   RxString groupValue = ''.obs;
   RxString errUser = ''.obs;
   RxString errPwd = ''.obs;
@@ -1378,6 +1379,19 @@ void showRequestElevationDialog(
   });
 }
 
+void _showMuMuAdminStatusDialog(
+    SessionID sessionId, String title, String text, OverlayDialogManager manager) {
+  manager.show(tag: '$sessionId-admin-status', (setState, close, context) {
+    return CustomAlertDialog(
+      title: Text(title),
+      content: Text(text),
+      actions: [dialogButton('知道了', onPressed: close)],
+      onSubmit: close,
+      onCancel: close,
+    );
+  });
+}
+
 void showOnBlockDialog(
   SessionID sessionId,
   String type,
@@ -1385,6 +1399,10 @@ void showOnBlockDialog(
   String text,
   OverlayDialogManager dialogManager,
 ) {
+  if (isMuMuDeskWindows) {
+    _showMuMuAdminStatusDialog(sessionId, title, text, dialogManager);
+    return;
+  }
   if (dialogManager.existing('$sessionId-wait-uac') ||
       dialogManager.existing('$sessionId-request-elevation')) {
     return;
@@ -1411,6 +1429,10 @@ void showOnBlockDialog(
 
 void showElevationError(SessionID sessionId, String type, String title,
     String text, OverlayDialogManager dialogManager) {
+  if (isMuMuDeskWindows) {
+    _showMuMuAdminStatusDialog(sessionId, title, text, dialogManager);
+    return;
+  }
   dialogManager.show(tag: '$sessionId-$type', (setState, close, context) {
     void submit() {
       close();

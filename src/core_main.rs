@@ -162,6 +162,9 @@ pub fn core_main() -> Option<CoreMainAction> {
     }
     if args.len() > 0 {
         if args[0] == "--version" {
+            println!("{}", crate::PRODUCT_VERSION);
+            return None;
+        } else if args[0] == "--protocol-version" {
             println!("{}", crate::VERSION);
             return None;
         } else if args[0] == "--build-date" {

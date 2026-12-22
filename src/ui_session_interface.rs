@@ -34,7 +34,7 @@ use std::{
     ops::{Deref, DerefMut},
     str::FromStr,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex, RwLock,
     },
     time::SystemTime,
@@ -71,6 +71,7 @@ pub struct Session<T: InvokeUiSession> {
     pub server_keyboard_enabled: Arc<RwLock<bool>>,
     pub server_file_transfer_enabled: Arc<RwLock<bool>>,
     pub server_clipboard_enabled: Arc<RwLock<bool>>,
+    pub voice_call_muted: Arc<AtomicBool>,
     pub last_change_display: Arc<Mutex<ChangeDisplayRecord>>,
     pub connection_round_state: Arc<Mutex<ConnectionRoundState>>,
     pub printer_names: Arc<RwLock<HashMap<i32, String>>>,
@@ -1434,9 +1435,7 @@ impl<T: InvokeUiSession> Session<T> {
             // Keep a user's saved preference intact and never turn a transient
             // relay retry into force-always-relay=Y.
             lc.policy_relay = true;
-            if !require_active {
-                lc.peer_relay = true;
-            }
+            lc.ephemeral_relay = true;
         } else if crate::get_app_name() == crate::mumudesk::NAME {
             self.lc.write().unwrap().refresh_peer_relay();
         }
@@ -1731,6 +1730,10 @@ impl<T: InvokeUiSession> Session<T> {
     #[inline]
     pub fn close_voice_call(&self) {
         self.send(Data::CloseVoiceCall);
+    }
+
+    pub fn set_voice_call_muted(&self, muted: bool) {
+        self.voice_call_muted.store(muted, Ordering::Relaxed);
     }
 
     pub fn send_selected_session_id(&self, sid: String) {

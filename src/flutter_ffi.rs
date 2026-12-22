@@ -3137,6 +3137,10 @@ pub fn session_set_common(session_id: SessionID, key: String, value: String) {
             }
             return;
         }
+        if key == "mumudesk-voice-mute" {
+            s.set_voice_call_muted(value == "Y");
+            return;
+        }
         if key == "continue-insecure-connection"
         {
             s.continue_insecure_connection(value == "Y");

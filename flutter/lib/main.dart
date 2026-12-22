@@ -209,8 +209,11 @@ void runMultiWindow(
 ) async {
   await initEnv(appType);
   final title = getWindowName();
-  // set prevent close to true, we handle close event manually
-  WindowController.fromWindowId(kWindowId!).setPreventClose(true);
+  // Detached chat/voice windows have a native title bar and must be closable
+  // without affecting the owning desktop session. Other subwindows retain the
+  // existing close guard because they perform session cleanup first.
+  WindowController.fromWindowId(kWindowId!)
+      .setPreventClose(argument['chat'] != true);
   if (isMacOS) {
     disableWindowMovable(kWindowId);
   }

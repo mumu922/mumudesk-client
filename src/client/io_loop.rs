@@ -27,15 +27,15 @@ const WEBRTC_SUSPECT_GRACE: Duration = Duration::from_secs(3);
 const KCP_PEER_SILENCE_LIMIT: Duration = Duration::from_secs(8);
 #[cfg(windows)]
 const FIRST_VIDEO_FRAME_TIMEOUT: Duration = Duration::from_secs(8);
+const FIRST_VIDEO_RELAY_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[cfg(windows)]
 fn should_watch_first_video_frame(
-    direct: bool,
     is_connected: bool,
     first_frame: bool,
     is_default_session: bool,
 ) -> bool {
-    direct && is_connected && !first_frame && is_default_session
+    is_connected && !first_frame && is_default_session
 }
 #[cfg(feature = "unix-file-copy-paste")]
 use crate::{clipboard::try_empty_clipboard_files, clipboard_file::unix_file_clip};
@@ -428,30 +428,38 @@ impl<T: InvokeUiSession> Remote<T> {
                         _ = status_timer.tick() => {
                             #[cfg(windows)]
                             // A first-frame watchdog only applies to a live
-                            // desktop video session that actually chose a
-                            // direct transport. File transfer, terminal and
-                            // other sessions have no video frame by design,
-                            // and relay sessions must be allowed to complete
-                            // their own handshake without this timer killing
-                            // them.
+                            // desktop video session. File transfer and terminal
+                            // sessions have no video frame by design. Direct and
+                            // relay sessions use different grace periods.
                             if should_watch_first_video_frame(
-                                direct,
                                 self.is_connected,
                                 self.first_frame,
                                 self.handler.is_default(),
                             )
-                                && self.last_video_frame_at.elapsed() >= FIRST_VIDEO_FRAME_TIMEOUT
+                                && self.last_video_frame_at.elapsed()
+                                    >= if direct {
+                                        FIRST_VIDEO_FRAME_TIMEOUT
+                                    } else {
+                                        FIRST_VIDEO_RELAY_TIMEOUT
+                                    }
                             {
                                 if round <= 1 && !self.first_frame_retry_requested {
                                     self.first_frame_retry_requested = true;
                                     log::warn!(
                                         "No first video frame after {:?}; retrying through relay",
-                                        FIRST_VIDEO_FRAME_TIMEOUT
+                                        if direct {
+                                            FIRST_VIDEO_FRAME_TIMEOUT
+                                        } else {
+                                            FIRST_VIDEO_RELAY_TIMEOUT
+                                        }
                                     );
+                                    // This is an informational event. The Rust side owns the
+                                    // reconnect round, so the UI must never call sessionReconnect
+                                    // again and race the relay attempt it is about to start.
                                     self.handler.msgbox(
-                                        "restarting-show",
-                                        "画面无数据",
-                                        "直连已建立但首帧未到，正在切换中转重试。",
+                                        "first-frame-relay-retry",
+                                        "连接恢复",
+                                        "直连首帧未到，正在切换临时中转重试。",
                                         "",
                                     );
                                     #[cfg(all(windows, feature = "flutter"))]
@@ -815,6 +823,7 @@ impl<T: InvokeUiSession> Remote<T> {
                 return None;
             }
             crate::audio_service::set_voice_call_input_device(input, false);
+            let voice_call_muted = self.handler.voice_call_muted.clone();
             // Create a channel to receive error or closed message
             let (tx, rx) = std::sync::mpsc::channel();
             let (tx_audio_data, mut rx_audio_data) =
@@ -848,7 +857,8 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                     match rx_audio_data.try_recv() {
                         Ok((_instant, msg)) => match &msg.union {
-                            Some(message::Union::AudioFrame(frame)) => {
+                            Some(message::Union::AudioFrame(frame))
+                                if !voice_call_muted.load(std::sync::atomic::Ordering::Relaxed) => {
                                 let mut msg = Message::new();
                                 msg.set_audio_frame(frame.clone());
                                 tx_audio.send(Data::Message(msg)).ok();
@@ -3765,12 +3775,11 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn first_frame_watchdog_is_only_for_direct_desktop_video() {
-        assert!(should_watch_first_video_frame(true, true, false, true));
-        assert!(!should_watch_first_video_frame(false, true, false, true));
-        assert!(!should_watch_first_video_frame(true, true, false, false));
-        assert!(!should_watch_first_video_frame(true, true, true, true));
-        assert!(!should_watch_first_video_frame(true, false, false, true));
+    fn first_frame_watchdog_is_only_for_default_desktop_video() {
+        assert!(should_watch_first_video_frame(true, false, true));
+        assert!(should_watch_first_video_frame(true, false, true));
+        assert!(!should_watch_first_video_frame(true, true, true));
+        assert!(!should_watch_first_video_frame(true, false, false));
     }
 
     #[test]

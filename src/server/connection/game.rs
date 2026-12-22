@@ -211,7 +211,9 @@ impl Connection<'_> {
         let id = self.inner.id();
         let mut result = GameResult {
             id: request.id,
-            hdr_preview: true,
+            // HDR is preview-only. Do not claim support until a real capture
+            // and encoder probe has accepted the requested display.
+            hdr_preview: false,
             ..Default::default()
         };
         let mut status = match request.action {

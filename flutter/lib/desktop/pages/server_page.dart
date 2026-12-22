@@ -476,7 +476,7 @@ class _CompactConnectionCardState extends State<_CompactConnectionCard> {
           child: Container(
             key: const ValueKey('mumu-compact-connection-bar'),
             margin: const EdgeInsets.fromLTRB(4, 8, 4, 4),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
             decoration: BoxDecoration(
               color: const Color(0xff6552b7),
               borderRadius: BorderRadius.circular(22),
@@ -490,8 +490,8 @@ class _CompactConnectionCardState extends State<_CompactConnectionCard> {
             child: Row(
               mainAxisSize: MainAxisSize.max,
               children: [
-                const MuMuCat(size: 26, paws: true),
-                const SizedBox(width: 7),
+                const MuMuCat(size: 20, paws: true),
+                const SizedBox(width: 5),
                 Expanded(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -501,7 +501,7 @@ class _CompactConnectionCardState extends State<_CompactConnectionCard> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: muMuText(
-                              fontSize: 12,
+                              fontSize: 10,
                               color: Colors.white,
                               fontWeight: FontWeight.w700)),
                       Row(children: [
@@ -509,10 +509,10 @@ class _CompactConnectionCardState extends State<_CompactConnectionCard> {
                         if (_hovered) ...[
                           const SizedBox(width: 6),
                           Icon(Icons.shield_outlined,
-                              size: 13, color: Colors.white.withOpacity(.82)),
+                              size: 11, color: Colors.white.withOpacity(.82)),
                           const SizedBox(width: 3),
                           Icon(Icons.keyboard_alt_outlined,
-                              size: 13, color: Colors.white.withOpacity(.82)),
+                              size: 11, color: Colors.white.withOpacity(.82)),
                         ],
                       ]),
                     ],
@@ -520,22 +520,22 @@ class _CompactConnectionCardState extends State<_CompactConnectionCard> {
                 ),
                 IconButton(
                   constraints:
-                      const BoxConstraints.tightFor(width: 28, height: 28),
+                      const BoxConstraints.tightFor(width: 22, height: 22),
                   padding: EdgeInsets.zero,
                   tooltip: '展开连接详情',
                   onPressed: () => gFFI.serverModel.setCmCompact(false),
                   icon: const Icon(Icons.expand_more_rounded,
-                      color: Colors.white, size: 20),
+                      color: Colors.white, size: 16),
                 ),
                 IconButton(
                   constraints:
-                      const BoxConstraints.tightFor(width: 28, height: 28),
+                      const BoxConstraints.tightFor(width: 22, height: 22),
                   padding: EdgeInsets.zero,
                   tooltip: '断开连接',
                   onPressed: () => checkClickTime(client.id,
                       () => gFFI.serverModel.sendLoginResponse(client, false)),
                   icon: const Icon(Icons.link_off_rounded,
-                      color: Colors.white, size: 17),
+                      color: Colors.white, size: 15),
                 ),
               ],
             ),

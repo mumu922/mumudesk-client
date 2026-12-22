@@ -65,6 +65,9 @@ class RelaySessionUsage:
     def _receipt(session_id, role, seq, tx, rx, route, node_id, anomaly):
         total = tx + rx
         return {
+            # A single endpoint cannot prove the opposite direction. Keep the
+            # receipt visible for diagnostics, but never turn it into a points
+            # settlement until both sides have supplied monotonic counters.
             "ok": not bool(anomaly),
             "session_id": session_id,
             "role": role,
@@ -74,7 +77,8 @@ class RelaySessionUsage:
             "billable_bytes": total,
             "route": route,
             "node_id": node_id,
-            "status": "anomaly" if anomaly else "recorded",
+            "status": "anomaly" if anomaly else "recorded_unsettled",
             "anomaly": anomaly or None,
-            "settlement": "pending" if anomaly else "directional_sum",
+            "settlement": "pending",
+            "settlement_reason": "需要双方方向计数后才能结算" if not anomaly else "计数回退，等待人工核对",
         }

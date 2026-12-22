@@ -59,11 +59,13 @@ def system2(cmd):
 
 
 def get_version():
-    with open("Cargo.toml", encoding="utf-8") as fh:
-        for line in fh:
-            if line.startswith("version"):
-                return line.replace("version", "").replace("=", "").replace('"', '').strip()
-    return ''
+    version_path = Path("MUMUDESK_VERSION")
+    if not version_path.is_file():
+        raise RuntimeError("MUMUDESK_VERSION is missing")
+    version = version_path.read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise RuntimeError(f"invalid MUMUDESK_VERSION: {version}")
+    return version
 
 
 def parse_rc_features(feature):
@@ -877,6 +879,11 @@ def build_flutter_windows(version, features, skip_portable_pack):
     os.chdir('..')
     shutil.copy2('target/release/deps/dylib_virtual_display.dll',
                  flutter_build_dir_2)
+    # Flutter AOT embeds source URIs in app.so. Sanitize the repository prefix
+    # before either the portable packer or an installer sees the build tree.
+    system2(
+        f'"{sys.executable}" scripts/sanitize-flutter-paths.py '
+        f'"{flutter_build_dir_2}" --prefix "{REPO_ROOT}"')
     if skip_portable_pack:
         return
     os.chdir('libs/portable')

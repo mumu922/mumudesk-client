@@ -1159,6 +1159,17 @@ class FfiModel with ChangeNotifier {
           reconnect(dialogManager, sessionId, false);
         });
       }
+    } else if (type == 'first-frame-relay-retry') {
+      // Rust already started the ephemeral relay round. This event only resets
+      // the waiting overlay and informs the user. Calling sessionReconnect here
+      // would close the relay attempt and recreate the old double-reconnect race.
+      _restartReconnectDelayTimer?.cancel();
+      _restartReconnectDelayTimer = null;
+      parent.target?.inputModel.setRelativeMouseMode(false);
+      waitForImageTimer?.cancel();
+      waitForImageTimer = null;
+      isRefreshing = false;
+      showToast('直连首帧未到，正在切换临时中转重试');
     } else if (type == 'restarting-show') {
       _restartReconnectDelayTimer?.cancel();
       _restartReconnectDelayTimer = null;
