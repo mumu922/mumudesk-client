@@ -381,7 +381,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
             (4, Icons.bolt_rounded, '高性能', limit < 144 ? '远端上限 $limit FPS' : '低画质 · 144 FPS 上限'),
             for (final fps in [60, 90, 120])
               (fps, Icons.sports_esports_rounded, '临时 $fps FPS',
-                limit < fps ? '远端上限 $limit FPS' : '自定义画质 50%'),
+                limit < fps ? '远端上限 $limit FPS' : '游戏画质 100%'),
             (0, Icons.restore_rounded, '退出预设', '恢复画质与帧率偏好'),
           ])
             SizedBox(

@@ -263,6 +263,7 @@ mod hw {
                 width,
                 height,
                 quality,
+                fps: DEFAULT_FPS,
                 keyframe_interval: None,
             }),
             false,

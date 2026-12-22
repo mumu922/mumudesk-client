@@ -92,7 +92,10 @@ impl LoginConfigHandler {
         let mut options = OptionMessage::default();
         match target {
             60 | 90 | 120 | 144 => {
-                options.custom_image_quality = 50 << 8;
+                // High-FPS game profiles need a 100% quality target on 1440p-class
+                // displays. 50% capped the encoder near 3.7 Mbps and made dragging
+                // look soft even when the direct link had ample capacity.
+                options.custom_image_quality = 100 << 8;
                 options.custom_fps = target;
             }
             1 => {
@@ -627,7 +630,7 @@ mod tests {
         for fps in [60, 90, 120, 144] {
             let active = login.game_options(fps).unwrap();
             assert_eq!(active.custom_fps, fps);
-            assert_eq!(active.custom_image_quality, 50 << 8);
+            assert_eq!(active.custom_image_quality, 100 << 8);
         }
         let restored = login.game_options(0).unwrap();
         assert_eq!(restored.custom_image_quality, 82 << 8);

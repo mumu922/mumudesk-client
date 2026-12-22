@@ -49,6 +49,8 @@ pub struct HwRamEncoderConfig {
     pub width: usize,
     pub height: usize,
     pub quality: f32,
+    /// Target stream cadence negotiated by the video QoS controller.
+    pub fps: i32,
     pub keyframe_interval: Option<usize>,
 }
 
@@ -80,13 +82,21 @@ impl EncoderApi for HwRamEncoder {
                     pixfmt: DEFAULT_PIXFMT,
                     align: HW_STRIDE_ALIGN as _,
                     kbs: bitrate as i32,
-                    fps: DEFAULT_FPS,
+                    fps: config.fps.clamp(1, 240),
                     gop,
                     quality: DEFAULT_HW_QUALITY,
                     rc,
                     q: -1,
                     thread_count: codec_thread_num(16) as _, // ffmpeg's thread_count is used for cpu
                 };
+                log::info!(
+                    "hardware encoder init backend={} size={}x{} fps={} bitrate_kbps={} pixel_format=NV12",
+                    config.name,
+                    config.width,
+                    config.height,
+                    ctx.fps,
+                    bitrate
+                );
                 let format = match Encoder::format_from_name(config.name.clone()) {
                     Ok(format) => format,
                     Err(_) => {

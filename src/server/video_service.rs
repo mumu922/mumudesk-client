@@ -282,13 +282,10 @@ impl VideoFrameController {
         }
     }
 
-    #[tokio::main(flavor = "current_thread")]
-    async fn try_wait_next(&mut self, fetched_conn_ids: &mut HashSet<i32>, timeout_millis: u64) {
+    fn try_wait_next(&mut self, fetched_conn_ids: &mut HashSet<i32>) -> bool {
         if self.send_conn_ids.is_empty() {
-            return;
+            return true;
         }
-
-        let timeout_dur = Duration::from_millis(timeout_millis as u64);
         let receiver = {
             match FRAME_FETCHED_NOTIFIERS
                 .lock()
@@ -297,34 +294,100 @@ impl VideoFrameController {
             {
                 Some(notifier) => notifier.1.clone(),
                 None => {
-                    return;
+                    return false;
                 }
             }
         };
-        let mut receiver_guard = receiver.lock().await;
-        match tokio::time::timeout(timeout_dur, receiver_guard.recv()).await {
-            Err(_) => {
-                // break if timeout
-                // log::error!("blocking wait frame receiving timeout {}", timeout_millis);
-            }
-            Ok(Some((id, instant))) => {
+        let Ok(mut receiver_guard) = receiver.try_lock() else {
+            return false;
+        };
+        let mut received = false;
+        while let Ok((id, instant)) = receiver_guard.try_recv() {
+            received = true;
                 if let Some(tm) = instant {
                     log::trace!("Channel recv latency: {}", tm.elapsed().as_secs_f32());
                 }
                 fetched_conn_ids.insert(id);
+        }
+        received
+    }
+}
+
+/// Keeps capture deadlines independent from the coarse Windows scheduler. The multimedia timer
+/// request is process-wide, so each video worker releases its own matching request on shutdown.
+struct FramePacer {
+    deadline: Instant,
+    last_report: Instant,
+    waited: Duration,
+    frames: u64,
+}
+
+impl FramePacer {
+    fn new() -> Self {
+        Self {
+            deadline: Instant::now(),
+            last_report: Instant::now(),
+            waited: Duration::ZERO,
+            frames: 0,
+        }
+    }
+
+    fn wait(&mut self, frame_period: Duration) {
+        let now = Instant::now();
+        self.deadline = self.deadline.max(now) + frame_period;
+        let wait_started = now;
+        loop {
+            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
             }
-            Ok(None) => {
-                // this branch would never be reached
+            if remaining > Duration::from_millis(2) {
+                std::thread::sleep(remaining - Duration::from_millis(1));
+            } else {
+                std::thread::yield_now();
             }
         }
-        while !receiver_guard.is_empty() {
-            if let Some((id, instant)) = receiver_guard.recv().await {
-                if let Some(tm) = instant {
-                    log::trace!("Channel recv latency: {}", tm.elapsed().as_secs_f32());
-                }
-                fetched_conn_ids.insert(id);
-            }
+        self.waited += wait_started.elapsed();
+        self.frames += 1;
+        if self.last_report.elapsed() >= Duration::from_secs(1) {
+            log::info!(
+                "video frame pacing active frames={} wait_ms={} period_ms={:.3}",
+                self.frames,
+                self.waited.as_secs_f32() * 1000.0,
+                frame_period.as_secs_f32() * 1000.0
+            );
+            self.last_report = Instant::now();
+            self.waited = Duration::ZERO;
+            self.frames = 0;
         }
+    }
+}
+
+#[cfg(windows)]
+struct TimerResolutionGuard;
+
+#[cfg(windows)]
+impl TimerResolutionGuard {
+    fn new() -> Self {
+        #[link(name = "winmm")]
+        unsafe extern "system" {
+            fn timeBeginPeriod(period: u32) -> u32;
+        }
+        let result = unsafe { timeBeginPeriod(1) };
+        log::info!("video frame pacing timeBeginPeriod(1) result={result}");
+        Self
+    }
+}
+
+#[cfg(windows)]
+impl Drop for TimerResolutionGuard {
+    fn drop(&mut self) {
+        #[link(name = "winmm")]
+        unsafe extern "system" {
+            fn timeEndPeriod(period: u32) -> u32;
+        }
+        let result = unsafe { timeEndPeriod(1) };
+        log::info!("video frame pacing timeEndPeriod(1) result={result}");
     }
 }
 
@@ -675,6 +738,8 @@ fn get_capturer(
 
 fn run(vs: VideoService) -> ResultType<()> {
     let mut _raii = Raii::new(vs.idx, vs.sp.name());
+    #[cfg(windows)]
+    let _timer_resolution = TimerResolutionGuard::new();
     // Wayland only support one video capturer for now. It is ok to call ensure_inited() here.
     //
     // ensure_inited() is needed because clear() may be called.
@@ -748,6 +813,7 @@ fn run(vs: VideoService) -> ResultType<()> {
     } else {
         None
     };
+    let target_fps = video_qos.fps() as i32;
     drop(video_qos);
     // Keep the original luminance plane and discard chroma before encoding.
     // As for screenshots, use RAM input while this display needs CPU pixels.
@@ -764,6 +830,7 @@ fn run(vs: VideoService) -> ResultType<()> {
         last_portable_service_running,
         vs.source,
         display_idx,
+        target_fps,
     ) {
         Ok(result) => result,
         Err(err) => {
@@ -784,6 +851,7 @@ fn run(vs: VideoService) -> ResultType<()> {
                 last_portable_service_running,
                 vs.source,
                 display_idx,
+                target_fps,
             )?
         }
     };
@@ -857,14 +925,18 @@ fn run(vs: VideoService) -> ResultType<()> {
     #[cfg(not(windows))]
     let capture_backend = "native";
     log::info!(
-        "video capture ready source={:?} display={display_idx} size={}x{} capturer={} codec={codec_format:?} hardware={} subscribers={}",
+        "video capture ready source={:?} display={display_idx} size={}x{} capturer={} codec={codec_format:?} hardware={} target_fps={} subscribers={}",
         vs.source,
         capture_width,
         capture_height,
         capture_backend,
         encoder.is_hardware(),
+        target_fps,
         sp.has_subscribes(),
     );
+    let mut frame_pacer = FramePacer::new();
+    let mut pipeline_samples = 0u64;
+    let mut pipeline_ms = 0u64;
 
     while sp.ok() {
         #[cfg(windows)]
@@ -967,6 +1039,7 @@ fn run(vs: VideoService) -> ResultType<()> {
                 slot.requested = true;
             }
         }
+        let pipeline_started = Instant::now();
         let res = match c.frame(spf) {
             Ok(frame) => {
                 repeat_encode_counter = 0;
@@ -1097,6 +1170,8 @@ fn run(vs: VideoService) -> ResultType<()> {
             }
             Err(err) => Err(err),
         };
+        pipeline_samples += 1;
+        pipeline_ms += pipeline_started.elapsed().as_millis() as u64;
 
         #[cfg(windows)]
         if !hdr_requests.is_empty() {
@@ -1234,20 +1309,27 @@ fn run(vs: VideoService) -> ResultType<()> {
             if vs.source.is_monitor() {
                 check_privacy_mode_changed(&sp, display_idx, &c)?;
             }
-            frame_controller.try_wait_next(&mut fetched_conn_ids, 300);
+            frame_controller.try_wait_next(&mut fetched_conn_ids);
             // break if all connections have received current frame
             if fetched_conn_ids.len() >= frame_controller.send_conn_ids.len() {
                 break;
             }
+            std::thread::sleep(Duration::from_millis(1));
         }
         DISPLAY_CONN_IDS.lock().unwrap().remove(&display_idx);
 
-        let elapsed = now.elapsed();
-        // may need to enable frame(timeout)
-        log::trace!("{:?} {:?}", time::Instant::now(), elapsed);
-        if elapsed < spf {
-            std::thread::sleep(spf - elapsed);
+        if pipeline_samples >= 60 {
+            log::info!(
+                "video pipeline timing samples={} avg_capture_encode_send_ms={} target_fps={} bitrate={}",
+                pipeline_samples,
+                pipeline_ms / pipeline_samples,
+                target_fps,
+                encoder.bitrate()
+            );
+            pipeline_samples = 0;
+            pipeline_ms = 0;
         }
+        frame_pacer.wait(spf);
     }
 
     Ok(())
@@ -1294,6 +1376,7 @@ fn setup_encoder(
     last_portable_service_running: bool,
     source: VideoSource,
     display_idx: usize,
+    target_fps: i32,
 ) -> ResultType<(
     Encoder,
     EncoderCfg,
@@ -1308,6 +1391,7 @@ fn setup_encoder(
         client_record || record_incoming,
         last_portable_service_running,
         source,
+        target_fps,
     );
     Encoder::set_fallback(&encoder_cfg);
     let codec_format = Encoder::negotiated_codec();
@@ -1324,6 +1408,7 @@ fn get_encoder_config(
     record: bool,
     _portable_service: bool,
     _source: VideoSource,
+    target_fps: i32,
 ) -> EncoderCfg {
     #[cfg(all(windows, feature = "vram"))]
     if _portable_service || c.is_gdi() || _source == VideoSource::Camera {
@@ -1344,6 +1429,7 @@ fn get_encoder_config(
                     width: c.width,
                     height: c.height,
                     quality,
+                    fps: target_fps,
                     feature,
                     keyframe_interval,
                 });
@@ -1356,6 +1442,7 @@ fn get_encoder_config(
                     width: c.width,
                     height: c.height,
                     quality,
+                    fps: target_fps,
                     keyframe_interval,
                 });
             }

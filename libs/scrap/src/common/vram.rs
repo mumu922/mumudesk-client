@@ -43,6 +43,8 @@ pub struct VRamEncoderConfig {
     pub width: usize,
     pub height: usize,
     pub quality: f32,
+    /// Target stream cadence negotiated by the video QoS controller.
+    pub fps: i32,
     pub feature: FeatureContext,
     pub keyframe_interval: Option<usize>,
 }
@@ -75,10 +77,19 @@ impl EncoderApi for VRamEncoder {
                         width: config.width as _,
                         height: config.height as _,
                         kbitrate: bitrate as _,
-                        framerate: 30,
+                        framerate: config.fps.clamp(1, 240),
                         gop,
                     },
                 };
+                log::info!(
+                    "D3D texture encoder init vendor={:?} size={}x{} fps={} bitrate_kbps={} format={:?}",
+                    config.feature.vendor,
+                    config.width,
+                    config.height,
+                    ctx.d.framerate,
+                    bitrate,
+                    config.feature.data_format
+                );
                 match Encoder::new(ctx.clone()) {
                     Ok(encoder) => Ok(VRamEncoder {
                         encoder,

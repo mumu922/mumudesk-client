@@ -509,6 +509,10 @@ class InputModel {
   int _lastButtons = 0;
   int _pressedMouseButtons = 0;
   Offset lastMousePos = Offset.zero;
+  // Pointer moves are latest-value coalesced at 125 Hz. Button transitions are
+  // flushed immediately so a drag never waits behind the video stream.
+  Timer? _mouseMoveTimer;
+  Map<String, dynamic>? _pendingMouseMove;
   int _lastWheelTsUs = 0;
 
   // Wheel acceleration thresholds.
@@ -556,6 +560,9 @@ class InputModel {
   InputModel(this.parent) {
     initSideButtonChannel();
     sessionId = parent.target!.sessionId;
+    _mouseMoveTimer = Timer.periodic(const Duration(milliseconds: 8), (_) {
+      _flushPendingMouseMove();
+    });
     _relativeMouse = RelativeMouseModel(
       sessionId: sessionId,
       enabled: relativeMouseMode,
@@ -1645,6 +1652,19 @@ class InputModel {
     }
   }
 
+  void _flushPendingMouseMove() {
+    final pending = _pendingMouseMove;
+    _pendingMouseMove = null;
+    if (pending == null) return;
+    bind.sessionSendMouse(sessionId: sessionId, msg: json.encode(pending));
+  }
+
+  void disposeMouseMoveCoalescing() {
+    _mouseMoveTimer?.cancel();
+    _mouseMoveTimer = null;
+    _flushPendingMouseMove();
+  }
+
   void onWindowBlur() {
     _relativeMouse.onWindowBlur();
   }
@@ -2282,8 +2302,13 @@ class InputModel {
     final evtToPeer = processEventToPeer(evt, offset,
         onExit: onExit, moveCanvas: moveCanvas, edgeScroll: edgeScroll);
     if (evtToPeer != null) {
-      bind.sessionSendMouse(
-          sessionId: sessionId, msg: json.encode(modify(evtToPeer)));
+      final message = modify(evtToPeer);
+      if (message['type'] == '') {
+        _pendingMouseMove = message;
+      } else {
+        _flushPendingMouseMove();
+        bind.sessionSendMouse(sessionId: sessionId, msg: json.encode(message));
+      }
     }
     return evtToPeer;
   }

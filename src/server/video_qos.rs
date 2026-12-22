@@ -31,7 +31,8 @@ d. second timeout / TestDelay reply => real fps is the minimum over all users;
 ratio adjust:
 a. user set image quality => update to the maximum ratio of the latest quality
 b. 3 seconds timeout => update ratio according to network delay
-    When network delay < DELAY_THRESHOLD_150MS, increase ratio, max 150kbps;
+    When network delay < DELAY_THRESHOLD_150MS, increase ratio, max 150kbps for
+    ordinary streams and 600kbps for the high-FPS game profile;
     When a user calls for a reduction (two bad replies in a row, or a probe still
     out at the second tick past two seconds), decrease ratio by the step that user's
     own delay and confirmation call for, the most conservative step over all users;
@@ -451,6 +452,16 @@ impl VideoQoS {
                 let base_bitrate = self.base_bitrate_store as f32 / self.base_ratio_store;
                 let cap_ratio = cap_kbps as f32 / base_bitrate;
                 if cap_ratio < self.ratio {
+                    hbb_common::throttled_log!(
+                        Duration::from_secs(2),
+                        info,
+                        "video ABR relay cap active relay_mbps={} cap_kbps={} base_bitrate={} target_ratio={:.3} applied_ratio={:.3}",
+                        mbps,
+                        cap_kbps,
+                        base_bitrate,
+                        self.ratio,
+                        cap_ratio.max(BR_MIN_HIGH_RESOLUTION)
+                    );
                     return cap_ratio.max(BR_MIN_HIGH_RESOLUTION);
                 }
             }
@@ -967,9 +978,14 @@ impl VideoQoS {
         let current_ratio = self.ratio;
         let current_bitrate = self.bitrate();
 
-        // Calculate ratio for adding 150kbps bandwidth
-        let ratio_add_150kbps = if current_bitrate > 0 {
-            Some((current_bitrate + 150) as f32 * current_ratio / current_bitrate as f32)
+        // Calculate ratio for a bounded quality recovery step.
+        let bitrate_step_kbps = if self.fps() >= 60 || target_ratio >= BR_BEST {
+            600
+        } else {
+            150
+        };
+        let ratio_add_step = if current_bitrate > 0 {
+            Some((current_bitrate + bitrate_step_kbps) as f32 * current_ratio / current_bitrate as f32)
         } else {
             None
         };
@@ -997,13 +1013,29 @@ impl VideoQoS {
         }
 
         // Limit quality increase rate for better stability
-        if let Some(ratio_add_150kbps) = ratio_add_150kbps {
-            if v > ratio_add_150kbps
-                && ratio_add_150kbps > current_ratio
+        if let Some(ratio_add_step) = ratio_add_step {
+            if v > ratio_add_step
+                && ratio_add_step > current_ratio
                 && current_ratio >= BR_SPEED
             {
-                v = ratio_add_150kbps;
+                v = ratio_add_step;
             }
+        }
+
+        if (v - current_ratio).abs() > f32::EPSILON {
+            hbb_common::throttled_log!(
+                Duration::from_secs(2),
+                info,
+                "video ABR adjust dynamic={} delay_ms={} fps={} bitrate={} ratio {:.3}->{:.3} target={:.3} step_kbps={}",
+                dynamic_screen,
+                max_delay,
+                self.fps(),
+                current_bitrate,
+                current_ratio,
+                v,
+                target_ratio,
+                bitrate_step_kbps
+            );
         }
 
         if reduction.is_some() {

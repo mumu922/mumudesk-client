@@ -2935,7 +2935,9 @@ impl<T: InvokeUiSession> Remote<T> {
                                 self.handler.msgbox(
                                     "on-foreground-elevated",
                                     "Prompt",
-                                    "elevated_foreground_window_tip",
+                                    &crate::client::translate(
+                                        "elevated_foreground_window_tip".to_owned(),
+                                    ),
                                     "",
                                 );
                             } else {
@@ -2948,7 +2950,9 @@ impl<T: InvokeUiSession> Remote<T> {
                         {
                             let msgtype = "custom-elevated-foreground-nocancel";
                             let title = "Prompt";
-                            let text = "elevated_foreground_window_tip";
+                            let text = &crate::client::translate(
+                                "elevated_foreground_window_tip".to_owned(),
+                            );
                             let link = "";
                             if elevated && keyboard {
                                 self.handler.msgbox(msgtype, title, text, link);
