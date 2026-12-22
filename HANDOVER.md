@@ -6,7 +6,7 @@
 
 `C:\Users\Administrator\Downloads\MuMuDesk-1.1.13-rc1-stage`
 
-构建时间为 `2026-12-22 19:55 Asia/Shanghai`，About/构建元数据使用提交短哈希 `66d1974`。候选目录包含：
+构建时间为 `2026-12-22 20:24 Asia/Shanghai`，About/构建元数据使用提交短哈希 `66d1974`。候选目录包含：
 
 - `MuMuDesk-1.1.13-rc1-windows-x86_64-install.msi`
 - `MuMuDesk-1.1.13-rc1-windows-x86_64-portable.exe`
@@ -15,8 +15,8 @@
 校验值如下：
 
 ```text
-79d6d31df84044031f47213962321c0cec5519bed3c77d72ec8904e4c8637494  MuMuDesk-1.1.13-rc1-windows-x86_64-install.msi
-fc6c80b1ddab566d3d468a5782b61dd7e6e76692711c3a7894b7c31d55f673f8  MuMuDesk-1.1.13-rc1-windows-x86_64-portable.exe
+937c23df1c92c264dd8f0e1c0bc11cb5b28e247b24c9568dfa0a8ecc9bc73bbd  MuMuDesk-1.1.13-rc1-windows-x86_64-install.msi
+e8cbec41f201a817b5faac711895084cae95135e4a8b70981322759c7e45bd76  MuMuDesk-1.1.13-rc1-windows-x86_64-portable.exe
 ```
 
 ### 本轮已真实通过（限定范围）
