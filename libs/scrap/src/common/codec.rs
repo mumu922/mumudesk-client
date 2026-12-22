@@ -890,7 +890,10 @@ pub fn allow_d3d_render() -> bool {
     option2bool(OPTION, &hbb_common::config::LocalConfig::get_option(OPTION))
 }
 
-pub const BR_BEST: f32 = 1.5;
+// Best quality is a bitrate budget, not a display percentage. 2.6 keeps a
+// healthy 1080p60 H.265 stream around the 6 Mbps starting point while relay
+// caps and congestion control still clamp it for constrained routes.
+pub const BR_BEST: f32 = 2.6;
 pub const BR_BALANCED: f32 = 0.67;
 pub const BR_SPEED: f32 = 0.5;
 

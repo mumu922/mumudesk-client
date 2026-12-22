@@ -59,10 +59,10 @@ const MIN_AUTO_FPS: u32 = 5;
 const BR_MAX: f32 = 40.0; // 2000 * 2 / 100
 const BR_MIN: f32 = 0.2;
 const BR_MIN_HIGH_RESOLUTION: f32 = 0.1; // For high resolution, BR_MIN is still too high, so we set a lower limit
-const MAX_BR_MULTIPLE: f32 = 1.0;
+const MAX_BR_MULTIPLE: f32 = 1.5;
 
 const HISTORY_DELAY_LEN: usize = 2;
-const ADJUST_RATIO_INTERVAL: usize = 3; // Adjust quality ratio every 3 seconds
+const ADJUST_RATIO_INTERVAL: usize = 2; // Adjust quality ratio every 2 seconds
 const DYNAMIC_SCREEN_THRESHOLD: usize = 2; // Allow increase quality ratio if encode more than 2 times in one second
 const DELAY_THRESHOLD_150MS: u32 = 150; // 150ms is the threshold for good network condition
 const RESTORE_GUARD_SAMPLES: u8 = 5; // A restored level that congests this soon is lowered
@@ -651,7 +651,10 @@ impl VideoQoS {
             } else if q == ImageQuality::Best.value() {
                 Quality::Best
             } else {
-                let b = ((q >> 8 & 0xFFF) * 2) as f32 / 100.0;
+                // The UI value is a percentage. Keep 100% in the same budget
+                // family as Best so a game preset does not silently fall back
+                // to a ~4 Mbps encoder target on a healthy direct link.
+                let b = ((q >> 8 & 0xFFF) as f32 * BR_BEST) / 100.0;
                 Quality::Custom(b.clamp(BR_MIN, BR_MAX))
             }
         };
@@ -991,7 +994,14 @@ impl VideoQoS {
         };
 
         let min = self.min_ratio();
-        let max = target_ratio * MAX_BR_MULTIPLE;
+        // Best-quality direct streams may probe 50% above the nominal quality
+        // target while the link is healthy. Relay caps are still applied by
+        // ratio(), and lower quality presets keep their explicit ceiling.
+        let max = if target_ratio >= BR_BEST {
+            target_ratio * MAX_BR_MULTIPLE
+        } else {
+            target_ratio
+        };
 
         let mut v = current_ratio;
 

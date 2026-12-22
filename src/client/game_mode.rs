@@ -100,18 +100,18 @@ impl LoginConfigHandler {
             }
             1 => {
                 options.image_quality = ImageQuality::Low.into();
-                options.custom_fps = 30;
+                options.custom_fps = self.saved_game_fps();
             }
             2 => {
                 options.image_quality = ImageQuality::Balanced.into();
-                options.custom_fps = 30;
+                options.custom_fps = self.saved_game_fps();
             }
             3 => {
                 options.image_quality = ImageQuality::Best.into();
-                options.custom_fps = 30;
+                options.custom_fps = self.saved_game_fps();
             }
             4 => {
-                options.image_quality = ImageQuality::Low.into();
+                options.image_quality = ImageQuality::Best.into();
                 options.custom_fps = 144;
             }
             0 if self.image_quality == "custom" => {
@@ -124,11 +124,7 @@ impl LoginConfigHandler {
                     .get_image_quality_enum(&self.image_quality, false)
                     .unwrap_or(ImageQuality::Balanced)
                     .into();
-                options.custom_fps = if self.get_option("game-manual-fps") == "Y" {
-                    self.saved_game_fps()
-                } else {
-                    30
-                };
+                options.custom_fps = self.saved_game_fps();
             }
             _ => return None,
         }
@@ -136,11 +132,25 @@ impl LoginConfigHandler {
     }
 
     fn saved_game_fps(&self) -> i32 {
-        self.options
+        let fps = self
+            .options
             .get("custom-fps")
-            .and_then(|value| value.parse().ok())
+            .and_then(|value| {
+                value
+                    .parse::<f32>()
+                    .ok()
+                    .map(|fps| fps.round() as i32)
+            })
             .filter(|fps| (5..=144).contains(fps))
-            .unwrap_or(30)
+            .unwrap_or(60);
+        // A pre-MuMuDesk config commonly contains the old implicit 30 FPS
+        // value without the manual marker. Treat only that combination as the
+        // migration default. Explicitly saved 30 FPS remains untouched.
+        if fps == 30 && self.get_option("game-manual-fps") != "Y" {
+            60
+        } else {
+            fps
+        }
     }
 
     pub(super) fn supports_game_feedback(&self) -> bool {
@@ -211,7 +221,7 @@ impl LoginConfigHandler {
             Edit::Quality { value } => {
                 options.image_quality = self.get_image_quality_enum(value, false)?.into();
                 options.custom_image_quality = 0;
-                options.custom_fps = 30;
+                options.custom_fps = self.saved_game_fps();
             }
             Edit::Custom { value } if (10..=2000).contains(value) => {
                 options.image_quality = ImageQuality::NotSet.into();
@@ -272,7 +282,6 @@ impl LoginConfigHandler {
             }
             Edit::Quality { value } => {
                 config.image_quality = value.clone();
-                config.options.remove("game-manual-fps");
             }
             Edit::Custom { value } => {
                 config.image_quality = "custom".to_owned();
@@ -649,11 +658,7 @@ mod tests {
         let restored = login.game_options(0).unwrap();
         assert_eq!(restored.image_quality.enum_value(), Ok(ImageQuality::Best));
         assert_eq!(restored.custom_image_quality, 0);
-        assert_eq!(restored.custom_fps, 30);
-        login
-            .config
-            .options
-            .insert("game-manual-fps".to_owned(), "Y".to_owned());
+        assert_eq!(restored.custom_fps, 48);
         assert_eq!(login.game_options(0).unwrap().custom_fps, 48);
     }
 
@@ -666,10 +671,6 @@ mod tests {
         login
             .config
             .options
-            .insert("game-manual-fps".to_owned(), "Y".to_owned());
-        login
-            .config
-            .options
             .insert("custom-fps".to_owned(), "48".to_owned());
         let options = login.get_option_message(false).unwrap();
         assert_eq!(options.custom_fps, 48);
@@ -679,10 +680,10 @@ mod tests {
     fn game_presets_apply_supported_quality_and_fps_pairs() {
         let login = LoginConfigHandler::default();
         let presets = [
-            (1, ImageQuality::Low, 30),
-            (2, ImageQuality::Balanced, 30),
-            (3, ImageQuality::Best, 30),
-            (4, ImageQuality::Low, 144),
+            (1, ImageQuality::Low, 60),
+            (2, ImageQuality::Balanced, 60),
+            (3, ImageQuality::Best, 60),
+            (4, ImageQuality::Best, 144),
         ];
         for (preset, quality, fps) in presets {
             let options = login.game_options(preset).unwrap();
@@ -690,6 +691,17 @@ mod tests {
             assert_eq!(options.custom_fps, fps);
             assert_eq!(options.custom_image_quality, 0);
         }
+    }
+
+    #[test]
+    fn legacy_float_fps_is_migrated_without_clearing_the_preference() {
+        let mut login = LoginConfigHandler::default();
+        login.config.image_quality = "best".to_owned();
+        login
+            .config
+            .options
+            .insert("custom-fps".to_owned(), "144.0".to_owned());
+        assert_eq!(login.game_options(0).unwrap().custom_fps, 144);
     }
 
     #[test]

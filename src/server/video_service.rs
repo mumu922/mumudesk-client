@@ -317,6 +317,7 @@ impl VideoFrameController {
 /// request is process-wide, so each video worker releases its own matching request on shutdown.
 struct FramePacer {
     deadline: Instant,
+    period: Option<Duration>,
     last_report: Instant,
     waited: Duration,
     frames: u64,
@@ -326,6 +327,7 @@ impl FramePacer {
     fn new() -> Self {
         Self {
             deadline: Instant::now(),
+            period: None,
             last_report: Instant::now(),
             waited: Duration::ZERO,
             frames: 0,
@@ -334,7 +336,17 @@ impl FramePacer {
 
     fn wait(&mut self, frame_period: Duration) {
         let now = Instant::now();
-        self.deadline = self.deadline.max(now) + frame_period;
+        if frame_period.is_zero() {
+            return;
+        }
+        if self.period != Some(frame_period) {
+            self.period = Some(frame_period);
+            self.deadline = now;
+            log::info!(
+                "video frame pacing period changed period_ms={:.3}",
+                frame_period.as_secs_f32() * 1000.0
+            );
+        }
         let wait_started = now;
         loop {
             let remaining = self.deadline.saturating_duration_since(Instant::now());
@@ -344,9 +356,13 @@ impl FramePacer {
             if remaining > Duration::from_millis(2) {
                 std::thread::sleep(remaining - Duration::from_millis(1));
             } else {
-                std::thread::yield_now();
+                std::thread::sleep(remaining);
             }
         }
+        // Keep the schedule anchored to the previous deadline. If capture or encoding
+        // overran one or more slots, skip those expired slots instead of appending a
+        // complete period to the end of the work and slowly drifting below target FPS.
+        self.deadline = next_frame_deadline(self.deadline, Instant::now(), frame_period);
         self.waited += wait_started.elapsed();
         self.frames += 1;
         if self.last_report.elapsed() >= Duration::from_secs(1) {
@@ -361,6 +377,19 @@ impl FramePacer {
             self.frames = 0;
         }
     }
+
+    fn capture_budget(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+}
+
+fn next_frame_deadline(deadline: Instant, now: Instant, period: Duration) -> Instant {
+    if period.is_zero() || deadline > now {
+        return deadline;
+    }
+    let elapsed = now.duration_since(deadline);
+    let slots = elapsed.as_nanos() / period.as_nanos() + 1;
+    deadline + period.saturating_mul(slots.min(u32::MAX as u128) as u32)
 }
 
 #[cfg(windows)]
@@ -956,6 +985,15 @@ fn run(vs: VideoService) -> ResultType<()> {
             &mut second_instant,
             &sp.name(),
         )?;
+        let negotiated_fps = VIDEO_QOS.lock().unwrap().fps() as i32;
+        if negotiated_fps != target_fps {
+            log::info!(
+                "video encoder fps renegotiation requested configured_fps={} requested_fps={} action=rebuild",
+                target_fps,
+                negotiated_fps
+            );
+            bail!("SWITCH");
+        }
         // On macOS, a refresh here would destroy a hardware encoder that has been fed a frame but
         // not yet produced its first packet, restarting the warm-up forever. Defer until it has;
         // one that never does is still switched away from by max_fail_times in handle_one_frame.
@@ -1008,6 +1046,12 @@ fn run(vs: VideoService) -> ResultType<()> {
                 bail!("Desktop changed");
             }
         }
+        // Pace before capture so the capture call receives only the time left in
+        // this frame slot. Work done by capture/convert/encode/send therefore
+        // consumes the slot instead of being followed by another full-period
+        // sleep.
+        frame_pacer.wait(spf);
+        let capture_budget = frame_pacer.capture_budget();
         let now = time::Instant::now();
         if vs.source.is_monitor() && last_check_displays.elapsed().as_millis() > 1000 {
             last_check_displays = now;
@@ -1040,7 +1084,7 @@ fn run(vs: VideoService) -> ResultType<()> {
             }
         }
         let pipeline_started = Instant::now();
-        let res = match c.frame(spf) {
+        let res = match c.frame(capture_budget) {
             Ok(frame) => {
                 repeat_encode_counter = 0;
                 if frame.valid() {
@@ -1329,7 +1373,6 @@ fn run(vs: VideoService) -> ResultType<()> {
             pipeline_samples = 0;
             pipeline_ms = 0;
         }
-        frame_pacer.wait(spf);
     }
 
     Ok(())
@@ -1839,11 +1882,27 @@ fn check_qos(
 ) -> ResultType<()> {
     let mut video_qos = VIDEO_QOS.lock().unwrap();
     *spf = video_qos.spf();
-    if *ratio != video_qos.ratio() {
-        *ratio = video_qos.ratio();
+    let requested_ratio = video_qos.ratio();
+    if *ratio != requested_ratio {
         if encoder.support_changing_quality() {
-            allow_err!(encoder.set_quality(*ratio));
-            video_qos.store_bitrate(encoder.bitrate());
+            match encoder.set_quality(requested_ratio) {
+                Ok(()) => {
+                    *ratio = requested_ratio;
+                    video_qos.store_bitrate(encoder.bitrate());
+                    log::info!(
+                        "video encoder quality applied ratio={} bitrate={}",
+                        requested_ratio,
+                        encoder.bitrate()
+                    );
+                }
+                Err(err) => {
+                    log::warn!(
+                        "video encoder quality rejected ratio={} previous_ratio={} reason={err:#}",
+                        requested_ratio,
+                        *ratio
+                    );
+                }
+            }
         } else {
             // Now only vaapi doesn't support changing quality
             if !video_qos.in_vbr_state() && !video_qos.latest_quality().is_custom() {
@@ -1988,7 +2047,8 @@ fn handle_screenshot(
 
 #[cfg(test)]
 mod tests {
-    use super::{neutralize_chroma, refresh_allowed};
+    use super::{neutralize_chroma, next_frame_deadline, refresh_allowed};
+    use std::time::Duration;
 
     #[cfg(windows)]
     #[test]
@@ -2048,5 +2108,33 @@ mod tests {
         assert!(refresh_allowed(false, false, true));
         // Nothing fed yet: no warm-up to lose, and a refresh can restart a stalled capturer.
         assert!(refresh_allowed(true, false, false));
+    }
+
+    #[test]
+    fn frame_pacer_does_not_double_count_processing_time() {
+        let origin = std::time::Instant::now();
+        for fps in [30u64, 60, 90, 120, 144] {
+            let period = Duration::from_secs_f64(1.0 / fps as f64);
+            for work_ms in [0u64, 2, 4, 8, 12, 20] {
+                let now = origin + Duration::from_millis(work_ms);
+                let next = next_frame_deadline(origin, now, period);
+                assert!(next > now || work_ms >= period.as_millis() as u64);
+                if work_ms < period.as_millis() as u64 {
+                    assert_eq!(next.duration_since(origin), period);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn frame_pacer_skips_expired_slots_and_reanchors_on_fps_change() {
+        let origin = std::time::Instant::now();
+        let p60 = Duration::from_millis(16);
+        let p120 = Duration::from_millis(8);
+        let delayed = origin + Duration::from_millis(40);
+        let next = next_frame_deadline(origin, delayed, p60);
+        assert_eq!(next.duration_since(origin), Duration::from_millis(48));
+        let changed = next_frame_deadline(delayed, delayed, p120);
+        assert_eq!(changed.duration_since(delayed), p120);
     }
 }

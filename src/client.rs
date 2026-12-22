@@ -3592,30 +3592,34 @@ impl LoginConfigHandler {
         }
         #[cfg(feature = "flutter")]
         if q == "custom"
-            || (cfg!(windows)
-                && self.conn_type == ConnType::DEFAULT_CONN
-                && self.get_option("game-manual-fps") == "Y")
+            || (cfg!(windows) && self.conn_type == ConnType::DEFAULT_CONN)
         {
-            if let Some(custom_fps) = self.options.get("custom-fps") {
-                let mut custom_fps = custom_fps.parse().unwrap_or(30);
-                #[cfg(windows)]
-                {
-                    // The negotiated peer capability is represented by the
-                    // game-mode response. Do not use the product version as a
-                    // capability gate, and keep the protocol ceiling aligned
-                    // with the 144 FPS feature field.
-                    custom_fps = if (5..=144).contains(&custom_fps) {
-                        custom_fps.min(144)
-                    } else {
-                        30
-                    };
-                }
-                if !allow_more && custom_fps > 30 {
-                    custom_fps = 30;
-                }
-                msg.custom_fps = custom_fps;
-                *self.custom_fps.lock().unwrap() = Some(custom_fps as _);
+            let mut custom_fps = self
+                .options
+                .get("custom-fps")
+                .and_then(|value| value.parse::<f32>().ok())
+                .map(|fps| fps.round() as i32)
+                .unwrap_or(60);
+            if custom_fps == 30 && self.get_option("game-manual-fps") != "Y" {
+                custom_fps = 60;
             }
+            #[cfg(windows)]
+            {
+                // The negotiated peer capability is represented by the
+                // game-mode response. Do not use the product version as a
+                // capability gate, and keep the protocol ceiling aligned
+                // with the 144 FPS feature field.
+                custom_fps = if (5..=144).contains(&custom_fps) {
+                    custom_fps.min(144)
+                } else {
+                    60
+                };
+            }
+            if !allow_more && custom_fps > 30 {
+                custom_fps = 30;
+            }
+            msg.custom_fps = custom_fps;
+            *self.custom_fps.lock().unwrap() = Some(custom_fps as _);
         }
         let view_only = self.get_toggle_option("view-only");
         if view_only {
@@ -3794,10 +3798,6 @@ impl LoginConfigHandler {
         }
         let mut config = self.load_config();
         config.image_quality = value;
-        #[cfg(all(windows, feature = "flutter"))]
-        if config.image_quality != "custom" {
-            config.options.remove("game-manual-fps");
-        }
         self.save_config(config);
         res
     }

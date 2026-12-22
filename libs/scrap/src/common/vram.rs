@@ -63,11 +63,12 @@ impl EncoderApi for VRamEncoder {
     {
         match cfg {
             EncoderCfg::VRAM(config) => {
-                let bitrate = Self::bitrate(
+                let bitrate = Self::bitrate_for_fps(
                     config.feature.data_format,
                     config.width,
                     config.height,
                     config.quality,
+                    config.fps,
                 );
                 let gop = config.keyframe_interval.unwrap_or(MAX_GOP as _) as i32;
                 let ctx = EncodeContext {
@@ -175,16 +176,25 @@ impl EncoderApi for VRamEncoder {
     }
 
     fn set_quality(&mut self, ratio: f32) -> ResultType<()> {
-        let bitrate = Self::bitrate(
+        let bitrate = Self::bitrate_for_fps(
             self.ctx.f.data_format,
             self.ctx.d.width as _,
             self.ctx.d.height as _,
             ratio,
+            self.ctx.d.framerate,
         );
         if bitrate > 0 {
-            if self.encoder.set_bitrate((bitrate) as _).is_ok() {
-                self.bitrate = bitrate;
-            }
+            self.encoder
+                .set_bitrate(bitrate as _)
+                .map_err(|err| anyhow!("VRAM encoder bitrate update failed: {err:?}"))?;
+            self.bitrate = bitrate;
+            log::info!(
+                "VRAM encoder bitrate applied requested_ratio={} configured_bitrate_kbps={} driver_result=ok",
+                ratio,
+                bitrate
+            );
+        } else {
+            bail!("VRAM encoder calculated an invalid bitrate for quality={ratio}");
         }
         Ok(())
     }
@@ -296,7 +306,23 @@ impl VRamEncoder {
     }
 
     pub fn bitrate(fmt: DataFormat, width: usize, height: usize, ratio: f32) -> u32 {
-        crate::hwcodec::HwRamEncoder::calc_bitrate(width, height, ratio, fmt == DataFormat::H264)
+        Self::bitrate_for_fps(fmt, width, height, ratio, 60)
+    }
+
+    pub fn bitrate_for_fps(
+        fmt: DataFormat,
+        width: usize,
+        height: usize,
+        ratio: f32,
+        fps: i32,
+    ) -> u32 {
+        crate::hwcodec::HwRamEncoder::bitrate_for_fps(
+            if fmt == DataFormat::H264 { "h264" } else { "hevc" },
+            width,
+            height,
+            ratio,
+            fps,
+        )
     }
 
     pub fn set_not_use(video_service_name: String, not_use: bool) {

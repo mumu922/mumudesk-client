@@ -1881,9 +1881,10 @@ impl<T: InvokeUiSession> Remote<T> {
         });
         let custom_fps = self.handler.lc.read().unwrap().custom_fps.clone();
         let custom_fps = custom_fps.lock().unwrap().clone();
-        let mut custom_fps = custom_fps.unwrap_or(30);
+        let default_custom_fps = if cfg!(windows) && direct { 60 } else { 30 };
+        let mut custom_fps = custom_fps.unwrap_or(default_custom_fps);
         if custom_fps < 5 || custom_fps > (if cfg!(windows) { 144 } else { 120 }) {
-            custom_fps = 30;
+            custom_fps = default_custom_fps;
         }
         #[cfg(all(windows, feature = "flutter"))]
         let (lock_fps, separate_auto_limit) = {

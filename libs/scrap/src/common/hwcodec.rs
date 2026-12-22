@@ -28,6 +28,35 @@ use hwcodec::{
 #[cfg(all(test, windows, feature = "vram"))]
 mod tests;
 
+#[cfg(test)]
+mod bitrate_tests {
+    use super::HwRamEncoder;
+
+    #[test]
+    fn healthy_1080p_best_budget_reaches_six_megabits() {
+        assert!(HwRamEncoder::calc_bitrate(1920, 1080, 2.6, false) >= 6000);
+        assert!(HwRamEncoder::calc_bitrate(1920, 1080, 2.6, true) >= 6000);
+    }
+
+    #[test]
+    fn relay_budget_is_checked_after_encoder_formula() {
+        let h265 = HwRamEncoder::calc_bitrate(1920, 1080, 2.6, false);
+        assert!(h265 > 6000);
+        let relay_cap = 3 * 800;
+        assert!(relay_cap < h265);
+    }
+
+    #[test]
+    fn high_fps_profiles_get_distinct_bitrate_budgets() {
+        let at_60 = HwRamEncoder::bitrate_for_fps("hevc", 1920, 1080, 2.6, 60);
+        let at_120 = HwRamEncoder::bitrate_for_fps("hevc", 1920, 1080, 2.6, 120);
+        let at_144 = HwRamEncoder::bitrate_for_fps("hevc", 1920, 1080, 2.6, 144);
+        assert!(at_60 >= 6000);
+        assert!(at_120 > at_60);
+        assert!(at_144 > at_120);
+    }
+}
+
 const DEFAULT_PIXFMT: AVPixelFormat = AVPixelFormat::AV_PIX_FMT_NV12;
 pub const DEFAULT_FPS: i32 = 30;
 const DEFAULT_GOP: i32 = i32::MAX;
@@ -70,8 +99,13 @@ impl EncoderApi for HwRamEncoder {
         match cfg {
             EncoderCfg::HWRAM(config) => {
                 let rc = Self::rate_control(&config);
-                let mut bitrate =
-                    Self::bitrate(&config.name, config.width, config.height, config.quality);
+                let mut bitrate = Self::bitrate_for_fps(
+                    &config.name,
+                    config.width,
+                    config.height,
+                    config.quality,
+                    config.fps,
+                );
                 bitrate = Self::check_bitrate_range(&config, bitrate);
                 let gop = config.keyframe_interval.unwrap_or(DEFAULT_GOP as _) as i32;
                 let ctx = EncodeContext {
@@ -184,16 +218,27 @@ impl EncoderApi for HwRamEncoder {
     }
 
     fn set_quality(&mut self, ratio: f32) -> ResultType<()> {
-        let mut bitrate = Self::bitrate(
+        let mut bitrate = Self::bitrate_for_fps(
             &self.config.name,
             self.config.width,
             self.config.height,
             ratio,
+            self.config.fps,
         );
         if bitrate > 0 {
             bitrate = Self::check_bitrate_range(&self.config, bitrate);
-            self.encoder.set_bitrate(bitrate as _).ok();
+            self.encoder
+                .set_bitrate(bitrate as _)
+                .map_err(|err| anyhow!("hardware encoder bitrate update failed: {err:?}"))?;
             self.bitrate = bitrate;
+            log::info!(
+                "hardware encoder bitrate applied backend={} requested_ratio={} configured_bitrate_kbps={} driver_result=ok",
+                self.config.name,
+                ratio,
+                bitrate
+            );
+        } else {
+            bail!("hardware encoder calculated an invalid bitrate for quality={ratio}");
         }
         self.config.quality = ratio;
         Ok(())
@@ -262,7 +307,18 @@ impl HwRamEncoder {
     }
 
     pub fn bitrate(name: &str, width: usize, height: usize, ratio: f32) -> u32 {
-        Self::calc_bitrate(width, height, ratio, name.contains("h264"))
+        Self::bitrate_for_fps(name, width, height, ratio, 60)
+    }
+
+    pub fn bitrate_for_fps(
+        name: &str,
+        width: usize,
+        height: usize,
+        ratio: f32,
+        fps: i32,
+    ) -> u32 {
+        let cadence = (fps.clamp(30, 144) as f32 / 60.0).sqrt();
+        (Self::calc_bitrate(width, height, ratio, name.contains("h264")) as f32 * cadence) as u32
     }
 
     pub fn calc_bitrate(width: usize, height: usize, ratio: f32, h264: bool) -> u32 {

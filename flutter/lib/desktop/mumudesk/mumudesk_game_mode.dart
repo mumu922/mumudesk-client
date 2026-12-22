@@ -375,10 +375,10 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
         final columns = constraints.maxWidth >= 400 ? 2 : 1;
         return Wrap(spacing: 8, runSpacing: 8, children: [
           for (final (value, icon, label, description) in [
-            (1, Icons.air_rounded, '流畅', '低画质 · 30 FPS'),
-            (2, Icons.balance_rounded, '均衡', '均衡画质 · 30 FPS'),
-            (3, Icons.landscape_rounded, '画质', '高画质 · 30 FPS'),
-            (4, Icons.bolt_rounded, '高性能', limit < 144 ? '远端上限 $limit FPS' : '低画质 · 144 FPS 上限'),
+            (1, Icons.air_rounded, '流畅', '低画质 · 保留帧率偏好'),
+            (2, Icons.balance_rounded, '均衡', '均衡画质 · 保留帧率偏好'),
+            (3, Icons.landscape_rounded, '画质', '高画质 · 保留帧率偏好'),
+            (4, Icons.bolt_rounded, '高性能', limit < 144 ? '远端上限 $limit FPS' : '高画质 · 144 FPS 上限'),
             for (final fps in [60, 90, 120])
               (fps, Icons.sports_esports_rounded, '临时 $fps FPS',
                 limit < fps ? '远端上限 $limit FPS' : '游戏画质 100%'),

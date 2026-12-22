@@ -1191,9 +1191,10 @@ _connectDialog(
 
 void showWaitUacDialog(
     SessionID sessionId, OverlayDialogManager dialogManager, String type) {
-  dialogManager.dismissAll();
+  final tag = '$sessionId-$type';
+  if (dialogManager.existing(tag)) return;
   dialogManager.show(
-      tag: '$sessionId-wait-uac',
+      tag: tag,
       (setState, close, context) => CustomAlertDialog(
             title: null,
             content: msgboxContent(type, 'Wait', 'wait_accept_uac_tip'),
@@ -1380,11 +1381,14 @@ void showRequestElevationDialog(
 }
 
 void _showMuMuAdminStatusDialog(
-    SessionID sessionId, String title, String text, OverlayDialogManager manager) {
-  manager.show(tag: '$sessionId-admin-status', (setState, close, context) {
+    SessionID sessionId, String type, String title, String text,
+    OverlayDialogManager manager) {
+  final tag = '$sessionId-$type';
+  if (manager.existing(tag)) return;
+  manager.show(tag: tag, (setState, close, context) {
     return CustomAlertDialog(
-      title: Text(title),
-      content: Text(text),
+      title: Text(translate(title)),
+      content: Text(translate(text)),
       actions: [dialogButton('知道了', onPressed: close)],
       onSubmit: close,
       onCancel: close,
@@ -1400,10 +1404,11 @@ void showOnBlockDialog(
   OverlayDialogManager dialogManager,
 ) {
   if (isMuMuDeskWindows) {
-    _showMuMuAdminStatusDialog(sessionId, title, text, dialogManager);
+    _showMuMuAdminStatusDialog(sessionId, type, title, text, dialogManager);
     return;
   }
-  if (dialogManager.existing('$sessionId-wait-uac') ||
+  if (dialogManager.existing('$sessionId-$type') ||
+      dialogManager.existing('$sessionId-wait-uac') ||
       dialogManager.existing('$sessionId-request-elevation')) {
     return;
   }
@@ -1430,7 +1435,7 @@ void showOnBlockDialog(
 void showElevationError(SessionID sessionId, String type, String title,
     String text, OverlayDialogManager dialogManager) {
   if (isMuMuDeskWindows) {
-    _showMuMuAdminStatusDialog(sessionId, title, text, dialogManager);
+    _showMuMuAdminStatusDialog(sessionId, type, title, text, dialogManager);
     return;
   }
   dialogManager.show(tag: '$sessionId-$type', (setState, close, context) {
