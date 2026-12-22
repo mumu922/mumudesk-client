@@ -21,7 +21,8 @@ env:
   LLVM_VERSION: '15.0.6'
   VCPKG_COMMIT_ID: '9e593bb18ea69cc5095e012465dcd675a822ed0d'
   VCPKG_BINARY_SOURCES: clear
-  VERSION: '1.1.12'
+  VERSION: '1.1.13'
+  PRODUCT_VERSION: '1.1.13-rc1'
 
 jobs:
   bridge:
@@ -178,7 +179,7 @@ jobs:
       - name: Build MuMuDesk
         env:
           MUMUDESK_BUILD_NUMBER: ${{ github.run_number }}
-          MUMUDESK_PRODUCT_VERSION: ${{ env.VERSION }}
+          MUMUDESK_PRODUCT_VERSION: ${{ env.PRODUCT_VERSION }}
           MUMUDESK_UPDATE_PUBLIC_KEY: ${{ vars.MUMUDESK_UPDATE_PUBLIC_KEY }}
         run: |
           python .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
@@ -234,8 +235,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Portable packer failed' }
           Pop-Location
           New-Item -ItemType Directory -Path ./release | Out-Null
-          Copy-Item ./target/release/rustdesk-portable-packer.exe "./release/MuMuDesk-$env:VERSION-windows-x86_64-portable.exe"
-          Copy-Item ./target/release/rustdesk-portable-packer.exe "./release/MuMuDesk-$env:VERSION-windows-x86_64-install.exe"
+          Copy-Item ./target/release/rustdesk-portable-packer.exe "./release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-portable.exe"
+          Copy-Item ./target/release/rustdesk-portable-packer.exe "./release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-install.exe"
           foreach ($binary in @('./mumudesk-dist/MuMuDesk.exe', './target/release/rustdesk-portable-packer.exe')) {
             $version = (Get-Item -LiteralPath $binary).VersionInfo
             if ("$($version.FileMajorPart).$($version.FileMinorPart).$($version.FileBuildPart)" -ne $env:VERSION) {
@@ -268,9 +269,9 @@ jobs:
       - name: Publish downloadable Windows release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844
         with:
-          tag_name: v${{ env.VERSION }}
+          tag_name: v${{ env.PRODUCT_VERSION }}
           target_commitish: ${{ github.sha }}
-          name: MuMuDesk v${{ env.VERSION }}
+          name: MuMuDesk v${{ env.PRODUCT_VERSION }}
           prerelease: false
           body: |
             Windows x86_64 MuMuDesk, based on RustDesk 1.5.5 (AGPL-3.0).

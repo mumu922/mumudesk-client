@@ -214,7 +214,7 @@ impl LoginConfigHandler {
                 locked = *enabled;
             }
             Edit::Preset { value: 0 } => {}
-            Edit::Preset { value } if matches!(*value, 1..=4 | 60 | 90 | 120) => {
+            Edit::Preset { value } if matches!(*value, 1..=4 | 60 | 90 | 120 | 144) => {
                 options = self.game_options(*value)?;
             }
             Edit::Fps { value } => options.custom_fps = *value,

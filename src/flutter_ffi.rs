@@ -2800,6 +2800,14 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
+    if key == "mumudesk-build-metadata" {
+        return serde_json::json!({
+            "commit": crate::BUILD_COMMIT,
+            "build_date": crate::BUILD_DATE,
+            "version": crate::PRODUCT_VERSION,
+        })
+        .to_string();
+    }
     #[cfg(windows)]
     if key == "mumudesk-directory" && crate::mumudesk::is_windows_client() {
         return crate::mumudesk::relay::report(true);

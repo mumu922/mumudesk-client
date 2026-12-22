@@ -4240,6 +4240,12 @@ pub fn start_video_thread<F, T>(
         let mut count = 0;
         let mut duration = std::time::Duration::ZERO;
         let mut skip_beginning = 0;
+        let mut diagnostic_window = std::time::Instant::now();
+        let mut received_frames = 0u64;
+        let mut decoded_frames = 0u64;
+        let mut presented_frames = 0u64;
+        let mut decode_ms = 0.0f64;
+        let mut present_ms = 0.0f64;
         loop {
             if let Ok(data) = video_receiver.recv() {
                 match data {
@@ -4264,6 +4270,7 @@ pub fn start_video_thread<F, T>(
                                 continue;
                             }
                         };
+                        received_frames += 1;
                         let display = vf.display as usize;
                         let start = std::time::Instant::now();
                         let format = CodecFormat::from(&vf);
@@ -4281,14 +4288,20 @@ pub fn start_video_thread<F, T>(
                             let mut pixelbuffer = true;
                             let mut tmp_chroma = None;
                             let format_changed = handler.decoder.format() != format;
+                            let decode_started = std::time::Instant::now();
                             match handler.handle_frame(vf, &mut pixelbuffer, &mut tmp_chroma) {
                                 Ok(true) => {
+                                    decoded_frames += 1;
+                                    decode_ms += decode_started.elapsed().as_secs_f64() * 1000.0;
+                                    let present_started = std::time::Instant::now();
                                     video_callback(
                                         display,
                                         &mut handler.rgb,
                                         handler.texture.texture,
                                         pixelbuffer,
                                     );
+                                    presented_frames += 1;
+                                    present_ms += present_started.elapsed().as_secs_f64() * 1000.0;
 
                                     // chroma
                                     if tmp_chroma.is_some() && last_chroma != tmp_chroma {
@@ -4323,6 +4336,26 @@ pub fn start_video_thread<F, T>(
                                 }
                                 _ => {}
                             }
+                        }
+
+                        if diagnostic_window.elapsed() >= std::time::Duration::from_secs(1) {
+                            let elapsed = diagnostic_window.elapsed().as_secs_f64().max(0.001);
+                            log::info!(
+                                "video client stages display={} received_fps={:.1} decoded_fps={:.1} presented_fps={:.1} decode_ms_avg={:.3} present_ms_avg={:.3} queue_depth={}",
+                                display,
+                                received_frames as f64 / elapsed,
+                                decoded_frames as f64 / elapsed,
+                                presented_frames as f64 / elapsed,
+                                if decoded_frames > 0 { decode_ms / decoded_frames as f64 } else { 0.0 },
+                                if presented_frames > 0 { present_ms / presented_frames as f64 } else { 0.0 },
+                                video_queue.read().unwrap().len(),
+                            );
+                            diagnostic_window = std::time::Instant::now();
+                            received_frames = 0;
+                            decoded_frames = 0;
+                            presented_frames = 0;
+                            decode_ms = 0.0;
+                            present_ms = 0.0;
                         }
 
                         // check invalid decoders

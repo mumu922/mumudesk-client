@@ -115,10 +115,23 @@ fn main() {
         .expect("read MUMUDESK_VERSION")
         .trim()
         .to_owned();
-    let valid_version = product_version.split('.').count() == 3
-        && product_version
+    let (numeric, prerelease) = product_version
+        .split_once('-')
+        .map_or((product_version.as_str(), None), |(base, suffix)| (base, Some(suffix)));
+    let valid_version = numeric.split('.').count() == 3
+        && numeric
             .split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        && prerelease.map_or(true, |suffix| {
+            let (channel, number) = if let Some(number) = suffix.strip_prefix("rc") {
+                ("rc", number)
+            } else if let Some(number) = suffix.strip_prefix("beta") {
+                ("beta", number)
+            } else {
+                ("", "")
+            };
+            !channel.is_empty() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+        });
     if !valid_version {
         panic!("MUMUDESK_VERSION must be a three-part numeric version");
     }
@@ -129,6 +142,9 @@ fn main() {
         product_version
     )
     .expect("write product version");
+    let build_commit = std::env::var("MUMUDESK_BUILD_COMMIT").unwrap_or_else(|_| "unknown".into());
+    writeln!(version_file, "pub const BUILD_COMMIT: &str = \"{}\";", build_commit.replace('"', ""))
+        .expect("write build commit");
     install_android_deps();
     #[cfg(all(windows, feature = "inline"))]
     build_manifest();

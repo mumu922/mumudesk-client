@@ -66,6 +66,9 @@ fn max_repeat_frames(codec: CodecFormat, quality: f32, backend: HardwareBackend)
 pub(super) struct FrameEncodeResult {
     pub(super) send_conn_ids: HashSet<i32>,
     pub(super) vpx_no_output: bool,
+    pub(super) encoded_bytes: usize,
+    pub(super) encode_ms: f64,
+    pub(super) dispatch_ms: f64,
 }
 
 pub(super) struct StaticRefresh<'a> {
@@ -276,6 +279,8 @@ impl<'a> StaticRefresh<'a> {
             self.repeat_output_counter += 1;
             self.repeat_failures = 0;
             vf.display = self.display_idx as _;
+            let encoded_bytes = super::encoded_payload_bytes(&vf, self.codec_format);
+            hbb_common::log::trace!("static refresh encoded_bytes={encoded_bytes}");
             let mut msg = Message::new();
             msg.set_video_frame(vf);
             self.recorder

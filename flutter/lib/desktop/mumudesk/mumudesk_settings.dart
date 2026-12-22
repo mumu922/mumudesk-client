@@ -2221,10 +2221,19 @@ class _AboutTabState extends State<_AboutTab> {
 
   Future<Map<String, String>> _loadInfo() async {
     String buildDate = '';
+    String buildCommit = '';
     String fingerprint = '';
     String myId = '';
     try {
       buildDate = await bind.mainGetBuildDate();
+      try {
+        final metadata = jsonDecode(
+            await bind.mainGetCommon(key: 'mumudesk-build-metadata'));
+        if (metadata is Map) {
+          buildDate = metadata['build_date']?.toString() ?? buildDate;
+          buildCommit = metadata['commit']?.toString() ?? '';
+        }
+      } catch (_) {}
       fingerprint = await bind.mainGetFingerprint();
       myId = await bind.mainGetMyId();
     } catch (_) {
@@ -2233,6 +2242,7 @@ class _AboutTabState extends State<_AboutTab> {
     return {
       'version': kMuMuAppVersion,
       'buildDate': buildDate,
+      'buildCommit': buildCommit,
       'fingerprint': fingerprint,
       'myId': myId,
     };
@@ -2274,6 +2284,7 @@ class _AboutTabState extends State<_AboutTab> {
         final data = snapshot.data ?? const <String, String>{};
         final versionLabel = 'v$kMuMuAppVersion';
         final buildDate = (data['buildDate'] ?? '').trim();
+        final buildCommit = (data['buildCommit'] ?? '').trim();
         final fingerprint = (data['fingerprint'] ?? '').trim();
         final myId = (data['myId'] ?? '').trim();
         return _tabBody(context, [
@@ -2403,6 +2414,8 @@ class _AboutTabState extends State<_AboutTab> {
               _AboutInfoRow(label: '版本', value: versionLabel, mono: true),
               if (buildDate.isNotEmpty)
                 _AboutInfoRow(label: '构建日期', value: buildDate, mono: true),
+              if (buildCommit.isNotEmpty)
+                _AboutInfoRow(label: '构建提交', value: buildCommit, mono: true),
               if (myId.isNotEmpty)
                 _AboutInfoRow(label: '本机 ID', value: myId, mono: true),
               if (fingerprint.isNotEmpty)

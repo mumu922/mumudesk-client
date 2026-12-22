@@ -393,7 +393,9 @@ fn next_frame_deadline(deadline: Instant, now: Instant, period: Duration) -> Ins
 }
 
 #[cfg(windows)]
-struct TimerResolutionGuard;
+struct TimerResolutionGuard {
+    active: bool,
+}
 
 #[cfg(windows)]
 impl TimerResolutionGuard {
@@ -403,8 +405,13 @@ impl TimerResolutionGuard {
             fn timeBeginPeriod(period: u32) -> u32;
         }
         let result = unsafe { timeBeginPeriod(1) };
-        log::info!("video frame pacing timeBeginPeriod(1) result={result}");
-        Self
+        let active = result == 0;
+        if !active {
+            log::warn!("video frame pacing timeBeginPeriod(1) failed result={result}; using scheduler fallback");
+        } else {
+            log::info!("video frame pacing timeBeginPeriod(1) result={result}");
+        }
+        Self { active }
     }
 }
 
@@ -415,8 +422,10 @@ impl Drop for TimerResolutionGuard {
         unsafe extern "system" {
             fn timeEndPeriod(period: u32) -> u32;
         }
-        let result = unsafe { timeEndPeriod(1) };
-        log::info!("video frame pacing timeEndPeriod(1) result={result}");
+        if self.active {
+            let result = unsafe { timeEndPeriod(1) };
+            log::info!("video frame pacing timeEndPeriod(1) result={result}");
+        }
     }
 }
 
@@ -966,6 +975,16 @@ fn run(vs: VideoService) -> ResultType<()> {
     let mut frame_pacer = FramePacer::new();
     let mut pipeline_samples = 0u64;
     let mut pipeline_ms = 0u64;
+    let mut diagnostic_window = Instant::now();
+    let mut capture_calls = 0u64;
+    let mut capture_ok = 0u64;
+    let mut capture_would_block = 0u64;
+    let mut encode_ok = 0u64;
+    let mut encode_bytes = 0u64;
+    let mut send_frames = 0u64;
+    let mut send_connections = 0u64;
+    let mut encode_ms = 0.0f64;
+    let mut dispatch_ms = 0.0f64;
 
     while sp.ok() {
         #[cfg(windows)]
@@ -1084,10 +1103,12 @@ fn run(vs: VideoService) -> ResultType<()> {
             }
         }
         let pipeline_started = Instant::now();
+        capture_calls += 1;
         let res = match c.frame(capture_budget) {
             Ok(frame) => {
                 repeat_encode_counter = 0;
                 if frame.valid() {
+                    capture_ok += 1;
                     if !capture_warmed_up {
                         capture_warmed_up = true;
                         log::info!(
@@ -1194,6 +1215,12 @@ fn run(vs: VideoService) -> ResultType<()> {
                         capture_width,
                         capture_height,
                     )?;
+                    encode_ok += 1;
+                    encode_bytes += result.encoded_bytes as u64;
+                    send_frames += u64::from(!result.send_conn_ids.is_empty());
+                    send_connections += result.send_conn_ids.len() as u64;
+                    encode_ms += result.encode_ms;
+                    dispatch_ms += result.dispatch_ms;
                     static_refresh.on_frame_encoded(&result);
                     #[cfg(windows)]
                     if let Some(id) = gray_owner.filter(|id| result.send_conn_ids.contains(id)) {
@@ -1236,6 +1263,7 @@ fn run(vs: VideoService) -> ResultType<()> {
         }
         match res {
             Err(ref e) if e.kind() == WouldBlock => {
+                capture_would_block += 1;
                 #[cfg(windows)]
                 if dxgi_recovery_started
                     .map(|started| started.elapsed() >= DXGI_RECOVERY_FRAME_GRACE)
@@ -1372,6 +1400,40 @@ fn run(vs: VideoService) -> ResultType<()> {
             );
             pipeline_samples = 0;
             pipeline_ms = 0;
+        }
+        if diagnostic_window.elapsed() >= Duration::from_secs(1) {
+            let elapsed = diagnostic_window.elapsed().as_secs_f64().max(0.001);
+            #[cfg(feature = "vram")]
+            let pixelbuffer = encoder.input_texture();
+            #[cfg(not(feature = "vram"))]
+            let pixelbuffer = false;
+            log::info!(
+                "video pipeline stages capture_calls={} capture_ok={} capture_would_block={} encode_ok={} encode_bytes={} send_frames={} send_connections={} capture_rate_fps={:.1} encoded_kbps={:.1} encode_ms_avg={:.3} dispatch_ms_avg={:.3} codec={:?} backend={} pixelbuffer={}",
+                capture_calls,
+                capture_ok,
+                capture_would_block,
+                encode_ok,
+                encode_bytes,
+                send_frames,
+                send_connections,
+                capture_ok as f64 / elapsed,
+                encode_bytes as f64 * 8.0 / elapsed / 1000.0,
+                if encode_ok > 0 { encode_ms / encode_ok as f64 } else { 0.0 },
+                if send_frames > 0 { dispatch_ms / send_frames as f64 } else { 0.0 },
+                codec_format,
+                capture_backend,
+                pixelbuffer,
+            );
+            diagnostic_window = Instant::now();
+            capture_calls = 0;
+            capture_ok = 0;
+            capture_would_block = 0;
+            encode_ok = 0;
+            encode_bytes = 0;
+            send_frames = 0;
+            send_connections = 0;
+            encode_ms = 0.0;
+            dispatch_ms = 0.0;
         }
     }
 
@@ -1690,7 +1752,11 @@ fn handle_one_frame(
 
     let mut send_conn_ids: HashSet<i32> = Default::default();
     let mut vpx_no_output = false;
+    let mut encode_ms = 0.0;
+    let mut dispatch_ms = 0.0;
     let first = *first_frame;
+    let encode_started = Instant::now();
+    let mut encoded_bytes = 0usize;
     match encoder.encode_to_message(frame, ms) {
         Ok(mut vf) => {
             *encode_fail_counter = 0;
@@ -1699,6 +1765,8 @@ fn handle_one_frame(
             // produce no output. Recovery must still know that no real frame
             // has reached the subscriber yet.
             *first_frame = false;
+            encoded_bytes = encoded_payload_bytes(&vf, CodecFormat::from(&vf));
+            encode_ms = encode_started.elapsed().as_secs_f64() * 1000.0;
             vf.display = display as _;
             if first {
                 log::info!(
@@ -1715,7 +1783,16 @@ fn handle_one_frame(
                 .unwrap()
                 .as_mut()
                 .map(|r| r.write_message(&msg, width, height));
+            let dispatch_started = Instant::now();
             send_conn_ids = sp.send_video_frame(msg);
+            dispatch_ms = dispatch_started.elapsed().as_secs_f64() * 1000.0;
+            log::trace!(
+                "video pipeline stage=encode_send encode_ms={:.3} dispatch_ms={:.3} encoded_bytes={} connections={}",
+                encode_ms,
+                dispatch_ms,
+                encoded_bytes,
+                send_conn_ids.len()
+            );
             if first {
                 log::info!(
                     "video first packet dispatched display={display} connections={}",
@@ -1758,7 +1835,22 @@ fn handle_one_frame(
     Ok(static_refresh::FrameEncodeResult {
         send_conn_ids,
         vpx_no_output,
+        encoded_bytes,
+        encode_ms,
+        dispatch_ms,
     })
+}
+
+pub(super) fn encoded_payload_bytes(vf: &VideoFrame, format: CodecFormat) -> usize {
+    let frames = match format {
+        CodecFormat::H264 => &vf.h264s().frames,
+        CodecFormat::H265 => &vf.h265s().frames,
+        CodecFormat::VP8 => &vf.vp8s().frames,
+        CodecFormat::VP9 => &vf.vp9s().frames,
+        CodecFormat::AV1 => &vf.av1s().frames,
+        CodecFormat::Unknown => return 0,
+    };
+    frames.iter().map(|frame| frame.data.len()).sum()
 }
 
 #[inline]
@@ -1880,17 +1972,25 @@ fn check_qos(
     second_instant: &mut Instant,
     name: &str,
 ) -> ResultType<()> {
-    let mut video_qos = VIDEO_QOS.lock().unwrap();
-    *spf = video_qos.spf();
-    let requested_ratio = video_qos.ratio();
+    let (requested_ratio, record, in_vbr_state, latest_quality) = {
+        let mut video_qos = VIDEO_QOS.lock().unwrap();
+        *spf = video_qos.spf();
+        (
+            video_qos.ratio(),
+            video_qos.record(),
+            video_qos.in_vbr_state(),
+            video_qos.latest_quality(),
+        )
+    };
     if *ratio != requested_ratio {
         if encoder.support_changing_quality() {
             match encoder.set_quality(requested_ratio) {
                 Ok(()) => {
                     *ratio = requested_ratio;
+                    let mut video_qos = VIDEO_QOS.lock().unwrap();
                     video_qos.store_bitrate(encoder.bitrate());
                     log::info!(
-                        "video encoder quality applied ratio={} bitrate={}",
+                        "video encoder quality applied requested_ratio={} configured_bitrate_kbps={} driver_result=ok",
                         requested_ratio,
                         encoder.bitrate()
                     );
@@ -1905,22 +2005,22 @@ fn check_qos(
             }
         } else {
             // Now only vaapi doesn't support changing quality
-            if !video_qos.in_vbr_state() && !video_qos.latest_quality().is_custom() {
+            if !in_vbr_state && !latest_quality.is_custom() {
                 log::info!("switch to change quality");
                 bail!("SWITCH");
             }
         }
     }
-    if client_record != video_qos.record() {
+    if client_record != record {
         log::info!("switch due to record changed");
         bail!("SWITCH");
     }
     if second_instant.elapsed() > Duration::from_secs(1) {
         *second_instant = Instant::now();
+        let mut video_qos = VIDEO_QOS.lock().unwrap();
         video_qos.update_display_data(&name, *send_counter);
         *send_counter = 0;
     }
-    drop(video_qos);
     Ok(())
 }
 
@@ -2048,6 +2148,8 @@ fn handle_screenshot(
 #[cfg(test)]
 mod tests {
     use super::{neutralize_chroma, next_frame_deadline, refresh_allowed};
+    use base::message_proto::{EncodedVideoFrame, EncodedVideoFrames, VideoFrame};
+    use scrap::CodecFormat;
     use std::time::Duration;
 
     #[cfg(windows)]
@@ -2136,5 +2238,19 @@ mod tests {
         assert_eq!(next.duration_since(origin), Duration::from_millis(48));
         let changed = next_frame_deadline(delayed, delayed, p120);
         assert_eq!(changed.duration_since(delayed), p120);
+    }
+
+    #[test]
+    fn encoded_payload_bytes_counts_wire_payload_without_padding() {
+        let mut frame = VideoFrame::new();
+        frame.set_h265s(EncodedVideoFrames {
+            frames: vec![
+                EncodedVideoFrame { data: vec![1, 2, 3].into(), ..Default::default() },
+                EncodedVideoFrame { data: vec![4, 5].into(), ..Default::default() },
+            ]
+            .into(),
+            ..Default::default()
+        });
+        assert_eq!(super::encoded_payload_bytes(&frame, CodecFormat::H265), 5);
     }
 }

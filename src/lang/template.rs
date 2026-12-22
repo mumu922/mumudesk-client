@@ -263,6 +263,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Canvas Zoom", ""),
         ("Reset canvas", ""),
         ("No permission of file transfer", ""),
+        ("No permission", ""),
         ("Note", ""),
         ("Connection", ""),
         ("Share screen", ""),

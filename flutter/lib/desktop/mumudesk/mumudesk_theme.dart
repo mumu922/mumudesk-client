@@ -54,7 +54,7 @@ class MuMuPalette {
 const String kMuMuMonoFontFamily = 'Cascadia Mono';
 const String kMuMuAppVersion = String.fromEnvironment(
   'MUMUDESK_PRODUCT_VERSION',
-  defaultValue: '1.1.12',
+  defaultValue: '1.1.13-rc1',
 );
 const String kMuMuAppDisplayName = '沐木远控';
 const String kMuMuTextScaleKey = 'mumudesk-text-scale';

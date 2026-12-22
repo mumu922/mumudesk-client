@@ -17,6 +17,7 @@ use std::{
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const RELEASE_API: &str = "https://api.github.com/repos/mumu922/mumudesk-client/releases/latest";
+const RELEASE_LIST_API: &str = "https://api.github.com/repos/mumu922/mumudesk-client/releases?per_page=50";
 const RELEASE_DOWNLOAD_PREFIX: &str =
     "https://github.com/mumu922/mumudesk-client/releases/download/";
 const ASSET_PREFIX: &str = "MuMuDesk-";
@@ -36,6 +37,10 @@ struct Release {
     body: Option<String>,
     html_url: String,
     published_at: Option<String>,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    draft: bool,
     assets: Vec<Asset>,
 }
 
@@ -54,9 +59,10 @@ fn client(url: &str) -> ResultType<reqwest::blocking::Client> {
     Ok(crate::hbbs_http::create_http_client_with_url_strict(url)?)
 }
 
-fn latest_release() -> ResultType<Release> {
-    let response = client(RELEASE_API)?
-        .get(RELEASE_API)
+fn latest_release(channel: &str) -> ResultType<Release> {
+    let endpoint = if channel == "stable" { RELEASE_API } else { RELEASE_LIST_API };
+    let response = client(endpoint)?
+        .get(endpoint)
         .header(reqwest::header::USER_AGENT, "MuMuDesk-Update")
         .timeout(Duration::from_secs(25))
         .send()?;
@@ -66,12 +72,26 @@ fn latest_release() -> ResultType<Release> {
     if !response.status().is_success() {
         bail!("GitHub Release 查询失败：{}", response.status());
     }
-    Ok(serde_json::from_reader(response.take(1024 * 1024))?)
+    if channel == "stable" {
+        return Ok(serde_json::from_reader(response.take(1024 * 1024))?);
+    }
+    let releases: Vec<Release> = serde_json::from_reader(response.take(4 * 1024 * 1024))?;
+    releases
+        .into_iter()
+        .filter(|release| {
+            !release.draft
+                && release.prerelease
+                && ((channel == "rc" && release.tag_name.contains("-rc"))
+                    || (channel == "beta" && release.tag_name.contains("-beta")))
+        })
+        .max_by_key(|release| release_version(&release.tag_name).unwrap_or_default())
+        .ok_or_else(|| anyhow!("GitHub 暂无{}候选版，请稍后再查", if channel == "rc" { "RC" } else { "Beta" }))
 }
 
 fn release_version(tag: &str) -> ResultType<Vec<u64>> {
     let raw = tag.strip_prefix('v').unwrap_or(tag);
-    let parts: Vec<_> = raw.split('.').collect();
+    let (numeric, suffix) = raw.split_once('-').map_or((raw, ""), |(base, suffix)| (base, suffix));
+    let parts: Vec<_> = numeric.split('.').collect();
     if parts.len() != 3
         || parts
             .iter()
@@ -79,10 +99,21 @@ fn release_version(tag: &str) -> ResultType<Vec<u64>> {
     {
         bail!("GitHub Release 版本号无效");
     }
-    Ok(parts
+    let mut version = parts
         .into_iter()
         .map(|part| part.parse::<u64>())
-        .collect::<Result<Vec<_>, _>>()?)
+        .collect::<Result<Vec<_>, _>>()?;
+    let (rank, number) = if suffix.is_empty() {
+        (2, 0)
+    } else if let Some(number) = suffix.strip_prefix("rc") {
+        (1, number.parse::<u64>().map_err(|_| anyhow!("GitHub Release 版本号无效"))?)
+    } else if let Some(number) = suffix.strip_prefix("beta") {
+        (0, number.parse::<u64>().map_err(|_| anyhow!("GitHub Release 版本号无效"))?)
+    } else {
+        bail!("GitHub Release 版本号无效");
+    };
+    version.extend([rank, number]);
+    Ok(version)
 }
 
 fn current_version() -> ResultType<Vec<u64>> {
@@ -220,7 +251,11 @@ fn request(action: &str) -> ResultType<serde_json::Value> {
         .try_lock()
         .map_err(|_| anyhow!("已有更新操作正在进行"))?;
     DOWNLOADED.store(0, Ordering::Relaxed);
-    let release = latest_release()?;
+    let (channel, action) = action.split_once('/').unwrap_or(("stable", action));
+    if !matches!(channel, "stable" | "rc" | "beta") {
+        bail!("更新通道无效，请选择正式版、RC 或 Beta");
+    }
+    let release = latest_release(channel)?;
     let version = release_version(&release.tag_name)?;
     let current = current_version()?;
     // An installed copy may exist while a portable copy is running. Select the
@@ -269,6 +304,7 @@ fn request(action: &str) -> ResultType<serde_json::Value> {
     let notes = release.body.clone().unwrap_or_default();
     let base = json!({
         "current": crate::PRODUCT_VERSION,
+        "channel": channel,
         "version": release.tag_name,
         "release_name": release.name,
         "notes": notes,
@@ -367,6 +403,8 @@ mod tests {
     #[test]
     fn stable_release_points_at_the_versioned_windows_asset() {
         assert!(release_version("v1.10.0").unwrap() > release_version("v1.9.9").unwrap());
+        assert!(release_version("v1.1.13-rc1").unwrap() > release_version("v1.1.12").unwrap());
+        assert!(release_version("v1.1.13").unwrap() > release_version("v1.1.13-rc1").unwrap());
         assert!(release_version("build-1234").is_err());
         let name = "MuMuDesk-1.1.12-windows-x86_64-install.msi";
         let hash = "ab".repeat(32);
@@ -379,5 +417,11 @@ mod tests {
         };
         assert!(asset_url(&asset, "v1.1.12").is_ok());
         assert!(asset_url(&asset, "v1.0.0").is_err());
+    }
+
+    #[test]
+    fn update_action_keeps_channel_in_request_key() {
+        assert_eq!("rc/check".split_once('/'), Some(("rc", "check")));
+        assert_eq!("stable/stage/abc".split_once('/'), Some(("stable", "stage/abc")));
     }
 }

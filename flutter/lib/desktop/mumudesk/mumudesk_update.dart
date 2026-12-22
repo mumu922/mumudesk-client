@@ -17,9 +17,25 @@ class MuMuUpdateCard extends StatefulWidget {
 
 class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
   bool _busy = false;
+  String _channel = 'stable';
   int _downloaded = 0;
   Map<String, dynamic> _result = {};
   String? _message;
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = bind.mainGetLocalOption(key: 'mumudesk-update-channel').trim();
+    if (saved == 'stable' || saved == 'rc' || saved == 'beta') {
+      _channel = saved;
+    }
+  }
+
+  String get _channelLabel => switch (_channel) {
+        'beta' => 'Beta（最不稳定）',
+        'rc' => 'RC 测试版（发布前验证）',
+        _ => '正式版（最稳）',
+      };
 
   String _size(int bytes) => '${(bytes / 1048576).toStringAsFixed(2)} MiB';
 
@@ -34,7 +50,8 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
               ? '正在确认会话已结束，安装后将重新打开沐木…'
               : '正在检查更新…';
     });
-    final key = action == 'check' ? action : '$action/${_result['hash']}';
+    final suffix = action == 'check' ? action : '$action/${_result['hash']}';
+    final key = '$_channel/$suffix';
     Timer? progress;
     if (action == 'stage') {
       progress = Timer.periodic(const Duration(milliseconds: 350), (timer) {
@@ -57,7 +74,7 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
       } else {
         _result = Map<String, dynamic>.from(reply);
         _message = switch (status) {
-          'current' => '本机 v$kMuMuAppVersion 已是最新正式版',
+          'current' => '本机 v$kMuMuAppVersion 已是最新${_channelLabel.split('（').first}',
           'available' =>
             '发现 ${reply['version']}，下载大小 ${_size(reply['size'])}。',
           'ready' => '${reply['version']} 的 SHA-256 已核对。' +
@@ -83,8 +100,36 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
     return MuMuSettingsCard(
         title: '客户端更新',
         icon: Icons.system_update_alt_rounded,
-        subtitle: _message ?? '当前 v$kMuMuAppVersion  ·  GitHub Release 正式版',
+        subtitle: _message ?? '当前 v$kMuMuAppVersion  ·  $_channelLabel',
         children: [
+          Row(
+            children: [
+              Text('更新通道', style: muMuText(fontSize: 13, fontWeight: FontWeight.w700)),
+              const SizedBox(width: 12),
+              DropdownButton<String>(
+                value: _channel,
+                isDense: true,
+                items: const [
+                  DropdownMenuItem(value: 'stable', child: Text('正式版（最稳）')),
+                  DropdownMenuItem(value: 'rc', child: Text('RC 测试版')),
+                  DropdownMenuItem(value: 'beta', child: Text('Beta（最不稳定）')),
+                ],
+                onChanged: _busy
+                    ? null
+                    : (value) async {
+                        if (value == null) return;
+                        setState(() {
+                          _channel = value;
+                          _result = {};
+                          _message = null;
+                        });
+                        await bind.mainSetLocalOption(
+                            key: 'mumudesk-update-channel', value: value);
+                      },
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           if (_busy) ...[
             LinearProgressIndicator(
                 value: showBytes ? (_downloaded / total).clamp(0.0, 1.0) : null,
