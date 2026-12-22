@@ -1,5 +1,46 @@
 # 沐木远控交接
 
+## v1.1.13-rc1 候选包（2026-12-22）
+
+代码提交基线为 `66d197419`。本轮生成的是独立候选目录，未创建正式 GitHub Release：
+
+`C:\Users\Administrator\Downloads\MuMuDesk-1.1.13-rc1-stage`
+
+构建时间为 `2026-12-22 19:55 Asia/Shanghai`，About/构建元数据使用提交短哈希 `66d1974`。候选目录包含：
+
+- `MuMuDesk-1.1.13-rc1-windows-x86_64-install.msi`
+- `MuMuDesk-1.1.13-rc1-windows-x86_64-portable.exe`
+- `SHA256SUMS.txt`（同时提供无扩展名 `SHA256SUMS`）
+
+校验值如下：
+
+```text
+79d6d31df84044031f47213962321c0cec5519bed3c77d72ec8904e4c8637494  MuMuDesk-1.1.13-rc1-windows-x86_64-install.msi
+fc6c80b1ddab566d3d468a5782b61dd7e6e76692711c3a7894b7c31d55f673f8  MuMuDesk-1.1.13-rc1-windows-x86_64-portable.exe
+```
+
+### 本轮已真实通过（限定范围）
+
+| 项目 | 范围与证据 |
+| --- | --- |
+| 更新通道 | 代码范围。设置页默认正式版，支持正式版、RC、Beta 三条通道。更新器按通道选择 GitHub latest 或 prerelease，并在请求失败时返回明确错误。 |
+| 版本标识 | 代码与构建产物范围。产品版本统一为 `1.1.13-rc1`。Windows 主程序和便携启动器 ProductVersion/FileVersion 均回读为 `1.1.13-rc1`。MSI 的 Windows Installer ProductVersion 使用兼容的数字版本 `1.1.13`，包文件名和应用资源保留 `-rc1`。 |
+| FramePacer 与视频分段日志 | 代码与定向测试范围。使用绝对 deadline，并输出采集、编码、发送和客户端解码阶段字段。没有把这些专项结果当作真机 FPS 通过。 |
+| 正规安装包 | 本机 MSI 包专项。WiX Toolset 7 生成，未使用 IExpress/SED。管理员提取退出码 0，提取文件 122 个。 |
+| 包内组件 | MSI 提取范围。确认包含 `librustdesk.dll`、`desktop_multi_window_plugin.dll`、虚拟显示 DLL、ViGEmBus、USB/IP、usbipd-win、OpenSSH、打印驱动和 `usbmmidd_v2`。 |
+| 路径与打包污染检查 | 包专项范围。MSI 和便携包未发现打包机绝对路径、IExpress、`.sed` 或旧 staging 路径。 |
+| 候选包目录隔离 | 文件交付范围。使用全新 `MuMuDesk-1.1.13-rc1-stage`，没有覆盖 `1.1.12` 目录。 |
+
+### 仍未真实验证
+
+| 项目 | 根因或下一步 |
+| --- | --- |
+| 真机拖动 FPS、1% Low、2 秒码率 | 用户实测的 `1.1.12` 仍为约 27 FPS、4941 kbps、H.265，未达到 55 FPS/6000 kbps。本轮只增加了逐段日志和策略修复，未取得新的真机日志，因此不判通过。 |
+| 更新覆盖、保留配置、自动重启、失败回滚、卸载 | 当前只完成候选包生成和 MSI 管理员提取。干净 Windows 安装生命周期与现有配置覆盖仍需真机验证。 |
+| 生产 Web、贡献节点、积分、热切换及双机功能 | 本轮未修改生产，也没有新的真实双机证据。 |
+| 正式 Release | 按要求暂不创建。待真机复测达到验收标准后再发布。 |
+
+
 更新于 2026-12-22。代码提交为 `2e4c17fbad62bbb9b7308c2bab90085591e70da8`。当前工作树包含 v1.1.12 候选包改动，尚未创建正式 GitHub Release。协议版本保持 `1.5.1`，产品版本独立为 `1.1.12`。本机专项证据不能替代 JI 的真机双端验收。
 
 ## 已真实通过（限定范围）
