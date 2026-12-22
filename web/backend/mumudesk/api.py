@@ -140,6 +140,9 @@ class Api:
             ("POST", r"/api/admin/announcements", self.admin_announcement_create),
             ("GET", r"/api/points/balance", self.points_balance),
             ("GET", r"/api/points/ledger", self.points_ledger),
+            ("POST", r"/api/feedback", self.feedback_create),
+            ("GET", r"/api/admin/feedback", self.admin_feedback),
+            ("GET", r"/api/admin/feedback/(\d+)", self.admin_feedback_detail),
         ]
         from .relays import RelayRegistry
         self.routes.extend(RelayRegistry(self).routes())
@@ -1629,6 +1632,83 @@ class Api:
                 (user["id"],),
             ).fetchall()
             return json_response({"items": [dict(row) for row in rows], "ledger": [dict(row) for row in rows]})
+        finally:
+            conn.close()
+
+    def feedback_create(self, req: Request) -> Response:
+        """Store a user-confirmed, already-redacted diagnostic bundle."""
+        body = self._json(req)
+        payload = body.get("payload")
+        if not isinstance(payload, (dict, list, str)):
+            raise ApiError(400, "缺少反馈内容")
+        payload_text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+        if not payload_text.strip() or len(payload_text.encode("utf-8")) > 3 * 1024 * 1024:
+            raise ApiError(413, "反馈日志超过 3 MB 限制")
+        summary = str(body.get("summary") or "").strip()
+        if len(summary) > 2000:
+            raise ApiError(400, "反馈说明不能超过 2000 字")
+        device_id = str(body.get("device_id") or "").strip()[:128]
+        version = str(body.get("product_version") or "").strip()[:64]
+        channel = str(body.get("channel") or "").strip()[:32]
+        source = str(body.get("source") or "client").strip()[:32] or "client"
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            now = db.now_ts()
+            cur = conn.execute(
+                "INSERT INTO feedback_reports(user_id,device_id,product_version,channel,summary,payload,source,created_at)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (user["id"], device_id, version, channel, summary, payload_text, source, now),
+            )
+            conn.commit()
+            return json_response({"ok": True, "feedback_id": cur.lastrowid, "received_at": now, "source": "production"}, 201)
+        finally:
+            conn.close()
+
+    def admin_feedback(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            clauses, args = [], []
+            for key, column in (("device_id", "device_id"), ("version", "product_version"), ("channel", "channel")):
+                value = (req.query.get(key) or [""])[0].strip()
+                if value:
+                    clauses.append(f"{column} LIKE ?")
+                    args.append(f"%{value[:128]}%")
+            for key, operator in (("from", ">="), ("to", "<=")):
+                value = (req.query.get(key) or [""])[0].strip()
+                if value:
+                    try:
+                        timestamp = int(value)
+                    except ValueError:
+                        raise ApiError(400, "反馈时间筛选格式错误")
+                    clauses.append(f"f.created_at {operator} ?")
+                    args.append(timestamp)
+            rows = conn.execute(
+                "SELECT f.id,f.device_id,f.product_version,f.channel,f.summary,f.source,f.created_at,u.username,u.email "
+                "FROM feedback_reports f LEFT JOIN users u ON u.id=f.user_id "
+                + (" WHERE " + " AND ".join(clauses) if clauses else "")
+                + " ORDER BY f.created_at DESC,f.id DESC LIMIT 200", args).fetchall()
+            return json_response({"items": [dict(row) for row in rows], "feedback": [dict(row) for row in rows]})
+        finally:
+            conn.close()
+
+    def admin_feedback_detail(self, req: Request, feedback_id: str) -> Response:
+        conn = self._db()
+        try:
+            self._require_admin(conn, req)
+            row = conn.execute(
+                "SELECT f.*,u.username,u.email FROM feedback_reports f LEFT JOIN users u ON u.id=f.user_id WHERE f.id=?",
+                (int(feedback_id),),
+            ).fetchone()
+            if row is None:
+                raise ApiError(404, "反馈不存在")
+            data = dict(row)
+            try:
+                data["payload"] = json.loads(data["payload"])
+            except (TypeError, ValueError):
+                pass
+            return json_response(data)
         finally:
             conn.close()
 

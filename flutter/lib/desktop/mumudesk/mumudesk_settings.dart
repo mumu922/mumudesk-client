@@ -37,6 +37,7 @@ import 'mumudesk_contributor.dart';
 import 'mumudesk_service.dart';
 import 'mumudesk_update.dart';
 import 'mumudesk_usb_host.dart';
+import 'mumudesk_feedback.dart';
 
 enum MuMuSettingsTab { general, safety, network, display, printer, about }
 
@@ -1006,6 +1007,7 @@ class _GeneralTabState extends State<_GeneralTab> {
     return _tabBody(context, [
       if (!bind.isOutgoingOnly()) _buildServiceCard(),
       const _LanguageCard(),
+      _buildFeedbackCard(),
       _buildPerformanceCard(),
       _buildSessionCard(),
       _buildShortcutsCard(),
@@ -1203,6 +1205,22 @@ class _GeneralTabState extends State<_GeneralTab> {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildFeedbackCard() {
+    return MuMuSettingsCard(
+      title: '问题反馈',
+      subtitle: '收集最近 7 天的脱敏日志和连接分段数据，发送前可预览。',
+      icon: Icons.feedback_outlined,
+      trailing: OutlinedButton.icon(
+        onPressed: () => showMuMuFeedbackDialog(context),
+        icon: const Icon(Icons.bug_report_outlined, size: 16),
+        label: const Text('一键反馈'),
+      ),
+      children: const [
+        Text('反馈包会包含采集、编码、传输、解码阶段的 FPS/码率、连接方式、延迟、版本通道和错误堆栈。密码、令牌和本地路径会脱敏。'),
+      ],
     );
   }
 
@@ -2407,6 +2425,20 @@ class _AboutTabState extends State<_AboutTab> {
             ],
           ),
           if (isWindows && appName == 'MuMuDesk') const MuMuUpdateCard(),
+          if (isWindows && appName == 'MuMuDesk')
+            MuMuSettingsCard(
+              title: '问题反馈',
+              subtitle: '预览并发送脱敏日志，帮助定位真机连接问题。',
+              icon: Icons.feedback_outlined,
+              trailing: OutlinedButton.icon(
+                onPressed: () => showMuMuFeedbackDialog(context),
+                icon: const Icon(Icons.bug_report_outlined, size: 16),
+                label: const Text('一键反馈'),
+              ),
+              children: const [
+                Text('收集最近 7 天日志和连接阶段数据，不会发送密码或访问令牌。'),
+              ],
+            ),
           MuMuSettingsCard(
             title: '版本信息',
             icon: Icons.fingerprint_rounded,

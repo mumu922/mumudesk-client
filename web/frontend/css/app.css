@@ -1923,6 +1923,36 @@ select.input {
   margin-bottom: 4px;
 }
 
+.feedback-summary {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feedback-json {
+  max-height: 52vh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line, #e8e2f6);
+  border-radius: 12px;
+  background: #faf9ff;
+  color: #35285d;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.field-readonly {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f7f5fd;
+  color: var(--text, #35285d);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .modal .alert {
   margin-bottom: 12px;
 }

@@ -130,7 +130,10 @@ fn main() {
             } else {
                 ("", "")
             };
-            !channel.is_empty() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+            !channel.is_empty()
+                && !number.is_empty()
+                && number.as_bytes().first().is_some_and(|b| *b != b'0')
+                && number.bytes().all(|b| b.is_ascii_digit())
         });
     if !valid_version {
         panic!("MUMUDESK_VERSION must be a three-part numeric version");

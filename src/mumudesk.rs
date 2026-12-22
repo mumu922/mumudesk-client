@@ -12,6 +12,7 @@ pub(crate) mod host;
 #[cfg(all(windows, feature = "flutter"))]
 mod device_policy;
 pub(crate) mod relay;
+pub(crate) mod feedback;
 #[cfg(all(windows, feature = "flutter"))]
 pub(crate) mod update;
 #[cfg(all(windows, feature = "flutter"))]

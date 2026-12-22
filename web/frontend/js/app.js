@@ -2059,6 +2059,7 @@ async function renderAdmin(root) {
     { key: 'rules', label: '规则', icon: 'shield' },
     { key: 'users', label: '用户列表', icon: 'users' },
     { key: 'points', label: '积分账本', icon: 'stars' },
+    { key: 'feedback', label: '反馈中心', icon: 'info' },
     { key: 'devices', label: '设备总览', icon: 'monitor' },
     { key: 'directory', label: '中转目录', icon: 'globe' },
     { key: 'invites', label: '邀请码管理', icon: 'ticket' },
@@ -2089,6 +2090,7 @@ async function renderAdmin(root) {
       else if (state.active === 'alerts') await loadAlertsTab(gen);
       else if (state.active === 'rules') await loadRulesTab(gen);
       else if (state.active === 'points') await loadPointsTab(gen);
+      else if (state.active === 'feedback') await loadFeedbackTab(gen);
       else if (state.active === 'users') await loadUsersTab(gen);
       else if (state.active === 'devices') await loadDevicesTab(gen);
       else if (state.active === 'directory') await directoryTools(gen).relays();
@@ -2234,6 +2236,98 @@ async function renderAdmin(root) {
     pane.replaceChildren(h('div', { class: 'toolbar' }, h('strong', {}, '积分账本'), h('span', { class: 'toolbar-spacer' }),
       h('button', { class: 'btn btn-outline btn-sm', type: 'button', onclick: () => loadPane() }, icon('refresh', 14), '刷新')),
       h('div', { class: 'table-card' }, h('div', { class: 'table-wrap' }, table)));
+  }
+
+  async function loadFeedbackTab(gen) {
+    const filters = { device_id: '', version: '', channel: '', from: '', to: '' };
+    const makeInput = (placeholder, name) => h('input', {
+      class: 'input', type: 'search', placeholder, name,
+      'aria-label': placeholder,
+    });
+    const deviceInput = makeInput('设备 ID', 'device_id');
+    const versionInput = makeInput('版本号', 'version');
+    const channelInput = makeInput('通道（正式/rc/beta）', 'channel');
+    const fromInput = makeInput('开始时间（北京时间）', 'from');
+    const toInput = makeInput('结束时间（北京时间）', 'to');
+    const search = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('search', 14), '筛选');
+    const refresh = h('button', { class: 'btn btn-outline btn-sm', type: 'button' }, icon('refresh', 14), '刷新');
+    const tbody = h('tbody');
+    const count = h('span', { class: 'stat-chip' });
+    const table = h('table', { class: 'data-table' },
+      h('thead', {}, h('tr', {}, ['时间', '设备', '版本/通道', '账号', '说明', '操作'].map((title) => h('th', {}, title)))),
+      tbody,
+    );
+    const toolbar = h('div', { class: 'toolbar' },
+      h('div', { class: 'search-wrap', style: { flex: '1 1 180px' } }, deviceInput),
+      h('div', { class: 'search-wrap', style: { flex: '1 1 150px' } }, versionInput),
+      h('div', { class: 'search-wrap', style: { flex: '1 1 170px' } }, channelInput),
+      h('div', { class: 'search-wrap', style: { flex: '1 1 190px' } }, fromInput),
+      h('div', { class: 'search-wrap', style: { flex: '1 1 190px' } }, toInput),
+      search, count, h('span', { class: 'toolbar-spacer' }), refresh,
+    );
+    pane.replaceChildren(toolbar, h('div', { class: 'table-card' }, h('div', { class: 'table-wrap' }, table)));
+
+    async function load() {
+      filters.device_id = deviceInput.value.trim();
+      filters.version = versionInput.value.trim();
+      filters.channel = channelInput.value.trim();
+      filters.from = toUnixSeconds(fromInput.value);
+      filters.to = toUnixSeconds(toInput.value);
+      const query = new URLSearchParams();
+      for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
+      const suffix = query.toString() ? `?${query}` : '';
+      const data = await api('GET', `/api/admin/feedback${suffix}`);
+      if (gen !== paneGen) return;
+      const rows = Array.isArray(data?.items) ? data.items : Array.isArray(data?.feedback) ? data.feedback : [];
+      count.replaceChildren(h('span', {}, '共 '), h('strong', {}, String(rows.length)), h('span', {}, ' 条'));
+      if (!rows.length) {
+        tbody.replaceChildren(h('tr', {}, h('td', { colspan: '6' }, h('div', { class: 'table-empty' }, '暂无反馈记录'))));
+        return;
+      }
+      tbody.replaceChildren(...rows.map((row) => {
+        const details = h('button', { class: 'btn btn-outline btn-xs', type: 'button', onclick: () => showFeedback(row) }, icon('eye', 13), '查看');
+        return h('tr', {},
+          h('td', { 'data-label': '时间' }, beijingTime(row.created_at)),
+          h('td', { 'data-label': '设备' }, h('span', { class: 'cell-mono' }, row.device_id || '—')),
+          h('td', { 'data-label': '版本/通道' }, h('div', {}, h('div', { class: 'cell-name' }, row.product_version || '—'), h('div', { class: 'cell-sub' }, row.channel || '正式'))),
+          h('td', { 'data-label': '账号' }, h('div', {}, h('div', { class: 'cell-name' }, row.username || '—'), h('div', { class: 'cell-sub' }, row.email || ''))),
+          h('td', { 'data-label': '说明' }, h('div', { class: 'feedback-summary' }, row.summary || '未填写说明')),
+          h('td', { 'data-label': '操作' }, details),
+        );
+      }));
+    }
+
+    function toUnixSeconds(value) {
+      if (!value) return '';
+      const timestamp = Date.parse(value.replace(' ', 'T') + '+08:00');
+      return Number.isFinite(timestamp) ? String(Math.floor(timestamp / 1000)) : '';
+    }
+
+    async function showFeedback(row) {
+      try {
+        const detail = await api('GET', `/api/admin/feedback/${encodeURIComponent(row.id)}`);
+        const payload = detail?.payload ?? detail;
+        const text = JSON.stringify(payload, null, 2);
+        const pre = h('pre', { class: 'feedback-json' }, text);
+        const modal = openModal({
+          icon: 'info',
+          title: `反馈 #${row.id}`,
+          subtitle: `${row.device_id || '未知设备'} · ${row.product_version || '未知版本'} · ${row.channel || '正式'} · ${beijingTime(row.created_at)}`,
+          body: h('div', { class: 'modal-form' },
+            h('div', { class: 'field' }, h('label', { class: 'field-label' }, '用户说明'), h('div', { class: 'field-readonly' }, detail?.summary || row.summary || '未填写说明')),
+            h('div', { class: 'field' }, h('label', { class: 'field-label' }, '脱敏诊断内容'), pre),
+          ),
+          footer: [
+            h('button', { class: 'btn btn-outline', type: 'button', onclick: () => copyText(text, '已复制诊断内容') }, icon('copy', 14), '复制内容'),
+            h('button', { class: 'btn btn-primary', type: 'button', onclick: () => modal.close() }, '关闭'),
+          ],
+        });
+      } catch (err) { toast(errText(err), 'error'); }
+    }
+
+    search.onclick = () => load().catch((err) => toast(errText(err), 'error'));
+    refresh.onclick = () => load().catch((err) => toast(errText(err), 'error'));
+    await load();
   }
 
   /* ---------- 用户列表 */
@@ -3148,7 +3242,7 @@ async function renderRelays(root) {
 // Some deployments serve the console's history fallback at /remote/.
 // Mount the standalone entry point without accepting another SPA fallback.
 async function renderRemote(root, { seq }) {
-  const response = await fetch('/remote/index.html?v=1.1.11', { cache: 'no-store', redirect: 'error' });
+  const response = await fetch('/remote/index.html?v=1.1.13-rc2', { cache: 'no-store', redirect: 'error' });
   if (!response.ok || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
     throw new Error('远程桌面入口不可用，请检查 /remote/index.html 的部署和文件类型。');
   }

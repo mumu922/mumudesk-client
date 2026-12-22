@@ -213,6 +213,21 @@ CREATE TABLE IF NOT EXISTS announcements (
   published INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS feedback_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  device_id TEXT NOT NULL DEFAULT '',
+  product_version TEXT NOT NULL DEFAULT '',
+  channel TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'client',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback_reports(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_feedback_device ON feedback_reports(device_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_feedback_version ON feedback_reports(product_version, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS email_codes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT NOT NULL COLLATE NOCASE,

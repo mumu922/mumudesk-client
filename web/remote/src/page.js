@@ -6,6 +6,7 @@ import { createFilePanel } from './file-panel.js';
 import { createWebGatewayConnect } from './gateway.js';
 import { decompress } from './zstd.js';
 import { firstFrameRecovery } from './first-frame-recovery.js';
+import { createRemoteDiagnostics } from './feedback.js';
 
 const states = {
   'requesting-ticket': '正在申请连接',
@@ -35,9 +36,18 @@ export function mountRemote(root) {
   const signal = new AbortController();
   const query = new URLSearchParams(location.search);
   id.value = (query.get('device') || query.get('device_id') || '').trim();
+  const build = globalThis.MUMUDESK_BUILD_INFO || {};
+  const diagnostics = createRemoteDiagnostics({
+    deviceId: id.value,
+    version: build.version || document.documentElement.dataset.version || 'unknown',
+    channel: build.channel || 'stable',
+    buildCommit: build.commit || '',
+    token: account.token,
+  });
   let active, lastDevice = '', ready = false, closing;
   const fit = () => byId('view-mode').value === 'fit';
   function status(state, title, detail) {
+    diagnostics.record('status', { state, title, detail });
     find('.status').dataset.state = state;
     text('status-text', title);
     if (state === 'connected') return;
@@ -85,6 +95,7 @@ export function mountRemote(root) {
     ctx?.input.setEnabled(!!permissions[0]);
   }
   function finish(reason = '') {
+    if (reason) diagnostics.record('failure', { reason });
     const ctx = active;
     active = null;
     files.close();
@@ -197,6 +208,7 @@ export function mountRemote(root) {
     }
   }
   function stats(value) {
+    diagnostics.record('stats', value);
     if (value.direct_only) {
       text('policy', '当前仅允许直连，不使用中转。');
       byId('policy').hidden = false;
@@ -213,6 +225,7 @@ export function mountRemote(root) {
   }
 
   function paint(ctx, { width, height, renderer, codec }) {
+    diagnostics.record('frame', { width, height, renderer, codec, frame: ctx.frames + 1 });
     surface.classList.toggle('is-video', renderer === 'video');
     ctx.input.setDisplay({ ...ctx.monitor, width, height, fit: fit() });
     const format = width + ' × ' + height + '  ' + codec.toUpperCase();
@@ -269,6 +282,7 @@ export function mountRemote(root) {
         enabled: () => ctx.painted && ctx.permissions[0],
         onRelativeChange: on => pressed('relative', on),
         send: message => {
+          diagnostics.record('input', { kind: Object.keys(message || {})[0] || 'unknown' });
           try { session.send(message); } catch (error) { if (active === ctx) notice(error.message); }
         },
       });
@@ -276,10 +290,12 @@ export function mountRemote(root) {
       ctx.clipboard = createClipboard({
         send: message => {
           if (active !== ctx || !ctx.painted || !ctx.permissions[2]) throw Error('剪贴板权限不可用');
+          diagnostics.record('clipboard-send', { kind: message?.clipboard ? 'clipboard' : 'message' });
           session.send(message);
         },
         decompress, notice,
         onText: value => {
+          diagnostics.record('clipboard-receive', { length: typeof value === 'string' ? value.length : 0 });
           ctx.remoteText = value;
           text('clip-status', '收到对方文本，点击“复制到本机”写入剪贴板。');
           controls();
@@ -287,6 +303,7 @@ export function mountRemote(root) {
       });
       session.onState(({ state, detail }) => {
         if (active !== ctx) return;
+        diagnostics.record('session-state', { state, detail });
         if (state === 'failed' || state === 'closed') return finish(detail || '连接已断开');
         if (state === 'authorized') {
           ctx.deadline = setTimeout(() => {
@@ -318,7 +335,10 @@ export function mountRemote(root) {
       });
       session.onStats(value => { if (active === ctx) stats(value); });
       await session.start({});
-    } catch (error) { fail(error.message || '连接失败'); }
+    } catch (error) {
+      diagnostics.autoUploadFailure(error);
+      fail(error.message || '连接失败');
+    }
     finally { secret = ''; }
   }
 
@@ -375,6 +395,18 @@ export function mountRemote(root) {
       await navigator.clipboard.writeText(ctx.remoteText);
       if (ctx === active) text('clip-status', '已复制到本机剪贴板。');
     } catch (error) { if (ctx === active) text('clip-status', error.message); }
+  };
+  byId('feedback').onclick = async () => {
+    const send = confirm('将上传已脱敏的 Web 诊断日志。确定上传？\n选择“取消”可导出文件。');
+    try {
+      if (send) {
+        await diagnostics.upload('/api/feedback', '用户主动反馈');
+        tell('诊断反馈已上传。');
+      } else {
+        diagnostics.exportFile();
+        tell('诊断文件已导出。');
+      }
+    } catch (error) { tell(error.message || '反馈上传失败，可重试或导出文件。'); }
   };
 
   const dispose = () => {

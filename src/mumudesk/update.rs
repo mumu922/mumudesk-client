@@ -81,8 +81,12 @@ fn latest_release(channel: &str) -> ResultType<Release> {
         .filter(|release| {
             !release.draft
                 && release.prerelease
-                && ((channel == "rc" && release.tag_name.contains("-rc"))
-                    || (channel == "beta" && release.tag_name.contains("-beta")))
+                && release_version(&release.tag_name).is_ok_and(|_| {
+                    let raw = release.tag_name.strip_prefix('v').unwrap_or(&release.tag_name);
+                    let suffix = raw.split_once('-').map(|(_, suffix)| suffix).unwrap_or("");
+                    (channel == "rc" && suffix.starts_with("rc"))
+                        || (channel == "beta" && suffix.starts_with("beta"))
+                })
         })
         .max_by_key(|release| release_version(&release.tag_name).unwrap_or_default())
         .ok_or_else(|| anyhow!("GitHub 暂无{}候选版，请稍后再查", if channel == "rc" { "RC" } else { "Beta" }))

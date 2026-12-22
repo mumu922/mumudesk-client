@@ -43,6 +43,7 @@ lazy_static::lazy_static! {
 fn initialize(app_dir: &str, custom_client_config: &str) {
     // On mobile `global_init` below comes after the custom client's signature is verified.
     crate::common::init_sodium();
+    crate::mumudesk::feedback::install_crash_hook();
     flutter::async_tasks::start_flutter_async_runner();
     // `APP_DIR` is set in `main_get_data_dir_ios()` on iOS.
     #[cfg(not(target_os = "ios"))]
@@ -2909,6 +2910,9 @@ pub fn main_get_common(key: String) -> String {
 }
 
 pub fn main_get_common_sync(key: String) -> SyncReturn<String> {
+    if key == "mumudesk-feedback-bundle" {
+        return SyncReturn(crate::mumudesk::feedback::collect_bundle());
+    }
     #[cfg(windows)]
     if key == "mumudesk-update-progress" && crate::mumudesk::is_windows_client() {
         return SyncReturn(crate::mumudesk::update::downloaded_bytes().to_string());

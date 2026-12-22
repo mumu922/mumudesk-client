@@ -900,6 +900,66 @@ class ApiFlowTest(unittest.TestCase):
         self.assertFalse(disabled["enabled"])
 
 
+    def test_99_feedback_requires_auth_filters_and_detail(self):
+        """Feedback is authenticated, bounded, filterable, and inspectable by admins."""
+        status, data, _ = self.srv.call(
+            "POST", "/api/feedback", {"payload": {"event": "no-secret"}, "device_id": "dev-42"}
+        )
+        self.assertEqual(status, 401, data)
+
+        token = self.login_admin()
+        payload = {
+            "version": "1.1.13-rc2",
+            "stages": {"capture_fps": 55, "encode_fps": 54, "send_ms": 3},
+            "error": "diagnostic-only",
+        }
+        status, created, _ = self.srv.call(
+            "POST", "/api/feedback",
+            {
+                "payload": payload,
+                "summary": "帧率诊断",
+                "device_id": "dev-42",
+                "product_version": "1.1.13-rc2",
+                "channel": "rc",
+                "source": "web",
+            },
+            token=token,
+        )
+        self.assertEqual(status, 201, created)
+        self.assertTrue(created["ok"])
+        feedback_id = created["feedback_id"]
+        self.assertEqual(created["source"], "production")
+
+        status, listing, _ = self.srv.call("GET", "/api/admin/feedback?device_id=dev-42&version=1.1.13", token=token)
+        self.assertEqual(status, 200, listing)
+        self.assertEqual(len(listing["items"]), 1)
+        self.assertEqual(listing["items"][0]["device_id"], "dev-42")
+        self.assertEqual(listing["items"][0]["product_version"], "1.1.13-rc2")
+        self.assertEqual(listing["feedback"], listing["items"])
+
+        status, detail, _ = self.srv.call("GET", f"/api/admin/feedback/{feedback_id}", token=token)
+        self.assertEqual(status, 200, detail)
+        self.assertEqual(detail["payload"]["stages"]["capture_fps"], 55)
+        self.assertEqual(detail["source"], "web")
+
+        # A non-admin bearer may submit but cannot inspect the admin list.
+        status, data, _ = self.srv.call(
+            "POST", "/api/admin/users",
+            {"email": "feedback-user@gmail.com", "password": "FeedbackPass123"},
+            token=token,
+        )
+        self.assertEqual(status, 201, data)
+        user_token = self.srv.call(
+            "POST", "/api/login",
+            {"username": "feedback-user@gmail.com", "password": "FeedbackPass123", "type": "account"},
+        )[1]["access_token"]
+        self.assertEqual(self.srv.call("GET", "/api/admin/feedback", token=user_token)[0], 403)
+
+        oversized = "x" * (3 * 1024 * 1024 + 1)
+        status, data, _ = self.srv.call("POST", "/api/feedback", {"payload": oversized}, token=token)
+        self.assertEqual(status, 413, data)
+
+
 class PasswordAndTurnstileTest(unittest.TestCase):
     def test_hash_roundtrip(self):
         stored = security.hash_password("Secret123")

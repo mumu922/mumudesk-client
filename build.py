@@ -58,14 +58,42 @@ def system2(cmd):
         sys.exit(-1)
 
 
-def get_version():
+PRODUCT_VERSION_RE = re.compile(r"^(?P<base>\d+\.\d+\.\d+)(?:-(?P<channel>rc|beta)(?P<number>[1-9]\d*))?$")
+
+
+def validate_product_version(version: str) -> str:
+    """Validate the product version used by UI, installers and update channels."""
+    version = version.strip()
+    if not PRODUCT_VERSION_RE.fullmatch(version):
+        raise RuntimeError(
+            f"invalid product version: {version!r}; expected X.Y.Z, X.Y.Z-rcN or X.Y.Z-betaN"
+        )
+    return version
+
+
+def get_version(cli_version=None):
     version_path = Path("MUMUDESK_VERSION")
     if not version_path.is_file():
         raise RuntimeError("MUMUDESK_VERSION is missing")
-    version = version_path.read_text(encoding="utf-8").strip()
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise RuntimeError(f"invalid MUMUDESK_VERSION: {version}")
+    source = validate_product_version(version_path.read_text(encoding="utf-8"))
+    version = cli_version or os.environ.get("MUMUDESK_PRODUCT_VERSION") or source
+    version = validate_product_version(version)
+    if version != source:
+        raise RuntimeError(f"product version override {version} does not match MUMUDESK_VERSION {source}")
     return version
+
+
+def assert_product_version_consistency(version):
+    """Keep UI, portable launcher and Windows resource metadata in lockstep."""
+    checks = {
+        "flutter/pubspec.yaml": re.compile(r"^version:\s*([^\s]+)", re.MULTILINE),
+        "libs/portable/Cargo.toml": re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE),
+        "flutter/windows/runner/Runner.rc": re.compile(r'VERSION_AS_STRING\s+"([^"]+)"'),
+    }
+    for filename, pattern in checks.items():
+        match = pattern.search(Path(filename).read_text(encoding="utf-8"))
+        if match is None or match.group(1) != version:
+            raise RuntimeError(f"product version mismatch in {filename}: expected {version}")
 
 
 def parse_rc_features(feature):
@@ -171,6 +199,12 @@ def make_parser():
     parser.add_argument(
         "--package",
         type=str
+    )
+    parser.add_argument(
+        "--version",
+        dest="product_version",
+        type=str,
+        help="Product version override (X.Y.Z, X.Y.Z-rcN or X.Y.Z-betaN)."
     )
     if osx:
         parser.add_argument(
@@ -926,7 +960,8 @@ def main():
         os.unlink(exe_path)
     if os.path.isfile('/usr/bin/pacman'):
         system2('git checkout src/ui/common.tis')
-    version = get_version()
+    version = get_version(args.product_version)
+    assert_product_version_consistency(version)
     features = ','.join(get_features(args))
     flutter = args.flutter
     if not flutter:
