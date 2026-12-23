@@ -25,6 +25,7 @@
 - 双机拖动/滚动/视频/游戏性能指标，生产 Web 首帧键鼠剪贴板、贡献节点真实流量积分、UAC 安全桌面和被控浮条均没有新的真机证据，不能写成通过。
 - 视频动态 FPS 热重配、ABR clamp 详细遥测和失败退避仍未在本轮修改，继续保留未通过状态。
 - 仓库隔离 SQLite 的积分兑换接口返回 `source=local-isolated`，不能替代 Lux 生产积分、贡献和目录回执。生产部署没有在本轮执行。
+- 更新器会使用 MuMuDesk 配置中的 SOCKS/HTTP 代理，当前没有证明它会读取 Windows 系统代理设置。本轮未完成“直连失败、仅系统代理可用”环境的实测，因此不宣称系统代理支持；需要系统代理支持时应继续单独实现和验证。
 
 ## v1.1.13-rc4 Windows 预发布（2026-12-23）
 
@@ -69,7 +70,7 @@
 
 ### 回归面与未验项
 
-- `src/mumudesk/update.rs` 负责更新任务、可取消的传输和摘要校验、安装交接与错误分段。`src/flutter_ffi.rs` 对齐带任务号的开始、执行、进度和取消接口。`src/hbbs_http.rs`、`src/hbbs_http/http_client.rs` 只给 Windows 更新器增加支持取消的 HTTPS 客户端，保留原代理设置。
+- `src/mumudesk/update.rs` 负责更新任务、可取消的传输和摘要校验、安装交接与错误分段。`src/flutter_ffi.rs` 对齐带任务号的开始、执行、进度和取消接口。`src/hbbs_http.rs`、`src/hbbs_http/http_client.rs` 只给 Windows 更新器增加支持取消的 HTTPS 客户端，沿用 MuMuDesk 配置中的代理；Windows 系统代理读取未在本轮验证。
 - `flutter/lib/desktop/mumudesk/` 下的 `mumudesk_update.dart`、`mumudesk_settings.dart`、`mumudesk_theme.dart`、`mumudesk_shell.dart` 及 `flutter/lib/desktop/pages/install_page.dart` 分别负责状态回执、设置和关于页、统一版本来源、侧栏与安装界面显示。保留客户端与 Web 一键反馈，本轮未修改或部署 Web 和服务端。
 - `MUMUDESK_VERSION`、`flutter/pubspec.yaml`、`flutter/windows/runner/Runner.rc`、`libs/portable/Cargo.toml`、`Cargo.lock` 和根目录、便携包的两个 `build.rs` 同步产品及 PE 版本，注入可核对的构建信息。`build.py`、`res/msi/preprocess.py`、`.github/workflows/mumudesk-windows.yml` 使用版本与打包校验脚本，避免错包和错误标签进入发布页。
 - **未验证** Windows 实装、覆盖升级、自动关闭旧进程和服务、保留配置/地址簿/账号、自动重启、失败回滚、卸载和便携替换。管理员提取不会验证安装生命周期。
