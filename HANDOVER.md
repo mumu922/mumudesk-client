@@ -1,5 +1,59 @@
 # 沐木远控交接
 
+## v1.1.13-rc4 Windows 预发布（2026-12-23）
+
+[构建提交 46942f9a3](https://github.com/mumu922/mumudesk-client/commit/46942f9a3291e8265add5f3d400b6429a18f242c) · [GitHub Pre-release](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.13-rc4) · 构建时间为北京时间 2026-12-23 16:23。产品版本为 `1.1.13-rc4`，协议基准保持 `1.5.1`。GitHub 标记为 `prerelease=true`、`draft=false`，Latest 保持 `v1.1.12`。本轮未发布稳定版。
+
+**rc3 只有代码提交 `14c8982fe`，没有可交付的候选包，也没有创建预发布。rc4 已取代 rc3，未补造或覆盖任何旧包。**
+
+### 交付文件与构建证据
+
+候选目录为 `C:\Users\Administrator\Downloads\MuMuDesk-1.1.13-rc4-stage`。本机核对记录位于同级 `MuMuDesk-1.1.13-rc4-evidence`。发布资产仅以下三件。MSI 和便携启动器均未做代码签名。
+
+| 资产 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| [MuMuDesk-1.1.13-rc4-windows-x86_64-install.msi](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.13-rc4/MuMuDesk-1.1.13-rc4-windows-x86_64-install.msi) | 65077248 | `07f9107d9987da12ec6180c63412349e8f140c56f264e30608c583c345d4e969` |
+| [MuMuDesk-1.1.13-rc4-windows-x86_64-portable.exe](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.13-rc4/MuMuDesk-1.1.13-rc4-windows-x86_64-portable.exe) | 66092544 | `1416920509de91d8a0e907591e127a901e84d66a0999c690d5f05d060bc8c34c` |
+| [SHA256SUMS.txt](https://github.com/mumu922/mumudesk-client/releases/download/v1.1.13-rc4/SHA256SUMS.txt) | 227 | `7d5c02b91ca64bf3a23864a61629b3d4945d672cd0f900a77514b2f62b2b2c92` |
+
+- 北京时间 16:34:38 公开预发布。再次从三个公开直链下载，均为 HTTP 200。逐一核对字节数、本地与下载文件 SHA-256、GitHub 资产摘要，再用下载的清单核对两个包，全部一致。留存 `github-release.json`、`public-roundtrip.log`、`public-manifest-check.log`、`public-product-audit.log`。
+- WiX 生成的安装包经 `msiexec /a` 管理员提取，退出码为 0。分发目录、MSI 提取目录、便携包解压内容各有 123 个应用文件、127842568 字节，三个来源的相对路径、文件长度及 SHA-256 逐一一致。核对了 37 项必需组件及 3 个驱动安装器的固定哈希。包含多窗口 DLL、虚拟显示、ViGEmBus、USB/IP、OpenSSH、打印驱动与适配器、许可文件。安装映射未引用打包机绝对路径、带引号路径或父目录，未发现 SED 或 IExpress。部分二进制有编译调试路径文本，未改写二进制。见 `payload-verification.log`。
+- `msi-properties-tables.log` 对照了已发布 rc2 与 rc4 的 Windows Installer 数据库。开始菜单、桌面快捷方式为 MuMuDesk，服务显示名为 MuMuDesk Service。旧版移除位于安装事务内，启动操作位于提交后。数据库检查无法证明实际覆盖升级或回滚成功。
+- 本机 Flutter 调用 rc4 Release DLL 与公开 GitHub 联调。首次预发布回读仍返回 rc2，随后重查已返回 rc4。复查时正式通道返回 v1.1.12，RC 返回 v1.1.13-rc4，Beta 无包且明确显示检查阶段原因。一次检查从发起至确认取消为 9 ms。点击取消、收到回执、再点检查均可见反馈。见 `ffi-post-first-read.log`、`ffi-post-release.log`、`ffi-click-live.log`，截图为 `ui-01-checking.png`、`ui-02-result.png`、`ui-03-cancelling.png`、`ui-04-cancelled.png`。截图范围为组件和实际 DLL 联调，未安装覆盖当前客户端。
+- 从已发布 rc2 的 MSI 提取旧版核心，使用原版更新接口查询 RC 通道。发布前返回 rc2，发布后返回 `available`、`v1.1.13-rc4`、66092544 字节和与上表一致的便携包摘要。测试宿主走便携路径，未实际执行更新。见 `rc2-precheck.log` 和 `rc2-detects-rc4.log`。
+
+### 版本与更新
+
+- 旧版显示问题已定位。使用与 GitHub 摘要相符的 rc2 MSI 回读，主程序和核心均含 rc2，界面文件 `data/app.so` 中只有 rc1。旧界面用 rc1 作为缺省值。rc4 从 `MUMUDESK_VERSION` 注入版本，原生元数据作为回退。界面分别列出运行版本和更新通道。通道初始值为正式版，用户可切换至 RC 或 Beta，切换本身不改变已安装版本。
+- 本轮核对了更新器原生版本、Flutter 构建参数与 AOT、设置和关于页共用的版本来源、主 EXE、便携 EXE、MSI 和 GitHub 标签。PE 的 FileVersion 与 ProductVersion 字符串均为 `1.1.13-rc4`，四段数值均为 `1.1.13.604`。关于页的构建提交为 `46942f9`，北京时间由构建时生成，缺字段标出原因。
+- MSI 使用 WiX 7.0.1。传入基础版本 `--version 1.1.13`，应用名、制造商均指定为 `MuMuDesk`，输入文件为 `MuMuDesk.exe`。成品数据库回读的 ProductName 和 Manufacturer 均为 `MuMuDesk`，ProductVersion 为纯数字 `1.1.13604`，UpgradeCode 为 `{4F4E3C75-2A65-4E9D-9CB7-4CE5D5C03F33}`，与已发布 rc2 一致。完整版本另存为属性 `MUMUDESK_PRODUCT_VERSION=1.1.13-rc4`。
+- Windows Installer 仅按三段数字排序。第三段采用补丁号 × 1000 加序号。Beta 使用 1–499，RC 使用 601–998，正式版使用 999。rc2 的历史值 `1.1.13` 小于 rc4 的 `1.1.13604`。新规则在当前主、次版本下最多容纳补丁号 64，超界拒发。此处验证数字顺序，真实升级保留情况待测。
+- 点击检查立即显示文字和进度。每个任务独立编号，检查、下载、校验均可取消。界面收到原任务的结束回执后才切通道或显示已取消。安装一旦开始，禁用取消和切换，显示“正在安装，不可取消”。错误按阶段显示一次。无更新时不下载清单。
+
+### 本机回归结果
+
+| 范围 | 本轮验证 |
+| --- | --- |
+| Rust 更新器，11 项 | 保留两项资产名、版本和下载地址核对。将三项旧测试改为直接验证行为，另增六项。覆盖直接执行 `run` 的 stage/apply 路由、任务占用与旧编号隔离、安装与取消的 24 轮并发竞争、三通道与非法标签、无新版本不取清单、HTTP 挂起取消、接收 4/12 字节时取消并清理 `.part`、下载后摘要正确与错误两条路径、64 MiB 校验开始后中断。 |
+| Flutter 更新卡，9 项 | 点击立即反馈且等待取消回执，检查或下载中切换通道分别等待，取消异常解锁且旧回执不覆盖重试，同编号异步取消兜底，错误阶段只显示一次，安装锁定，进度采样失败后恢复并处理安装抢先开始，离开页面取消本任务。 |
+| Flutter 版本与设置，6 项 | 已装版本和订阅独立，缺少注入值时读取原生版本，异常字段显示原因。另回归原有设置布局三项。静态分析无错误和警告，保留 17 条旧提示。 |
+| MSI 与版本脚本，7 项 | 属性遗漏和错值、主文件和计数错误、事务升级与快捷方式、PE/MSI 跨通道排序、非法版本和越界、Runner 数字回退值过期、覆盖版本或标签不匹配及无效提交。 |
+| 实际打包入口，5 项反例 | 分别漏传数字版本、传入带后缀数字版、漏传应用名、漏传制造商、误用 rc2 主程序，全部拒绝，没有输出 MSI。 |
+| 发布工作流 | `actionlint` 通过。本轮实际发布由本机 Windows 构建并经 GitHub CLI 上传，未用 Actions 做功能验收。 |
+
+### 回归面与未验项
+
+- `src/mumudesk/update.rs` 负责更新任务、可取消的传输和摘要校验、安装交接与错误分段。`src/flutter_ffi.rs` 对齐带任务号的开始、执行、进度和取消接口。`src/hbbs_http.rs`、`src/hbbs_http/http_client.rs` 只给 Windows 更新器增加支持取消的 HTTPS 客户端，保留原代理设置。
+- `flutter/lib/desktop/mumudesk/` 下的 `mumudesk_update.dart`、`mumudesk_settings.dart`、`mumudesk_theme.dart`、`mumudesk_shell.dart` 及 `flutter/lib/desktop/pages/install_page.dart` 分别负责状态回执、设置和关于页、统一版本来源、侧栏与安装界面显示。保留客户端与 Web 一键反馈，本轮未修改或部署 Web 和服务端。
+- `MUMUDESK_VERSION`、`flutter/pubspec.yaml`、`flutter/windows/runner/Runner.rc`、`libs/portable/Cargo.toml`、`Cargo.lock` 和根目录、便携包的两个 `build.rs` 同步产品及 PE 版本，注入可核对的构建信息。`build.py`、`res/msi/preprocess.py`、`.github/workflows/mumudesk-windows.yml` 使用版本与打包校验脚本，避免错包和错误标签进入发布页。
+- **未验证** Windows 实装、覆盖升级、自动关闭旧进程和服务、保留配置/地址簿/账号、自动重启、失败回滚、卸载和便携替换。管理员提取不会验证安装生命周期。
+- **待 JI 真机验收** 1080p 双机拖动、滚动、视频和游戏，30 秒均值 ≥55 FPS、1% Low ≥48 FPS、p99 延迟 ≤25 ms、2 秒内 ≥6000 kbps，需同秒采集、编码、传输和解码日志。本轮没有修改视频模块，无 rc4 真机性能结论。
+- **仍未通过** UAC 安全桌面与输入同步、生产 Web 同会话首帧及键鼠剪贴板、贡献节点真实中转流量与积分结算、被控浮条收起/展开/拖动证据。未动生产服务器和签名目录。
+
+---
+
+以下为历史版本记录，仅适用于各自构建。
+
 ## v1.1.13-rc2 预发布候选（2026-12-22）
 
 本轮代码继续基于 `e3a006965`，产品版本升为 `1.1.13-rc2`。当前代码提交为 `121d2e1b5`。已生成独立候选包并创建 GitHub 预发布，发布链支持 `X.Y.Z`、`-rcN`、`-betaN` 标签并自动判定预发布状态。新增一键反馈和诊断收集，后端接口与管理员反馈中心已接入。v1.1.13 稳定版仍未发布。
