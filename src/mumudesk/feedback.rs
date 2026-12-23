@@ -1,7 +1,7 @@
 use hbb_common::{config::Config, serde_json};
 use std::{
     fs,
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::Once,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -77,7 +77,10 @@ fn collect_logs(dir: &Path) -> Vec<serde_json::Value> {
         if total >= MAX_BUNDLE_BYTES { return None; }
         let take = size.min(MAX_FILE_BYTES).min((MAX_BUNDLE_BYTES - total) as u64) as usize;
         let mut bytes = Vec::with_capacity(take);
-        let file = fs::File::open(&path).ok()?;
+        let mut file = fs::File::open(&path).ok()?;
+        if size > take as u64 {
+            file.seek(SeekFrom::End(-(take as i64))).ok()?;
+        }
         file.take(take as u64).read_to_end(&mut bytes).ok()?;
         let text = String::from_utf8_lossy(&bytes)
             .lines()
@@ -152,7 +155,8 @@ pub(crate) fn install_crash_hook() {
 
 #[cfg(test)]
 mod tests {
-    use super::redact_line;
+    use super::{collect_logs, redact_line, MAX_FILE_BYTES};
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
 
     #[test]
     fn feedback_redacts_credentials() {
@@ -160,5 +164,23 @@ mod tests {
         assert!(value.contains("password=[REDACTED]"));
         assert!(value.contains("token:[REDACTED]"));
         assert!(!value.contains("hello"));
+    }
+
+    #[test]
+    fn large_log_tail_contains_latest_entries() {
+        let dir = std::env::temp_dir().join(format!(
+            "mumudesk-feedback-{}-large.log",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let old = "old-entry\n".repeat(100);
+        let latest = "latest-entry\n".repeat(MAX_FILE_BYTES / 12 + 100);
+        let path = dir.join("large.log");
+        fs::write(&path, format!("{old}{latest}")).unwrap();
+        let logs = collect_logs(&dir);
+        let content = logs.iter().find_map(|entry| entry.get("content").and_then(|v| v.as_str())).unwrap_or("");
+        assert!(content.contains("latest-entry"));
+        assert!(!content.contains("old-entry"));
+        let _ = fs::remove_dir_all(dir);
     }
 }
