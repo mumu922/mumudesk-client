@@ -12,16 +12,15 @@ on:
         default: false
       product_version:
         description: 'Product version (X.Y.Z, X.Y.Z-rcN or X.Y.Z-betaN)'
-        required: true
+        required: false
         type: string
-        default: '1.1.13-rc3'
 
 permissions:
   contents: read
 
 concurrency:
   group: mumudesk-windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   FLUTTER_VERSION: '3.24.5'
@@ -37,17 +36,22 @@ jobs:
       product_version: ${{ steps.meta.outputs.product_version }}
       base_version: ${{ steps.meta.outputs.base_version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
+      build: ${{ steps.meta.outputs.build }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - id: meta
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.product_version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             version="${GITHUB_REF_NAME#v}"
           elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            version="$INPUT_VERSION"
+            version="${INPUT_VERSION:-$(tr -d '\r\n' < MUMUDESK_VERSION)}"
           else
             echo "A release tag or workflow_dispatch product_version is required" >&2
             exit 1
@@ -56,16 +60,24 @@ jobs:
             echo "Invalid product version: $version" >&2
             exit 1
           fi
+          MUMUDESK_PRODUCT_VERSION="$version" python3 -B -c 'import build; build.assert_product_version_consistency(build.get_version())'
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists, skipping immutable v$version"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           base="${version%%-*}"
           prerelease=false
           [[ "$version" == *-* ]] && prerelease=true
           {
+            echo "build=true"
             echo "product_version=$version"
             echo "base_version=$base"
             echo "prerelease=$prerelease"
           } >> "$GITHUB_OUTPUT"
 
   bridge:
+    if: needs.release_meta.outputs.build == 'true'
     needs: release_meta
     uses: ./.github/workflows/bridge.yml
     with:
@@ -73,6 +85,7 @@ jobs:
       use-cache: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
 
   topmost-window:
+    if: needs.release_meta.outputs.build == 'true'
     needs: release_meta
     uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
     with:
@@ -92,6 +105,8 @@ jobs:
     env:
       PRODUCT_VERSION: ${{ needs.release_meta.outputs.product_version }}
       VERSION: ${{ needs.release_meta.outputs.base_version }}
+      MUMUDESK_PRODUCT_VERSION: ${{ needs.release_meta.outputs.product_version }}
+      MUMUDESK_BUILD_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -224,7 +239,6 @@ jobs:
       - name: Build MuMuDesk
         env:
           MUMUDESK_BUILD_NUMBER: ${{ github.run_number }}
-          MUMUDESK_PRODUCT_VERSION: ${{ needs.release_meta.outputs.product_version }}
           MUMUDESK_UPDATE_PUBLIC_KEY: ${{ vars.MUMUDESK_UPDATE_PUBLIC_KEY }}
         run: |
           python .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
@@ -268,54 +282,37 @@ jobs:
         shell: pwsh
         run: ./scripts/mumudesk-windows-components.ps1 -Distribution ./mumudesk-dist -Downloads ./mumudesk-drivers
 
-      - name: Package portable executable and installer
+      - name: Package MuMuDesk portable
+        shell: pwsh
         run: |
-          $resource = Get-ChildItem ./mumudesk-dist, ./flutter/build/windows -Filter Runner.res -Recurse | Select-Object -First 1
-          if (!$resource) { throw 'Windows executable resource missing' }
-          Copy-Item -LiteralPath $resource.FullName -Destination ./libs/portable/Runner.res
+          $dist = (Resolve-Path ./mumudesk-dist).Path
+          Copy-Item -LiteralPath ./LICENCE -Destination "$dist\licenses\AGPL-3.0.txt"
           Push-Location ./libs/portable
           python -m pip install -r requirements.txt
           if ($LASTEXITCODE -ne 0) { throw 'Packer dependencies failed' }
-          python ./generate.py -f ../../mumudesk-dist/ -o . -e ../../mumudesk-dist/MuMuDesk.exe
+          python ./generate.py -f $dist -o . -e "$dist\MuMuDesk.exe" -l 5
           if ($LASTEXITCODE -ne 0) { throw 'Portable packer failed' }
           Pop-Location
           New-Item -ItemType Directory -Path ./release | Out-Null
-          Copy-Item ./target/release/rustdesk-portable-packer.exe "./release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-portable.exe"
-          foreach ($binary in @('./mumudesk-dist/MuMuDesk.exe', './target/release/rustdesk-portable-packer.exe')) {
-            $version = (Get-Item -LiteralPath $binary).VersionInfo
-            if ("$($version.FileMajorPart).$($version.FileMinorPart).$($version.FileBuildPart)" -ne $env:VERSION) {
-              throw "Wrong file version for $binary ($($version.FileVersion))"
-            }
-          }
+          Copy-Item -LiteralPath ./target/release/rustdesk-portable-packer.exe -Destination "./release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-portable.exe"
 
-      - name: Build WiX MSI installer
+      - name: Build WiX installer and verify release metadata
         shell: pwsh
         run: |
-          $input = Join-Path $PWD 'mumudesk-msi-input'
-          New-Item -ItemType Directory -Force $input | Out-Null
-          Copy-Item -LiteralPath ./mumudesk-dist/* -Destination $input -Recurse -Force
-          Rename-Item -LiteralPath (Join-Path $input 'MuMuDesk.exe') -NewName 'rustdesk.exe'
-          try {
-            Push-Location ./res/msi
-            python preprocess.py --arp -d ../../mumudesk-msi-input
-            if ($LASTEXITCODE -ne 0) { throw 'MSI preprocess failed' }
-            nuget restore msi.sln
-            if ($LASTEXITCODE -ne 0) { throw 'MSI NuGet restore failed' }
-            msbuild msi.sln -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
-            if ($LASTEXITCODE -ne 0) { throw 'MSI build failed' }
-            $msi = Get-ChildItem ./Package/bin/*/Release/en-us/Package.msi | Select-Object -First 1
-            if (!$msi) { throw 'Package.msi missing' }
-            Copy-Item -LiteralPath $msi.FullName -Destination "../../release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-install.msi"
-          } finally {
-            Pop-Location
-            git checkout -- res/msi
-            Remove-Item -LiteralPath $input -Recurse -Force -ErrorAction SilentlyContinue
-          }
-          Copy-Item LICENCE ./release/LICENCE.txt
-          $releaseFiles = Get-ChildItem ./release -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' -and $_.Name -ne 'SHA256SUMS' }
-          if ($releaseFiles.Count -lt 2) { throw 'Expected installer and portable release assets' }
-          $checksums = $releaseFiles | Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
-          $checksums | Set-Content ./release/SHA256SUMS.txt -Encoding ascii
+          $cli = Join-Path $env:RUNNER_TEMP 'wix-cli-x64.msi'
+          $tools = Join-Path $env:RUNNER_TEMP 'wix7'
+          Invoke-WebRequest 'https://github.com/wixtoolset/wix/releases/download/v7.0.1/wix-cli-x64.msi' -OutFile $cli
+          if ((Get-FileHash -LiteralPath $cli).Hash -ne '93673c89ab33b1fd3f07ad5e609b7cae694bd716b2914259b61a41c02303b64c') { throw 'WiX SHA-256 mismatch' }
+          $extract = Start-Process -FilePath msiexec.exe -WindowStyle Hidden -Wait -PassThru -ArgumentList "/a `"$cli`" /qn TARGETDIR=`"$tools`""
+          if ($extract.ExitCode -ne 0) { throw "WiX extraction failed: $($extract.ExitCode)" }
+          $wix = (Resolve-Path "$tools\PFiles64\WiX Toolset v7.0\bin\wix.exe").Path
+          $util = (Resolve-Path "$tools\CFiles64\WixToolset\extensions\WixToolset.Util.wixext\7.0.1\wixext7\WixToolset.Util.wixext.dll").Path
+          $dist = (Resolve-Path ./mumudesk-dist).Path
+          $msi = Join-Path $PWD "release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-install.msi"
+          python -B ./res/msi/preprocess.py --arp -d $dist --version $env:VERSION --app-name MuMuDesk --manufacturer MuMuDesk --product-version $env:PRODUCT_VERSION --output $msi --wix $wix --util-extension $util
+          if ($LASTEXITCODE -ne 0) { throw 'MSI build or property verification failed' }
+          python -B -m scripts.verify_mumudesk_release --tag "v$env:PRODUCT_VERSION" --dist $dist --stage ./release
+          if ($LASTEXITCODE -ne 0) { throw 'Release metadata or asset verification failed' }
 
       - name: Archive release files
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -336,18 +333,32 @@ jobs:
           name: mumudesk-windows-x86_64
           path: release
 
-      - name: Publish downloadable Windows release
-        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844
-        with:
-          tag_name: v${{ needs.release_meta.outputs.product_version }}
-          target_commitish: ${{ github.sha }}
-          name: MuMuDesk v${{ needs.release_meta.outputs.product_version }}
-          prerelease: ${{ needs.release_meta.outputs.prerelease == 'true' }}
-          body: |
-            Windows x86_64 MuMuDesk, based on RustDesk 1.5.5 (AGPL-3.0).
-            `install.exe` opens the installer; `portable.exe` runs without installation.
-            These first-party builds are unsigned. Verify downloads with SHA256SUMS.txt.
-            Source: https://github.com/${{ github.repository }}/tree/${{ github.sha }}
-            Windows build: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          files: release/*
-          fail_on_unmatched_files: true
+      - name: Publish verified MuMuDesk assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release_meta.outputs.product_version }}
+          PRERELEASE: ${{ needs.release_meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum --check --strict SHA256SUMS.txt
+          tag="v$VERSION"
+          msi="MuMuDesk-$VERSION-windows-x86_64-install.msi"
+          portable="MuMuDesk-$VERSION-windows-x86_64-portable.exe"
+          flags=(--latest)
+          if [[ "$VERSION" == *-* ]]; then
+            [[ "$PRERELEASE" == true ]]
+            flags=(--prerelease --latest=false)
+          else
+            [[ "$PRERELEASE" == false ]]
+          fi
+          notes="沐木远控 $tag · Windows x64
+          安装版 $msi
+          便携版 $portable
+          下载后请按 SHA256SUMS.txt 校验文件。"
+          gh release create "$tag" "$msi" "$portable" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "沐木远控 $tag" --notes "$notes" "${flags[@]}"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" | jq -e \
+            --argjson pre "$PRERELEASE" --arg msi "$msi" --arg portable "$portable" \
+            '.prerelease == $pre and .draft == false and ([.assets[].name] | sort) == ([$msi,$portable,"SHA256SUMS.txt"] | sort)'

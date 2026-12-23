@@ -86,6 +86,10 @@ def make_parser():
     parser.add_argument(
         "-v", "--version", type=str, default="", help="The app version."
     )
+    parser.add_argument("--product-version", help="Full MuMuDesk product version including the release channel.")
+    parser.add_argument("--output", type=Path, help="Build and verify this MuMuDesk x64 MSI with WiX.")
+    parser.add_argument("--wix", default="wix", help="Path to the WiX executable.")
+    parser.add_argument("--util-extension", default="WixToolset.Util.wixext", help="WiX Util extension name or DLL path.")
     parser.add_argument(
         "--revision-version", type=int, default=default_revision_version(), help="The revision version."
     )
@@ -532,6 +536,15 @@ if __name__ == "__main__":
 
     app_name = args.app_name
     dist_dir = Path(sys.argv[0]).parent.joinpath(args.dist_dir).resolve()
+
+    if app_name == "MuMuDesk" or args.product_version is not None or args.output is not None:
+        from mumudesk import build_msi
+
+        try:
+            build_msi(args, dist_dir)
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            parser.error(str(error))
+        sys.exit(0)
 
     if not prepare_resources():
         sys.exit(-1)

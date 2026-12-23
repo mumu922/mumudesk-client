@@ -45,7 +45,6 @@ bool _available(MuMuSettingsTab tab) =>
     DesktopSettingPage.tabKeys.contains(_keyFromTab(tab));
 
 const String _kSourceUrl = 'https://github.com/mumu922/mumudesk-client';
-const String _kUpstreamUrl = 'https://github.com/rustdesk/rustdesk';
 const String _kPrivacyUrl =
     'https://github.com/mumu922/mumudesk-client#%E9%9A%90%E7%A7%81%E8%AF%B4%E6%98%8E';
 
@@ -233,7 +232,7 @@ class _SettingsHeader extends StatelessWidget {
                   Padding(
                       padding: const EdgeInsets.only(bottom: 6), child: button),
                 const Divider(height: 30, color: MuMuPalette.border),
-                Text('v$kMuMuAppVersion',
+                Text(kMuMuAppVersionLabel,
                     textAlign: TextAlign.center,
                     style: muMuText(
                         fontSize: 12, mono: true, color: MuMuPalette.inkMuted)),
@@ -2238,29 +2237,15 @@ class _AboutTabState extends State<_AboutTab> {
   }
 
   Future<Map<String, String>> _loadInfo() async {
-    String buildDate = '';
-    String buildCommit = '';
     String fingerprint = '';
     String myId = '';
     try {
-      buildDate = await bind.mainGetBuildDate();
-      try {
-        final metadata = jsonDecode(
-            await bind.mainGetCommon(key: 'mumudesk-build-metadata'));
-        if (metadata is Map) {
-          buildDate = metadata['build_date']?.toString() ?? buildDate;
-          buildCommit = metadata['commit']?.toString() ?? '';
-        }
-      } catch (_) {}
       fingerprint = await bind.mainGetFingerprint();
       myId = await bind.mainGetMyId();
     } catch (_) {
       // Display whatever fields could be read.
     }
     return {
-      'version': kMuMuAppVersion,
-      'buildDate': buildDate,
-      'buildCommit': buildCommit,
       'fingerprint': fingerprint,
       'myId': myId,
     };
@@ -2300,9 +2285,8 @@ class _AboutTabState extends State<_AboutTab> {
       future: _infoFuture,
       builder: (context, snapshot) {
         final data = snapshot.data ?? const <String, String>{};
-        final versionLabel = 'v$kMuMuAppVersion';
-        final buildDate = (data['buildDate'] ?? '').trim();
-        final buildCommit = (data['buildCommit'] ?? '').trim();
+        final versionLabel = kMuMuAppVersionLabel;
+        final buildDate = muMuBuildInfo.buildDate;
         final fingerprint = (data['fingerprint'] ?? '').trim();
         final myId = (data['myId'] ?? '').trim();
         return _tabBody(context, [
@@ -2354,20 +2338,14 @@ class _AboutTabState extends State<_AboutTab> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          _aboutPill('版本 $versionLabel', mono: true),
-                          _aboutPill('基于 RustDesk · AGPL-3.0'),
-                        ],
-                      ),
+                      _aboutPill('运行版本 $versionLabel', mono: true),
                     ],
                   ),
                 ),
               ],
             ),
           ),
+          if (isWindows && appName == 'MuMuDesk') const MuMuUpdateCard(),
           MuMuSettingsCard(
             title: '开源与许可',
             icon: Icons.balance_rounded,
@@ -2392,7 +2370,7 @@ class _AboutTabState extends State<_AboutTab> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '$kMuMuAppDisplayName基于 RustDesk 1.5.5 修改，遵循 GNU Affero General Public License v3.0（AGPL-3.0）开源许可。修改后的源码同样以 AGPL-3.0 发布。',
+                        '沐木远控遵循 AGPL-3.0 开源许可。可在源码仓库查看完整源码、版权声明与第三方组件说明。',
                         style: muMuText(
                           fontSize: 12,
                           color: MuMuPalette.ink,
@@ -2412,9 +2390,9 @@ class _AboutTabState extends State<_AboutTab> {
               ),
               _AboutLink(
                 icon: Icons.source_outlined,
-                title: 'RustDesk 上游项目',
-                subtitle: 'github.com/rustdesk/rustdesk',
-                onTap: () => _openUrl(_kUpstreamUrl),
+                title: '开源许可证',
+                subtitle: 'GNU Affero General Public License v3.0',
+                onTap: () => _openUrl('$_kSourceUrl/blob/main/LICENCE'),
               ),
               _AboutLink(
                 icon: Icons.privacy_tip_outlined,
@@ -2424,7 +2402,6 @@ class _AboutTabState extends State<_AboutTab> {
               ),
             ],
           ),
-          if (isWindows && appName == 'MuMuDesk') const MuMuUpdateCard(),
           if (isWindows && appName == 'MuMuDesk')
             MuMuSettingsCard(
               title: '问题反馈',
@@ -2443,11 +2420,19 @@ class _AboutTabState extends State<_AboutTab> {
             title: '版本信息',
             icon: Icons.fingerprint_rounded,
             children: [
-              _AboutInfoRow(label: '版本', value: versionLabel, mono: true),
-              if (buildDate.isNotEmpty)
-                _AboutInfoRow(label: '构建日期', value: buildDate, mono: true),
-              if (buildCommit.isNotEmpty)
-                _AboutInfoRow(label: '构建提交', value: buildCommit, mono: true),
+              _AboutInfoRow(label: '当前版本', value: versionLabel, mono: true),
+              _AboutInfoRow(
+                label: '构建时间',
+                value: isWindows && !buildDate.startsWith('未知')
+                    ? '$buildDate（北京时间）'
+                    : buildDate,
+                mono: true,
+              ),
+              _AboutInfoRow(
+                label: '构建提交',
+                value: muMuBuildInfo.commit,
+                mono: true,
+              ),
               if (myId.isNotEmpty)
                 _AboutInfoRow(label: '本机 ID', value: myId, mono: true),
               if (fingerprint.isNotEmpty)
@@ -2468,7 +2453,7 @@ class _AboutTabState extends State<_AboutTab> {
             child: Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
-                '$kMuMuAppDisplayName $versionLabel · 基于 RustDesk · AGPL-3.0',
+                '$kMuMuAppDisplayName $versionLabel',
                 style: muMuText(
                   fontSize: 11,
                   color: MuMuPalette.inkFaint,

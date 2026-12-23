@@ -126,6 +126,16 @@ pub fn create_mumudesk_directory_client() -> ResultType<SyncClient> {
     ))
 }
 
+#[cfg(all(windows, feature = "flutter"))]
+pub(crate) fn create_mumudesk_update_client() -> ResultType<AsyncClient> {
+    // GitHub release assets redirect to HTTPS storage. Avoid the uncapped
+    // synchronous TLS probe so DNS, connect and body reads are cancellable.
+    let builder = AsyncClient::builder().https_only(true);
+    Ok(configure_http_client!(
+        builder, TlsType::Rustls, false, bail!("无法初始化安全更新连接")
+    ))
+}
+
 pub fn create_mumudesk_account_client() -> ResultType<AsyncClient> {
     // A 307/308 must not forward the registration password or authentication data.
     let builder = AsyncClient::builder()

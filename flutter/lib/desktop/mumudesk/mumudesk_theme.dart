@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/models/platform_model.dart' show bind;
 import 'package:get/get.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -52,16 +55,68 @@ class MuMuPalette {
 }
 
 const String kMuMuMonoFontFamily = 'Cascadia Mono';
-const String kMuMuAppVersion = String.fromEnvironment(
-  'MUMUDESK_PRODUCT_VERSION',
-  defaultValue: 'dev',
+final muMuBuildInfo = resolveMuMuBuildInfo(
+  const String.fromEnvironment('MUMUDESK_PRODUCT_VERSION'),
+  _readMuMuBuildMetadata(),
 );
+String get kMuMuAppVersion => muMuBuildInfo.version;
+String get kMuMuAppVersionLabel => muMuBuildInfo.versionLabel;
 const String kMuMuAppDisplayName = '沐木远控';
 const String kMuMuTextScaleKey = 'mumudesk-text-scale';
 const double kMuMuMinTextScale = 0.85;
 const double kMuMuMaxTextScale = 1.30;
 
 final RxDouble mumuTextScale = 1.0.obs;
+
+String? _readMuMuBuildMetadata() {
+  try {
+    return bind.mainGetCommonSync(key: 'mumudesk-build-metadata');
+  } catch (_) {
+    return null;
+  }
+}
+
+({String version, String versionLabel, String buildDate, String commit})
+    resolveMuMuBuildInfo(String compiledVersion, String? metadata) {
+  Map<String, dynamic> fields = const {};
+  String? error;
+  if (metadata == null || metadata.trim().isEmpty) {
+    error = '无法读取构建信息';
+  } else {
+    try {
+      final decoded = jsonDecode(metadata);
+      if (decoded is Map<String, dynamic>) {
+        fields = decoded;
+      } else {
+        error = '构建信息格式错误';
+      }
+    } on FormatException {
+      error = '构建信息格式错误';
+    }
+  }
+  String field(String key) => fields[key] is String ? fields[key].trim() : '';
+  String unknown(String reason) => '未知（${error ?? reason}）';
+  final pattern = RegExp(r'^\d+\.\d+\.\d+(?:-(?:rc|beta)[1-9]\d*)?$');
+  final nativeVersion = field('version');
+  final version = [compiledVersion.trim(), nativeVersion]
+      .firstWhere(pattern.hasMatch, orElse: () => '');
+  if (pattern.hasMatch(nativeVersion) && version != nativeVersion) {
+    error = '界面与核心版本不一致';
+    fields = const {};
+  }
+  final date = field('build_date');
+  final validDate = RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$').hasMatch(date) &&
+      DateTime.tryParse('${date}Z')?.toString().startsWith(date) == true;
+  final commit = field('commit');
+  return (
+    version: version.isEmpty ? 'unknown' : version,
+    versionLabel: version.isEmpty ? unknown('缺少有效版本号') : 'v$version',
+    buildDate: validDate ? date : unknown('缺少有效构建时间'),
+    commit: RegExp(r'^[0-9a-fA-F]{7,64}$').hasMatch(commit)
+        ? commit.substring(0, 7).toLowerCase()
+        : unknown('缺少有效提交哈希'),
+  );
+}
 
 double clampMuMuTextScale(double value) =>
     value.clamp(kMuMuMinTextScale, kMuMuMaxTextScale).toDouble();

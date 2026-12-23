@@ -2914,8 +2914,16 @@ pub fn main_get_common_sync(key: String) -> SyncReturn<String> {
         return SyncReturn(crate::mumudesk::feedback::collect_bundle());
     }
     #[cfg(windows)]
-    if key == "mumudesk-update-progress" && crate::mumudesk::is_windows_client() {
-        return SyncReturn(crate::mumudesk::update::downloaded_bytes().to_string());
+    if key.starts_with("mumudesk-update-") && crate::mumudesk::is_windows_client() {
+        if key == "mumudesk-update-begin" {
+            return SyncReturn(crate::mumudesk::update::begin());
+        }
+        if let Some(id) = key.strip_prefix("mumudesk-update-progress/") {
+            return SyncReturn(crate::mumudesk::update::progress(id));
+        }
+        if let Some(id) = key.strip_prefix("mumudesk-update-cancel/") {
+            return SyncReturn(crate::mumudesk::update::cancel(id).to_owned());
+        }
     }
     if let Some(args) = key.strip_prefix("resolve-api-server:") {
         let response = match serde_json::from_str::<(String, String)>(args) {
@@ -2961,7 +2969,7 @@ fn verified_update_artifact_for_release_page_url(
 pub fn main_set_common(_key: String, _value: String) {
     #[cfg(windows)]
     if _key == "mumudesk-update-cancel" && crate::mumudesk::is_windows_client() {
-        crate::mumudesk::update::cancel();
+        crate::mumudesk::update::cancel(&_value);
         return;
     }
     #[cfg(windows)]

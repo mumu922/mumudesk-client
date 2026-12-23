@@ -106,11 +106,29 @@ fn main() {
     // separate product version for MuMuDesk UI, updates and installers. The
     // product version has one repository source of truth so a packaging job
     // cannot silently ship a different value from the UI or updater.
+    for key in ["MUMUDESK_BUILD_COMMIT", "MUMUDESK_BUILD_DATE", "MUMUDESK_PRODUCT_VERSION"] {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
     let version_path = std::path::Path::new("src/version.rs");
-    let mut version_file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(version_path)
-        .expect("open generated version file");
+    let mut version_source =
+        std::fs::read_to_string(version_path).expect("read generated version file");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        use hbb_common::chrono::{Duration, NaiveDateTime, Utc};
+        let date = match std::env::var("MUMUDESK_BUILD_DATE") {
+            Ok(value) => NaiveDateTime::parse_from_str(&value, "%Y-%m-%d %H:%M")
+                .expect("MUMUDESK_BUILD_DATE must use Beijing time YYYY-MM-DD HH:MM"),
+            Err(_) => Utc::now().naive_utc() + Duration::hours(8),
+        };
+        let previous = version_source
+            .lines()
+            .find(|line| line.starts_with("pub const BUILD_DATE:"))
+            .expect("missing generated BUILD_DATE");
+        version_source = version_source.replacen(
+            previous,
+            &format!("pub const BUILD_DATE: &str = \"{}\";", date.format("%Y-%m-%d %H:%M")),
+            1,
+        );
+    }
     let product_version = std::fs::read_to_string("MUMUDESK_VERSION")
         .expect("read MUMUDESK_VERSION")
         .trim()
@@ -138,16 +156,30 @@ fn main() {
     if !valid_version {
         panic!("MUMUDESK_VERSION must be a three-part numeric version");
     }
-    use std::io::Write;
-    writeln!(
-        version_file,
-        "pub const PRODUCT_VERSION: &str = \"{}\";",
-        product_version
-    )
-    .expect("write product version");
-    let build_commit = std::env::var("MUMUDESK_BUILD_COMMIT").unwrap_or_else(|_| "unknown".into());
-    writeln!(version_file, "pub const BUILD_COMMIT: &str = \"{}\";", build_commit.replace('"', ""))
-        .expect("write build commit");
+    if let Ok(supplied) = std::env::var("MUMUDESK_PRODUCT_VERSION") {
+        assert_eq!(supplied, product_version, "MUMUDESK_VERSION mismatch");
+    }
+    let build_commit = std::env::var("MUMUDESK_BUILD_COMMIT").unwrap_or_else(|_| {
+        std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .ok()
+            .filter(|result| result.status.success())
+            .map(|result| String::from_utf8_lossy(&result.stdout).trim().to_owned())
+            .unwrap_or_default()
+    });
+    let identifiable = (7..=64).contains(&build_commit.len())
+        && build_commit.bytes().all(|b| b.is_ascii_hexdigit());
+    if !identifiable && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("PROFILE").as_deref() == Ok("release")
+    {
+        panic!("MuMuDesk release requires a valid MUMUDESK_BUILD_COMMIT or Git HEAD");
+    }
+    let commit = if identifiable { build_commit.as_str() } else { "unknown" };
+    version_source.push_str(&format!(
+        "pub const PRODUCT_VERSION: &str = \"{product_version}\";\npub const BUILD_COMMIT: &str = \"{commit}\";\n"
+    ));
+    std::fs::write(version_path, version_source).expect("write product version metadata");
     install_android_deps();
     #[cfg(all(windows, feature = "inline"))]
     build_manifest();

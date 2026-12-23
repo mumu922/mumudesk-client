@@ -193,7 +193,7 @@ class _MuMuSidebar extends StatelessWidget {
                 const SizedBox(height: 12),
                 Center(
                   child: Text(
-                    'v$kMuMuAppVersion · 基于 RustDesk',
+                    kMuMuAppVersionLabel,
                     style: muMuText(
                       fontSize: 10.5,
                       color: MuMuPalette.mint.withOpacity(0.62),

@@ -14,6 +14,7 @@ import subprocess
 import argparse
 import sys
 from pathlib import Path
+from scripts.mumudesk_version import PRODUCT_VERSION_RE, windows_versions
 
 # Captured at import, while cwd is still the repo root: before Python 3.9 the main script's __file__
 # stays relative (bpo-20443), so abspath() re-resolves it against the cwd -- and the ubuntu18.04
@@ -58,9 +59,6 @@ def system2(cmd):
         sys.exit(-1)
 
 
-PRODUCT_VERSION_RE = re.compile(r"^(?P<base>\d+\.\d+\.\d+)(?:-(?P<channel>rc|beta)(?P<number>[1-9]\d*))?$")
-
-
 def validate_product_version(version: str) -> str:
     """Validate the product version used by UI, installers and update channels."""
     version = version.strip()
@@ -83,6 +81,43 @@ def get_version(cli_version=None):
     return version
 
 
+def resolve_build_commit() -> str:
+    supplied = os.environ.get("MUMUDESK_BUILD_COMMIT", "").strip()
+    if supplied:
+        if not re.fullmatch(r"[0-9a-fA-F]{7,64}", supplied):
+            raise RuntimeError("MUMUDESK_BUILD_COMMIT must be a Git commit hash")
+        return supplied.lower()
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, text=True
+        ).strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise RuntimeError(
+            "MUMUDESK_BUILD_COMMIT is missing and the Git commit cannot be resolved"
+        ) from error
+    if not re.fullmatch(r"[0-9a-fA-F]{7,64}", commit):
+        raise RuntimeError("Git returned an invalid MuMuDesk build commit")
+    return commit.lower()
+
+
+def set_build_metadata(version: str):
+    commit = resolve_build_commit()
+    build_date = os.environ.get("MUMUDESK_BUILD_DATE", "").strip()
+    if not build_date:
+        from datetime import datetime, timezone, timedelta
+        build_date = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", build_date):
+        raise RuntimeError("MUMUDESK_BUILD_DATE must use Beijing time YYYY-MM-DD HH:MM")
+    os.environ["MUMUDESK_BUILD_COMMIT"] = commit
+    os.environ["MUMUDESK_BUILD_DATE"] = build_date
+    os.environ["MUMUDESK_PRODUCT_VERSION"] = version
+    return commit, build_date
+
+
+def windows_numeric_version(version: str) -> str:
+    return ",".join(map(str, windows_versions(version)[0]))
+
+
 def assert_product_version_consistency(version):
     """Keep UI, portable launcher and Windows resource metadata in lockstep."""
     checks = {
@@ -94,6 +129,12 @@ def assert_product_version_consistency(version):
         match = pattern.search(Path(filename).read_text(encoding="utf-8"))
         if match is None or match.group(1) != version:
             raise RuntimeError(f"product version mismatch in {filename}: expected {version}")
+    numeric = re.search(r"#define\s+VERSION_AS_NUMBER\s+([0-9,]+)", Path("flutter/windows/runner/Runner.rc").read_text(encoding="utf-8"))
+    expected_numeric = windows_numeric_version(version)
+    if numeric is None or numeric.group(1) != expected_numeric:
+        raise RuntimeError(
+            f"Windows numeric resource version mismatch: expected {expected_numeric}"
+        )
 
 
 def parse_rc_features(feature):
@@ -909,15 +950,12 @@ def build_flutter_windows(version, features, skip_portable_pack):
             print("cargo build failed, please check rust source code.")
             exit(-1)
     os.chdir('flutter')
-    system2(f'flutter build windows --release --dart-define=MUMUDESK_PRODUCT_VERSION={version}')
+    symbols = Path("build", "mumudesk-symbols", version).resolve()
+    system2(f'flutter build windows --release --dart-define=MUMUDESK_PRODUCT_VERSION={version} '
+            f'--split-debug-info="{symbols}"')
     os.chdir('..')
     shutil.copy2('target/release/deps/dylib_virtual_display.dll',
                  flutter_build_dir_2)
-    # Flutter AOT embeds source URIs in app.so. Sanitize the repository prefix
-    # before either the portable packer or an installer sees the build tree.
-    system2(
-        f'"{sys.executable}" scripts/sanitize-flutter-paths.py '
-        f'"{flutter_build_dir_2}" --prefix "{REPO_ROOT}"')
     if skip_portable_pack:
         return
     os.chdir('libs/portable')
@@ -925,17 +963,12 @@ def build_flutter_windows(version, features, skip_portable_pack):
     system2(
         f'python3 ./generate.py -f ../../{flutter_build_dir_2} -o . -e ../../{flutter_build_dir_2}/MuMuDesk.exe')
     os.chdir('../..')
-    if os.path.exists('./rustdesk_portable.exe'):
-        os.replace('./target/release/rustdesk-portable-packer.exe',
-                   './rustdesk_portable.exe')
-    else:
-        os.rename('./target/release/rustdesk-portable-packer.exe',
-                  './rustdesk_portable.exe')
-    print(
-        f'output location: {os.path.abspath(os.curdir)}/rustdesk_portable.exe')
-    os.rename('./rustdesk_portable.exe', f'./MuMuDesk-{version}-install.exe')
-    print(
-        f'output location: {os.path.abspath(os.curdir)}/MuMuDesk-{version}-install.exe')
+    arch = 'x86_64' if win_arch == 'x64' else win_arch
+    output = Path(f'MuMuDesk-{version}-windows-{arch}-portable.exe')
+    if output.exists():
+        raise FileExistsError(f"Refusing to replace {output}")
+    Path('target/release/rustdesk-portable-packer.exe').rename(output)
+    print(f'output location: {output.resolve()}')
 
 
 def main():
@@ -961,6 +994,9 @@ def main():
     if os.path.isfile('/usr/bin/pacman'):
         system2('git checkout src/ui/common.tis')
     version = get_version(args.product_version)
+    if windows:
+        build_commit, build_date = set_build_metadata(version)
+        print(f"MuMuDesk build metadata commit={build_commit[:12]} build_date={build_date} (Asia/Shanghai)")
     assert_product_version_consistency(version)
     features = ','.join(get_features(args))
     flutter = args.flutter

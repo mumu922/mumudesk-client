@@ -6,6 +6,8 @@ use serde_json::{Map, Value};
 pub mod account;
 pub mod downloader;
 mod http_client;
+#[cfg(all(windows, feature = "flutter"))]
+pub(crate) use http_client::create_mumudesk_update_client;
 pub mod record_upload;
 pub mod sync;
 pub use http_client::{

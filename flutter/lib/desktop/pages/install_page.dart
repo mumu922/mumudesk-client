@@ -331,7 +331,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
               const SizedBox(width: 14),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('安装沐木远控', style: muMuText(fontSize: 23, fontWeight: FontWeight.w800)),
-                Text('v$kMuMuAppVersion   ·   Windows x64', style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
+                Text('$kMuMuAppVersionLabel   ·   Windows x64', style: muMuText(fontSize: 12, color: MuMuPalette.inkMuted)),
               ])),
               if (!bind.installShowRunWithoutInstall()) Obx(() => TextButton.icon(
                 onPressed: btnEnabled.value ? () => bind.installRunWithoutInstall() : null,
