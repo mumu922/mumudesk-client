@@ -1,5 +1,31 @@
 # 沐木远控交接
 
+## v1.1.13-rc5 Windows 预发布候选（2026-12-23）
+
+构建提交为 `8e9cf84e9cf133da66a4561df26defaeb1f0f154`。rc4 保留不覆盖，rc3 没有候选包，已由本候选取代。候选包目录为 `C:\Users\Administrator\Downloads\MuMuDesk-1.1.13-rc5-stage`，只生成候选资产，稳定版未发布。
+
+| 资产 | SHA-256 |
+| --- | --- |
+| `MuMuDesk-1.1.13-rc5-windows-x86_64-install.msi` | `2ceef5dee9153871844d72d07a4ea920c0765574be5c71f32230c308009985e9` |
+| `MuMuDesk-1.1.13-rc5-windows-x86_64-portable.exe` | `3eadc37789af1b67e7c7d6c70b759aab5d7583d84986c52d5af789dd166c2270` |
+| `SHA256SUMS.txt` | 随候选目录提供，内容覆盖上面两个文件 |
+
+### 本轮已验证
+
+- 版本源统一为 `1.1.13-rc5`，Windows 数字版本为 `1.1.13.605`，MSI ProductVersion 为 `1.1.13605`。MSI ProductName、Manufacturer、UpgradeCode 与 rc4 保持一致。
+- WiX MSI 生成并回读成功，共 123 个文件。分发目录、MSI 管理员提取目录和便携包均包含主程序、虚拟显示 DLL、ViGEmBus、USB/IP、OpenSSH、打印驱动和许可文件。
+- `verify_mumudesk_release.py` 已拒绝脏工作树、校验提交哈希、版本注入、PE/MSI 属性和 SHA256SUMS。`verify-no-build-paths.ps1` 已扫描分发目录、MSI 提取目录和便携包，当前未发现构建机路径。第三方组件若含其自身调试字符串，只能按工作流显式白名单记录，不能当作路径扫描通过的自有代码。
+- 后端定向测试 25/25，更新器/反馈定向测试 26/26，MSI/版本脚本 8/8，Web 版本资源测试 1/1。测试中的 Rust 生成桥文件由本机忽略产物提供，未提交到仓库。
+- 便携更新与安装版共用活动会话空闲检查，取消任务按任务 ID 中断检查、下载和校验，安装阶段不可取消。反馈日志改为读取尾部并覆盖大日志回归。
+- 等待接受弹窗按 `sessionId + type` 隔离并提供中文兜底，更新卡错误不会被排队的通道切换提示覆盖。远程 Web 资源统一使用 rc5 缓存版本和通道元数据。
+
+### 仍未通过或未验证
+
+- 未创建稳定版 Release。Windows 干净安装、rc2→rc4→rc5 覆盖升级、配置/地址簿保留、自动重启、失败回滚、卸载和便携替换没有在独立 Windows 环境完成。
+- 双机拖动/滚动/视频/游戏性能指标，生产 Web 首帧键鼠剪贴板、贡献节点真实流量积分、UAC 安全桌面和被控浮条均没有新的真机证据，不能写成通过。
+- 视频动态 FPS 热重配、ABR clamp 详细遥测和失败退避仍未在本轮修改，继续保留未通过状态。
+- 仓库隔离 SQLite 的积分兑换接口返回 `source=local-isolated`，不能替代 Lux 生产积分、贡献和目录回执。生产部署没有在本轮执行。
+
 ## v1.1.13-rc4 Windows 预发布（2026-12-23）
 
 [构建提交 46942f9a3](https://github.com/mumu922/mumudesk-client/commit/46942f9a3291e8265add5f3d400b6429a18f242c) · [GitHub Pre-release](https://github.com/mumu922/mumudesk-client/releases/tag/v1.1.13-rc4) · 构建时间为北京时间 2026-12-23 16:23。产品版本为 `1.1.13-rc4`，协议基准保持 `1.5.1`。GitHub 标记为 `prerelease=true`、`draft=false`，Latest 保持 `v1.1.12`。本轮未发布稳定版。
