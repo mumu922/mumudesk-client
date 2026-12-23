@@ -170,6 +170,25 @@ void main() {
     expect(find.textContaining('已取消'), findsOneWidget);
   });
 
+  testWidgets('an update error is not replaced by queued channel feedback',
+      (tester) async {
+    await _render(tester);
+    await _tap(tester, '检查更新');
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pump();
+    await _tap(tester, 'RC 测试版');
+    await tester.pump(const Duration(milliseconds: 100));
+    binding.finish('1/stable/check', {
+      'state': 'error',
+      'phase': 'check',
+      'message': '网络连接失败',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('检查阶段：网络连接失败'), findsOneWidget);
+    expect(find.textContaining('已切换到RC'), findsNothing);
+    expect(binding.channel, isEmpty);
+  });
+
   testWidgets('checks, downloads and verification errors name the stage once',
       (tester) async {
     binding.channel = 'beta';

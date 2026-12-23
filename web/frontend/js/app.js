@@ -5,6 +5,7 @@ import { api, ApiError, session, setToken, clearToken, onUnauthorized } from './
 import { adminDirectory } from './admin-directory.js';
 
 const appEl = document.getElementById('app');
+const REMOTE_ASSET_VERSION = '1.1.13-rc5';
 
 /* ------------------------------------------------------------------ DOM helpers */
 
@@ -3242,7 +3243,7 @@ async function renderRelays(root) {
 // Some deployments serve the console's history fallback at /remote/.
 // Mount the standalone entry point without accepting another SPA fallback.
 async function renderRemote(root, { seq }) {
-  const response = await fetch('/remote/index.html?v=1.1.13-rc2', { cache: 'no-store', redirect: 'error' });
+  const response = await fetch(`/remote/index.html?v=${REMOTE_ASSET_VERSION}`, { cache: 'no-store', redirect: 'error' });
   if (!response.ok || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
     throw new Error('远程桌面入口不可用，请检查 /remote/index.html 的部署和文件类型。');
   }

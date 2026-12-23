@@ -174,7 +174,7 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         let old = "old-entry\n".repeat(100);
-        let latest = "latest-entry\n".repeat(MAX_FILE_BYTES / 12 + 100);
+        let latest = "latest-entry\n".repeat((MAX_FILE_BYTES / 12 + 100) as usize);
         let path = dir.join("large.log");
         fs::write(&path, format!("{old}{latest}")).unwrap();
         let logs = collect_logs(&dir);

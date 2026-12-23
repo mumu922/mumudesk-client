@@ -483,19 +483,28 @@ struct Install {
     installed: bool,
 }
 
+fn update_idle_guard(status: &Value, no_active_conns: bool, sessions_empty: bool) -> ResultType<()> {
+    let server_idle = status
+        .get("server")
+        .and_then(|server| server.get("idle"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !server_idle || !no_active_conns || !sessions_empty {
+        bail!("仍有活动会话或服务未确认空闲，安装已延后");
+    }
+    Ok(())
+}
+
 impl Install {
     fn launch(self, task: &Task) -> ResultType<()> {
         task.set_phase("prepare");
         let path = self.path.to_str().ok_or_else(|| anyhow!("更新路径无效"))?;
-        if self.installed {
-            let status: Value = serde_json::from_str(&super::host::read())?;
-            if status["server"]["idle"] != true
-                || !crate::updater::has_no_active_conns()
-                || !crate::flutter::sessions::get_sessions().is_empty()
-            {
-                bail!("仍有活动会话或服务未确认空闲，安装已延后");
-            }
-        }
+        let status: Value = serde_json::from_str(&super::host::read())?;
+        update_idle_guard(
+            &status,
+            crate::updater::has_no_active_conns(),
+            crate::flutter::sessions::get_sessions().is_empty(),
+        )?;
         task.start_install()?;
         if self.installed {
             crate::platform::windows::update_to_verified(path, &self.hash, self.size)
@@ -799,6 +808,20 @@ mod tests {
             progress(&id),
             json!({"phase":"apply","bytes":0}).to_string()
         );
+    }
+
+    #[test]
+    fn portable_and_installed_updates_share_the_idle_session_guard() {
+        let idle = json!({"server": {"idle": true}});
+        assert!(update_idle_guard(&idle, true, true).is_ok());
+        for (status, no_active_conns, sessions_empty) in [
+            (json!({"server": {"idle": false}}), true, true),
+            (idle.clone(), false, true),
+            (idle.clone(), true, false),
+            (json!({"server": {}}), true, true),
+        ] {
+            assert!(update_idle_guard(&status, no_active_conns, sessions_empty).is_err());
+        }
     }
 
     #[test]

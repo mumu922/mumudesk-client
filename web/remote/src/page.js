@@ -40,7 +40,7 @@ export function mountRemote(root) {
   const diagnostics = createRemoteDiagnostics({
     deviceId: id.value,
     version: build.version || document.documentElement.dataset.version || 'unknown',
-    channel: build.channel || 'stable',
+    channel: build.channel || document.documentElement.dataset.channel || 'stable',
     buildCommit: build.commit || '',
     token: account.token,
   });

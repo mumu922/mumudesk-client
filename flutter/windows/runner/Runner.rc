@@ -62,12 +62,12 @@ IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
 
 // Flutter discards the channel ordinal in FLUTTER_VERSION_BUILD.
 // build.py verifies all four fields against MUMUDESK_VERSION.
-#define VERSION_AS_NUMBER 1,1,13,604
+#define VERSION_AS_NUMBER 1,1,13,605
 
 #if defined(FLUTTER_VERSION)
 #define VERSION_AS_STRING FLUTTER_VERSION
 #else
-#define VERSION_AS_STRING "1.1.13-rc4"
+#define VERSION_AS_STRING "1.1.13-rc5"
 #endif
 
 VS_VERSION_INFO VERSIONINFO

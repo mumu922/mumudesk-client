@@ -12,6 +12,15 @@ from res.msi.mumudesk import verify_executable, verify_msi
 
 def verify_metadata(version, commit, dist):
     build.assert_product_version_consistency(version)
+    status = subprocess.check_output(
+        ["git", "-c", "submodule.recurse=false", "status", "--porcelain",
+         "--untracked-files=all", "--ignore-submodules=all"],
+        text=True,
+    )
+    if status.strip():
+        raise ValueError(
+            "release verification requires a clean worktree; uncommitted files are present"
+        )
     if commit != subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip():
         raise ValueError("MUMUDESK_BUILD_COMMIT differs from the checked-out commit")
     cmake = Path("flutter/windows/flutter/ephemeral/generated_config.cmake").read_text(encoding="utf-8")

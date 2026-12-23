@@ -140,6 +140,8 @@ class Api:
             ("POST", r"/api/admin/announcements", self.admin_announcement_create),
             ("GET", r"/api/points/balance", self.points_balance),
             ("GET", r"/api/points/ledger", self.points_ledger),
+            ("GET", r"/api/points/products", self.points_products),
+            ("POST", r"/api/points/redeem", self.points_redeem),
             ("POST", r"/api/feedback", self.feedback_create),
             ("GET", r"/api/admin/feedback", self.admin_feedback),
             ("GET", r"/api/admin/feedback/(\d+)", self.admin_feedback_detail),
@@ -1598,6 +1600,17 @@ class Api:
         current = self._points_balance_conn(conn, user_id)
         if current >= floor:
             return current
+        # A redeemed account may legitimately be below the welcome balance.  Do
+        # not re-issue the grant on every balance/redeem request.  The welcome
+        # ledger row is the durable marker that this account has already been
+        # topped up.
+        granted = conn.execute(
+            "SELECT 1 FROM points_ledger WHERE user_id=? AND route='welcome' "
+            "AND request_id='initial-grant' LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if granted is not None:
+            return current
         delta = floor - current
         now = db.now_ts()
         conn.execute(
@@ -1632,6 +1645,105 @@ class Api:
                 (user["id"],),
             ).fetchall()
             return json_response({"items": [dict(row) for row in rows], "ledger": [dict(row) for row in rows]})
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _redeem_products(rules: Dict[str, Any]) -> List[Dict[str, Any]]:
+        return [
+            {
+                "product_id": "relay-1gb",
+                "name": "中转流量 1 GB",
+                "bytes": 1_000_000_000,
+                "points_cost": int(rules.get("redeem_1gb_points", 100) or 100),
+                "route": "official",
+                "unit": "GB-decimal",
+            },
+            {
+                "product_id": "relay-10gb",
+                "name": "中转流量 10 GB",
+                "bytes": 10_000_000_000,
+                "points_cost": int(rules.get("redeem_10gb_points", 800) or 800),
+                "route": "official",
+                "unit": "GB-decimal",
+            },
+        ]
+
+    def points_products(self, req: Request) -> Response:
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            version, rules = self._read_rules(conn)
+            # This repository backend is an isolated SQLite fixture. Production
+            # must expose the same contract from the deployed service.
+            return json_response({
+                "items": self._redeem_products(rules),
+                "products": self._redeem_products(rules),
+                "rule_version": version,
+                "source": "local-isolated",
+                "account_id": str(user["id"]),
+            })
+        finally:
+            conn.close()
+
+    def points_redeem(self, req: Request) -> Response:
+        body = self._json(req)
+        product_id = str(body.get("product_id") or "").strip()
+        request_id = str(body.get("request_id") or "").strip()
+        if not product_id or len(product_id) > 64:
+            raise ApiError(400, "缺少兑换项目")
+        if not request_id or len(request_id) > 128:
+            raise ApiError(400, "缺少请求编号")
+        conn = self._db()
+        try:
+            user = self._auth(conn, req)
+            version, rules = self._read_rules(conn)
+            products = {item["product_id"]: item for item in self._redeem_products(rules)}
+            product = products.get(product_id)
+            if product is None:
+                raise ApiError(404, "兑换项目不存在")
+            existing = conn.execute(
+                "SELECT id,delta,balance_after,created_at FROM points_ledger "
+                "WHERE user_id=? AND request_id=? AND route='redeem' LIMIT 1",
+                (user["id"], request_id),
+            ).fetchone()
+            if existing is not None:
+                return json_response({
+                    "ok": True, "idempotent": True, "status": "settled",
+                    "receipt": {
+                        "ledger_id": existing["id"], "request_id": request_id,
+                        "product_id": product_id, "points": -existing["delta"],
+                        "balance_points": existing["balance_after"],
+                        "created_at": existing["created_at"],
+                    },
+                    "balance_points": existing["balance_after"],
+                    "rule_version": version, "source": "local-isolated",
+                })
+            balance = self._ensure_initial_points(
+                conn, user["id"], int(rules.get("initial_points", 100) or 100)
+            )
+            cost = product["points_cost"]
+            if balance < cost:
+                raise ApiError(409, "积分不足，无法兑换")
+            now = db.now_ts()
+            after = balance - cost
+            cur = conn.execute(
+                "INSERT INTO points_ledger(user_id,delta,balance_after,reason,route,actor_id,request_id,created_at)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (user["id"], -cost, after, f"兑换{product['name']}", "redeem",
+                 None, request_id, now),
+            )
+            conn.commit()
+            receipt = {
+                "ledger_id": cur.lastrowid, "request_id": request_id,
+                "product_id": product_id, "points": cost,
+                "balance_points": after, "created_at": now,
+            }
+            return json_response({
+                "ok": True, "status": "settled", "idempotent": False,
+                "receipt": receipt, "balance_points": after,
+                "rule_version": version, "source": "local-isolated",
+            }, 201)
         finally:
             conn.close()
 

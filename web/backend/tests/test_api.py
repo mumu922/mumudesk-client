@@ -866,6 +866,39 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(stopped["effective"], "stopped")
         self.assertFalse(stopped["enabled"])
 
+    def test_points_products_and_redeem_return_idempotent_local_receipts(self):
+        call = self.srv.call
+        admin = self.login_admin()
+        credentials = {"email": "points-redeem@qq.com", "password": secrets.token_urlsafe(16)}
+        self.assertEqual(call("POST", "/api/admin/users", credentials, admin)[0], 201)
+        owner = call("POST", "/api/login", {
+            "username": credentials["email"], "password": credentials["password"]
+        })[1]["access_token"]
+        status, products, _ = call("GET", "/api/points/products", token=owner)
+        self.assertEqual(status, 200)
+        self.assertEqual(products["source"], "local-isolated")
+        self.assertEqual([item["product_id"] for item in products["items"]],
+                         ["relay-1gb", "relay-10gb"])
+        status, balance, _ = call("GET", "/api/points/balance", token=owner)
+        self.assertEqual(status, 200)
+        self.assertEqual(balance["balance_points"], 100)
+        request = {"product_id": "relay-1gb", "request_id": "redeem-local-1"}
+        status, receipt, _ = call("POST", "/api/points/redeem", request, owner)
+        self.assertEqual(status, 201, receipt)
+        self.assertEqual(receipt["status"], "settled")
+        self.assertFalse(receipt["idempotent"])
+        self.assertEqual(receipt["receipt"]["points"], 100)
+        self.assertEqual(receipt["balance_points"], 0)
+        status, duplicate, _ = call("POST", "/api/points/redeem", request, owner)
+        self.assertEqual(status, 200)
+        self.assertTrue(duplicate["idempotent"])
+        self.assertEqual(duplicate["receipt"]["ledger_id"], receipt["receipt"]["ledger_id"])
+        status, insufficient, _ = call("POST", "/api/points/redeem", {
+            "product_id": "relay-1gb", "request_id": "redeem-local-2"
+        }, owner)
+        self.assertEqual(status, 409)
+        self.assertIn("积分不足", insufficient["error"])
+
     def test_16_admin_relay_directory_metadata_and_revision(self):
         admin = self.login_admin()
         key = "A" * 43 + "="

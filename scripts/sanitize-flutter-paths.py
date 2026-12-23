@@ -4,20 +4,28 @@ import argparse
 
 
 def sanitize(root: Path, prefix: str) -> int:
-    source = ("file:///" + prefix.replace("\\", "/").rstrip("/") + "/").encode()
-    replacement = b"file:///MuMuDesk/"
-    if len(replacement) > len(source):
-        raise ValueError("replacement must not be longer than the source prefix")
-    padded = replacement + b"\0" * (len(source) - len(replacement))
+    normalized = prefix.replace("\\", "/").rstrip("/")
+    variants = {
+        ("file:///" + normalized + "/").encode(): b"file:///MuMuDesk/",
+        (normalized + "/").encode(): b"/MuMuDesk/",
+        (normalized.replace("/", "\\") + "\\").encode(): b"\\MuMuDesk\\",
+    }
     changed = 0
     for path in root.rglob("*"):
         if not path.is_file():
             continue
         data = path.read_bytes()
-        if source not in data:
-            continue
-        path.write_bytes(data.replace(source, padded))
-        changed += 1
+        updated = data
+        for source, replacement in variants.items():
+            if source not in updated:
+                continue
+            if len(replacement) > len(source):
+                raise ValueError("replacement must not be longer than the source prefix")
+            padded = replacement + b"\0" * (len(source) - len(replacement))
+            updated = updated.replace(source, padded)
+        if updated != data:
+            path.write_bytes(updated)
+            changed += 1
     return changed
 
 

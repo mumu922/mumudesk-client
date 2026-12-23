@@ -949,11 +949,22 @@ def build_flutter_windows(version, features, skip_portable_pack):
         if not os.path.exists("target/release/librustdesk.dll"):
             print("cargo build failed, please check rust source code.")
             exit(-1)
+        # Native debug information can contain the checkout path as well as
+        # Flutter's AOT snapshot. Sanitize the release DLL before packaging.
+        system2(
+            f'"{sys.executable}" scripts/sanitize-flutter-paths.py '
+            f'"{os.path.abspath("target/release")}" --prefix "{REPO_ROOT}"')
     os.chdir('flutter')
     symbols = Path("build", "mumudesk-symbols", version).resolve()
     system2(f'flutter build windows --release --dart-define=MUMUDESK_PRODUCT_VERSION={version} '
             f'--split-debug-info="{symbols}"')
     os.chdir('..')
+    # Flutter AOT snapshots retain file:// source URLs for Dart stack traces.
+    # Remove only the checked-out workspace prefix. Third-party DLLs are checked
+    # separately by verify-no-build-paths.ps1 with an explicit allowlist.
+    system2(
+        f'"{sys.executable}" scripts/sanitize-flutter-paths.py '
+        f'"{flutter_build_dir_2}" --prefix "{REPO_ROOT}"')
     shutil.copy2('target/release/deps/dylib_virtual_display.dll',
                  flutter_build_dir_2)
     if skip_portable_pack:

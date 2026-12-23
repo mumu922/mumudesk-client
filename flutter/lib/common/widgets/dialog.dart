@@ -1380,9 +1380,8 @@ void showRequestElevationDialog(
   });
 }
 
-void _showMuMuAdminStatusDialog(
-    SessionID sessionId, String type, String title, String text,
-    OverlayDialogManager manager) {
+void _showMuMuAdminStatusDialog(SessionID sessionId, String type, String title,
+    String text, OverlayDialogManager manager) {
   final tag = '$sessionId-$type';
   if (manager.existing(tag)) return;
   manager.show(tag: tag, (setState, close, context) {
@@ -1461,16 +1460,30 @@ void showElevationError(SessionID sessionId, String type, String title,
 
 void showWaitAcceptDialog(SessionID sessionId, String type, String title,
     String text, OverlayDialogManager dialogManager) {
-  dialogManager.dismissAll();
-  dialogManager.show((setState, close, context) {
-    onCancel() {
+  final tag = '$sessionId-$type';
+  // A second request for this session replaces only its own wait dialog.
+  // Other remote sessions may have independent authorization dialogs open.
+  dialogManager.dismissByTag(tag);
+  dialogManager.show(tag: tag, (setState, close, context) {
+    void onCancel() {
+      close();
       closeConnection();
     }
 
     if (isWindows && appName == 'MuMuDesk') {
+      String localized(String value, String fallback) {
+        if (value.trim().isEmpty) return fallback;
+        final translated = translate(value);
+        // Preserve caller-provided Chinese text while replacing an
+        // untranslated English key with a safe MuMuDesk message.
+        if (translated == value && RegExp(r'[A-Za-z]').hasMatch(value)) {
+          return fallback;
+        }
+        return translated;
+      }
       return MuMuAuthorizationDialog(
-        title: title.isEmpty ? '等待对方接受' : title,
-        message: text.isEmpty ? '请在被控端点击“接受”，连接会在授权后继续。' : text,
+        title: localized(title, '等待对方接受'),
+        message: localized(text, '请在被控端点击“接受”，连接会在授权后继续。'),
         onCancel: onCancel,
       );
     }

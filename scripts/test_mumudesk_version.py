@@ -9,9 +9,21 @@ from scripts.verify_mumudesk_release import verify_release
 
 
 class WindowsVersionTest(unittest.TestCase):
+    def test_release_verifier_rejects_dirty_worktree(self):
+        with patch("scripts.verify_mumudesk_release.subprocess.check_output") as check, \
+                patch("scripts.verify_mumudesk_release.build.assert_product_version_consistency"):
+            check.side_effect = lambda command, **kwargs: (
+                " MUMUDESK_VERSION\n"
+                if command[:3] == ["git", "status", "--porcelain"]
+                else "deadbeef\n"
+            )
+            with self.assertRaisesRegex(ValueError, "clean worktree"):
+                from scripts.verify_mumudesk_release import verify_metadata
+                verify_metadata("1.1.13-rc5", "deadbeef", Path("."))
+
     def test_pe_and_msi_order_across_channels_and_patch(self):
         versions = ["1.1.12", "1.1.13-beta1", "1.1.13-beta499", "1.1.13-rc1",
-                    "1.1.13-rc4", "1.1.13-rc398", "1.1.13", "1.1.14-beta1"]
+                    "1.1.13-rc5", "1.1.13-rc398", "1.1.13", "1.1.14-beta1"]
         last_pe, last_msi = (1, 1, 12, 0), (1, 1, 13)  # legacy rc2 MSI
         for version in versions:
             pe, msi = windows_versions(version)

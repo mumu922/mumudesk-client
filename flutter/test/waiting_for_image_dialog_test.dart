@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/mumudesk/mumudesk_session_status.dart';
 import 'package:flutter_hbb/generated_bridge.dart' hide Display;
 import 'package:flutter_hbb/models/model.dart' show Display;
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_test/flutter_test.dart' hide isWindows;
+import 'package:uuid/uuid.dart';
 
 class _Binding extends Fake implements RustdeskImpl {
   @override
@@ -49,7 +51,8 @@ void main() {
     await initGlobalFFI();
   });
 
-  testWidgets('Windows reports partial samples before video and clears them on reconnection',
+  testWidgets(
+      'Windows reports partial samples before video and clears them on reconnection',
       (tester) async {
     final monitor = gFFI.qualityMonitorModel;
     final peer = gFFI.ffiModel;
@@ -58,8 +61,9 @@ void main() {
       peer.clear();
     });
     await tester.pumpWidget(MaterialApp(
-        home: Scaffold(body: MuMuSessionStatus(
-            ffi: gFFI, compact: false, displaySettings: false))));
+        home: Scaffold(
+            body: MuMuSessionStatus(
+                ffi: gFFI, compact: false, displaySettings: false))));
     await tester.tap(find.byTooltip('连接信息'));
     await tester.pumpAndSettle();
     expect(find.textContaining('请确认对方设备在线'), findsOneWidget);
@@ -106,4 +110,39 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(find.text(kMsgboxTextWaitingForImage), findsNothing);
   });
+
+  testWidgets('wait-accept dialogs are isolated by session and type',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: globalKey,
+      home: const Scaffold(),
+    ));
+    final first = UuidValue('00000000-0000-4000-8000-000000000001');
+    final second = UuidValue('00000000-0000-4000-8000-000000000002');
+    showWaitAcceptDialog(
+        first,
+        'wait-remote-accept',
+        'Prompt',
+        'Please wait for the remote side to accept your session request...',
+        gFFI.dialogManager);
+    showWaitAcceptDialog(
+        first,
+        'wait-remote-accept',
+        'Prompt',
+        'Please wait for the remote side to accept your session request...',
+        gFFI.dialogManager);
+    showWaitAcceptDialog(
+        second,
+        'wait-remote-accept',
+        'Prompt',
+        'Please wait for the remote side to accept your session request...',
+        gFFI.dialogManager);
+    await tester.pump();
+    expect(find.text('等待对方接受'), findsNWidgets(2));
+    gFFI.dialogManager.dismissAll();
+    await tester.pump();
+    expect(find.text('等待对方接受'), findsNothing);
+  });
 }
+
+

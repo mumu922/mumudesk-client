@@ -226,6 +226,7 @@ class _MuMuUpdateCardState extends State<MuMuUpdateCard> {
             message);
       }
       if (next != null &&
+          status != 'error' &&
           status != 'launched' &&
           reply['phase'] != 'cleanup' &&
           reply['phase'] != 'apply') {
