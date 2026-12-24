@@ -1,8 +1,8 @@
 # 沐木远控交接
 
-## v1.1.13-rc10 源码候选（2026-12-24）
+## v1.1.13-rc11 源码候选（2026-12-24）
 
-本候选基于 `v1.1.13-rc9` 的干净提交继续修复。rc9 标签保留不覆盖，本轮因新增代码改动递增为 rc10。尚未生成或发布二进制资产，真机和生产验收仍未完成。
+本候选基于 `v1.1.13-rc9` 的干净提交继续修复。rc9 标签保留不覆盖，本轮因新增代码改动递增为 rc11。尚未生成或发布二进制资产，真机和生产验收仍未完成。
 
 ### 本轮代码与本机验证
 
@@ -25,17 +25,17 @@
 
 ### 当前资产
 
-未生成 `MuMuDesk-1.1.13-rc10-windows-x86_64-install.msi`、便携包或 `SHA256SUMS.txt`。README 不把这些未生成文件当作可下载资产。
+未生成 `MuMuDesk-1.1.13-rc11-windows-x86_64-install.msi`、便携包或 `SHA256SUMS.txt`。README 不把这些未生成文件当作可下载资产。
 
 ### 本轮已验证
 
-- 版本源为 `1.1.13-rc10`，Windows 数字版本为 `1.1.13.610`。MSI 尚未生成，因此 MSI 属性未验证。
+- 版本源为 `1.1.13-rc11`，Windows 数字版本为 `1.1.13.611`。MSI 尚未生成，因此 MSI 属性未验证。
 - Python 版本/路径清洗回归 10/10，Web 定向测试 17/17，后端完整测试 28/28。
 - Rust 视频测试未进入断言阶段，因环境缺少 `VCPKG_ROOT` 被 `magnum-opus`/`scrap` build.rs 阻断。
 
 ### 仍未通过或未验证
 
-- 未创建 rc10 Release。GitHub Actions 的 Windows 和 Rust workflow 均以 `startup_failure` 结束，没有作业或产物。Windows 干净安装、覆盖升级、配置/地址簿保留、自动重启、失败回滚、卸载和便携替换没有在独立 Windows 环境完成。
+- 未创建 rc10 Release。rc10 的 GitHub Actions 已启动，但 bridge 生成因 Cargo.lock v4 与 Rust 1.75 不兼容而 exit 101，Windows 因等待 bridge 失败跳过打包。本轮已把 bridge 工具链升到 Rust 1.89，等待 rc11 构建回读。Windows 干净安装、覆盖升级、配置/地址簿保留、自动重启、失败回滚、卸载和便携替换没有在独立 Windows 环境完成。
 - 双机拖动/滚动/视频/游戏性能指标，生产 Web 首帧键鼠剪贴板、贡献节点真实流量积分、UAC 安全桌面和被控浮条均没有新的真机证据，不能写成通过。
 - 视频动态 FPS 热重配、ABR clamp 详细遥测和失败退避仍未在本轮修改，继续保留未通过状态。
 - 仓库隔离 SQLite 的积分兑换接口返回 `source=local-isolated`，不能替代 Lux 生产积分、贡献和目录回执。生产部署没有在本轮执行。
