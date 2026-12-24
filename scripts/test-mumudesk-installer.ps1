@@ -13,7 +13,7 @@ $version = (Get-Content MUMUDESK_VERSION -Raw).Trim()
 $msi = (Join-Path $env:RUNNER_TEMP 'lab-only.msi')
 $portable = (Resolve-Path "$ReleaseDir/MuMuDesk-$version-windows-x86_64-portable.exe").Path
 $work = (New-Item -ItemType Directory "$env:RUNNER_TEMP/installer-check").FullName
-foreach ($path in $app,$unpacked,$portable) {
+foreach ($path in $app,$unpacked,$portable,(Join-Path $root "RuntimeBroker_mumudesk.exe")) {
     New-NetFirewallRule -DisplayName "Offline MSI $path" -Direction Outbound -Action Block -Profile Any -Program $path | Out-Null
 }
 Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
