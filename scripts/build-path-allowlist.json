@@ -3,5 +3,15 @@
     "path": "drivers/USBip-0.9.8.1-x64.exe",
     "sha256": "ad40e463af6e88f90acc4dcbdd4cba75307021446662c61adc8e3c50b37672de",
     "reason": "Vendor USB/IP redistributable retains its own build-agent path; fixed vendor hash is verified for this release."
+  },
+  {
+    "path": "PFiles64/MuMuDesk/drivers/USBip-0.9.8.1-x64.exe",
+    "sha256": "ad40e463af6e88f90acc4dcbdd4cba75307021446662c61adc8e3c50b37672de",
+    "reason": "The MSI extraction mirrors the verified vendor USB/IP redistributable."
+  },
+  {
+    "path": "MuMuDesk-1.1.13-rc6-windows-x86_64-install.msi",
+    "sha256": "613555660502ea2e3ffc17ac5697a48731c5517fd81ba0eee93fdec0f3c54fd0",
+    "reason": "Nested vendor usbipd installer retains its own build-agent path; fixed vendor hash is verified for this release."
   }
 ]
