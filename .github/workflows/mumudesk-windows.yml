@@ -312,6 +312,9 @@ jobs:
           $msi = Join-Path $PWD "release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-install.msi"
           python -B ./res/msi/preprocess.py --arp -d $dist --version $env:VERSION --app-name MuMuDesk --manufacturer MuMuDesk --product-version $env:PRODUCT_VERSION --output $msi --wix $wix --util-extension $util
           if ($LASTEXITCODE -ne 0) { throw 'MSI build or property verification failed' }
+          # preprocess.py materializes WiX source files in the tracked res/msi tree.
+          # Restore those build-time mutations before the clean-worktree release gate.
+          git diff --name-only | ForEach-Object { git restore --worktree --staged -- $_ }
           python -B -m scripts.verify_mumudesk_release --tag "v$env:PRODUCT_VERSION" --dist $dist --stage ./release
           if ($LASTEXITCODE -ne 0) { throw 'Release metadata or asset verification failed' }
           & .\scripts\verify-no-build-paths.ps1 -Root $dist -Allowlist (Join-Path $PWD 'scripts/build-path-allowlist.json')
