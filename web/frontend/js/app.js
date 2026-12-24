@@ -5,7 +5,7 @@ import { api, ApiError, session, setToken, clearToken, onUnauthorized } from './
 import { adminDirectory } from './admin-directory.js';
 
 const appEl = document.getElementById('app');
-const REMOTE_ASSET_VERSION = '1.1.13-rc16';
+const REMOTE_ASSET_VERSION = '1.1.13-rc17';
 
 /* ------------------------------------------------------------------ DOM helpers */
 

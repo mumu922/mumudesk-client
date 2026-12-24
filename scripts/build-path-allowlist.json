@@ -1,12 +1,52 @@
 [
   {
     "path": "drivers/USBip-0.9.8.1-x64.exe",
-    "sha256": "ad40e463af6e88f90acc4dcbdd4cba75307021446662c61adc8e3c50b37672de",
+    "sha256": "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a",
     "reason": "Vendor USB/IP redistributable retains its own build-agent path; fixed vendor hash is verified for this release."
   },
   {
     "path": "PFiles64/MuMuDesk/drivers/USBip-0.9.8.1-x64.exe",
-    "sha256": "ad40e463af6e88f90acc4dcbdd4cba75307021446662c61adc8e3c50b37672de",
+    "sha256": "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a",
     "reason": "The MSI extraction mirrors the verified vendor USB/IP redistributable."
+  },
+  {
+    "path": "printer_driver_adapter.dll",
+    "sha256": "2cdd63db0078ab1e3eec260897099545dc39df894a26c6d6badac11d18e99be7",
+    "reason": "Pinned printer adapter from rustdesk/hbb_common driver bundle; vendor build path is immutable for this hash."
+  },
+  {
+    "path": "PFiles64/MuMuDesk/printer_driver_adapter.dll",
+    "sha256": "2cdd63db0078ab1e3eec260897099545dc39df894a26c6d6badac11d18e99be7",
+    "reason": "MSI payload copy of the pinned printer adapter."
+  },
+  {
+    "path": "WindowInjection.dll",
+    "sha256": "a5ed193704e787d665017af8910ddcce42cf4764dfe29896a4d2565c597181f2",
+    "reason": "Pinned RustDeskTempTopMostWindow build ecd8d6a139eee76845ea66423fb739af450fda90; vendor build path is immutable for this hash."
+  },
+  {
+    "path": "PFiles64/MuMuDesk/WindowInjection.dll",
+    "sha256": "a5ed193704e787d665017af8910ddcce42cf4764dfe29896a4d2565c597181f2",
+    "reason": "MSI payload copy of the pinned topmost-window helper."
+  },
+  {
+    "path": "drivers/usbipd-win_5.3.0_x64.msi",
+    "sha256": "1c984914aec944de19b64eff232421439629699f8138e3ddc29301175bc6d938",
+    "reason": "Pinned usbipd-win v5.3.0 MSI; vendor build path is immutable for this hash."
+  },
+  {
+    "path": "PFiles64/MuMuDesk/drivers/usbipd-win_5.3.0_x64.msi",
+    "sha256": "1c984914aec944de19b64eff232421439629699f8138e3ddc29301175bc6d938",
+    "reason": "MSI payload copy of the pinned usbipd-win redistributable."
+  },
+  {
+    "path": "OpenSSH/libcrypto.dll",
+    "sha256": "b4cbfd202d52ec0f094bfa328414c74b05b51234df95d2eb42e5fdb47160c9b5",
+    "reason": "Pinned PowerShell Win32-OpenSSH 10.4.0.0p1-Preview bundle; vendor build path is immutable for this hash."
+  },
+  {
+    "path": "PFiles64/MuMuDesk/OpenSSH/libcrypto.dll",
+    "sha256": "b4cbfd202d52ec0f094bfa328414c74b05b51234df95d2eb42e5fdb47160c9b5",
+    "reason": "MSI payload copy of the pinned OpenSSH library."
   }
 ]
