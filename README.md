@@ -9,8 +9,8 @@
 已发布版本见本仓库 [Releases](https://github.com/mumu922/mumudesk-client/releases)。请核对版本对应的源码提交。当前源码的验收范围与打包状态见 [Windows 交接总表](HANDOVER.md#当前验收总表)。
 
 > 说明：界面与产品显示名称为「沐木远控」，可执行文件与安装包内部文件名为 `MuMuDesk`（`MuMuDesk.exe`、`%APPDATA%\\MuMuDesk`）。
-- `MuMuDesk-1.1.13-rc7-windows-x86_64-install.msi`：双击打开安装界面，安装 Windows 服务、开始菜单及登录托盘启动项。
-- `MuMuDesk-1.1.13-rc7-windows-x86_64-portable.exe`：免安装运行。无人值守、登录屏和开机可连接需求请安装服务。
+- `MuMuDesk-1.1.13-rc8-windows-x86_64-install.msi`：双击打开安装界面，安装 Windows 服务、开始菜单及登录托盘启动项。
+- `MuMuDesk-1.1.13-rc8-windows-x86_64-portable.exe`：免安装运行。无人值守、登录屏和开机可连接需求请安装服务。
 - `SHA256SUMS.txt`：下载文件的 SHA-256 校验值。
 
 首版没有代码签名证书，Windows 可能显示 SmartScreen 提示。安装版使用 WiX MSI，便携版为独立可运行文件。两种启动方式需分别验收。

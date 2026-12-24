@@ -323,6 +323,10 @@ struct FramePacer {
     frames: u64,
 }
 
+fn target_fps_for_refresh(requested: i32, refresh_hz: u32) -> i32 {
+    requested.max(1).min(refresh_hz.max(1) as i32)
+}
+
 impl FramePacer {
     fn new() -> Self {
         Self {
@@ -861,7 +865,7 @@ fn run(vs: VideoService) -> ResultType<()> {
     };
     let requested_fps = video_qos.fps() as i32;
     let target_fps = if vs.source.is_monitor() {
-        requested_fps.min(c.refresh_hz.max(1) as i32)
+        target_fps_for_refresh(requested_fps, c.refresh_hz)
     } else {
         requested_fps
     };
@@ -2194,10 +2198,23 @@ fn handle_screenshot(
 
 #[cfg(test)]
 mod tests {
-    use super::{neutralize_chroma, next_frame_deadline, refresh_allowed};
+    use super::{neutralize_chroma, next_frame_deadline, refresh_allowed, target_fps_for_refresh};
     use base::message_proto::{EncodedVideoFrame, EncodedVideoFrames, VideoFrame};
     use scrap::CodecFormat;
     use std::time::Duration;
+
+    #[test]
+    fn target_fps_is_capped_by_actual_refresh_modes() {
+        for (requested, refresh, expected) in [
+            (144, 60, 60),
+            (144, 90, 90),
+            (144, 120, 120),
+            (144, 144, 144),
+            (120, 165, 120),
+        ] {
+            assert_eq!(target_fps_for_refresh(requested, refresh), expected);
+        }
+    }
 
     #[cfg(windows)]
     #[test]

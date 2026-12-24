@@ -8,7 +8,7 @@ else:
 
 
 class MuMuDeskMsiTest(unittest.TestCase):
-    version = "1.1.13-rc7"
+    version = "1.1.13-rc8"
     properties = {
         "ProductName": "MuMuDesk",
         "Manufacturer": "MuMuDesk",
