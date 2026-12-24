@@ -97,6 +97,7 @@ def make_wxs(product_version, files):
     package = ET.SubElement(root, "Package", Name="MuMuDesk", Manufacturer="MuMuDesk",
                             Version=numeric, UpgradeCode=UPGRADE_CODE, Scope="perMachine", Language="1033")
     ET.SubElement(package, "Property", Id="MUMUDESK_PRODUCT_VERSION", Value=product_version)
+    ET.SubElement(package, "Property", Id="REINSTALLMODE", Value="amus")
     ET.SubElement(package, "Media", Id="1", Cabinet="cab1.cab", EmbedCab="yes")
     # Uninstall the previous release inside the transaction so a failed upgrade can restore it.
     ET.SubElement(package, "MajorUpgrade", Schedule="afterInstallExecute" if os.environ.get("LAB_MODE")=="late" else "afterInstallInitialize",
@@ -132,9 +133,12 @@ def make_wxs(product_version, files):
                           Description="MuMuDesk background service", Start="auto", ErrorControl="normal")
             ET.SubElement(component, "ServiceControl", Id="MuMuDeskServiceControl", Name="MuMuDesk",
                           Start="install", Stop="both", Remove="uninstall", Wait="yes")
+    ET.SubElement(package, "CustomAction", Id="CloseInstalledTray", Directory="System64Folder",
+                  ExeCommand=r'''"[System64Folder]WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'MuMuDesk.exe' -and $_.ExecutablePath -eq (Join-Path $env:ProgramFiles 'MuMuDesk\MuMuDesk.exe') -and $_.CommandLine -match ' --tray$' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"''', Execute="deferred", Impersonate="no", Return="check")
     ET.SubElement(package, "CustomAction", Id="LaunchMuMuDesk", FileRef="F_MuMuDesk_exe",
                   ExeCommand="", Return="asyncNoWait")
     sequence = ET.SubElement(package, "InstallExecuteSequence")
+    ET.SubElement(sequence, "Custom", Action="CloseInstalledTray", After="StopServices", Condition="WIX_UPGRADE_DETECTED OR REMOVE")
     # The transaction runs rollback actions in reverse. Order the service
     # restart immediately after removing the new product, before restoring old files.
     ET.SubElement(package, "CustomAction", Id="RestoreMuMuDeskService", Directory="System64Folder",

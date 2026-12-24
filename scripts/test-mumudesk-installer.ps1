@@ -87,7 +87,12 @@ if ($begin) { throw "Transaction begin failed $begin" }
 try {
     $rc = [MuMuMsiTransaction]::MsiInstallProduct($msi,'REBOOT=ReallySuppress')
     Show-MuMuState During
-    Write-Output "ssh hash=$((Get-FileHash $root/OpenSSH/libcrypto.dll).Hash)"
+    $diff = @(Get-ChildItem $env:RUNNER_TEMP/extracted/PFiles64/MuMuDesk -Recurse -File | Where-Object {
+        $name = [IO.Path]::GetRelativePath((Join-Path $env:RUNNER_TEMP 'extracted/PFiles64/MuMuDesk'),$_.FullName)
+        $installedPath = Join-Path $root $name
+        if (!(Test-Path -LiteralPath $installedPath)) { $true } else { (Get-FileHash $installedPath).Hash -ne (Get-FileHash $_.FullName).Hash }
+    })
+    Write-Output "ssh hash=$((Get-FileHash $root/OpenSSH/libcrypto.dll -ErrorAction SilentlyContinue).Hash) diff_count=$($diff.Count) diff=$($diff.Name -join ',')"
     $during = (Get-Item $app).VersionInfo.ProductVersion
     Write-Output "transaction install=$rc observed=$during"
 } finally {
