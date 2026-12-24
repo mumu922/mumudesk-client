@@ -87,7 +87,8 @@ def sanitize(root: Path, prefix: str | None = None, generic: bool = True) -> int
     wide_prefixes = [(source.encode("utf-16le"), replacement.encode("utf-16le"))
                      for source, replacement in wide_prefixes] if generic else []
     changed = 0
-    for path in root.rglob("*"):
+    paths = [root] if root.is_file() else root.rglob("*")
+    for path in paths:
         if not path.is_file():
             continue
         data = path.read_bytes()

@@ -6,13 +6,13 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-test('remote entry and console links use the rc8 version and expose channel metadata', async () => {
+test('remote entry and console links use the rc9 version and expose channel metadata', async () => {
   const html = await readFile(path.join(root, 'web/remote/index.html'), 'utf8');
-  assert.match(html, /data-version="1\.1\.13-rc8"/);
+  assert.match(html, /data-version="1\.1\.13-rc9"/);
   assert.match(html, /data-channel="rc"/);
-  assert.equal((html.match(/\?v=1\.1\.13-rc8/g) || []).length, 2);
+  assert.equal((html.match(/\?v=1\.1\.13-rc9/g) || []).length, 2);
   const app = await readFile(path.join(root, 'web/frontend/js/app.js'), 'utf8');
-  assert.match(app, /REMOTE_ASSET_VERSION = '1\.1\.13-rc8'/);
+  assert.match(app, /REMOTE_ASSET_VERSION = '1\.1\.13-rc9'/);
   assert.match(app, /\/remote\/index\.html\?v=\$\{REMOTE_ASSET_VERSION\}/);
   assert.match(app, /\/remote\/remote\.css\?v=\$\{REMOTE_ASSET_VERSION\}/);
   assert.match(app, /\/remote\/src\/page\.js\?v=\$\{REMOTE_ASSET_VERSION\}/);

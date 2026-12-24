@@ -29,6 +29,13 @@ class SanitizeBuildPathsTest(unittest.TestCase):
             ):
                 self.assertNotIn(path, cleaned)
 
+    def test_sanitizes_a_single_binary_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            artifact = Path(temp) / "dylib_virtual_display.dll"
+            artifact.write_bytes(b"C:\\Users\\Administrator\\.cargo\\registry\\src\\lib.rs\0")
+            self.assertEqual(sanitize(artifact), 1)
+            self.assertNotIn(b"C:\\Users\\", artifact.read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -965,8 +965,15 @@ def build_flutter_windows(version, features, skip_portable_pack):
     system2(
         f'"{sys.executable}" scripts/sanitize-flutter-paths.py '
         f'"{flutter_build_dir_2}" --prefix "{REPO_ROOT}"')
-    shutil.copy2('target/release/deps/dylib_virtual_display.dll',
-                 flutter_build_dir_2)
+    # The virtual-display DLL is built outside the main crate and therefore does
+    # not pass through the earlier release-DLL sanitization. Clean it before it
+    # is copied into the Flutter payload so the MSI and portable package carry
+    # the same path-clean invariant.
+    virtual_display_dll = Path('target/release/deps/dylib_virtual_display.dll')
+    system2(
+        f'"{sys.executable}" scripts/sanitize-flutter-paths.py '
+        f'"{virtual_display_dll}"')
+    shutil.copy2(virtual_display_dll, flutter_build_dir_2)
     if skip_portable_pack:
         return
     os.chdir('libs/portable')
@@ -974,6 +981,13 @@ def build_flutter_windows(version, features, skip_portable_pack):
     system2(
         f'python3 ./generate.py -f ../../{flutter_build_dir_2} -o . -e ../../{flutter_build_dir_2}/MuMuDesk.exe')
     os.chdir('../..')
+    # generate.py compiles the self-extracting packer after the payload is
+    # assembled. Sanitize that executable as well before it becomes the
+    # portable asset, otherwise its own Rust debug strings can leak the build
+    # checkout even when data.bin is clean.
+    system2(
+        f'"{sys.executable}" scripts/sanitize-flutter-paths.py '
+        '"target/release/rustdesk-portable-packer.exe"')
     arch = 'x86_64' if win_arch == 'x64' else win_arch
     output = Path(f'MuMuDesk-{version}-windows-{arch}-portable.exe')
     if output.exists():

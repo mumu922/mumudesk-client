@@ -1,6 +1,6 @@
 # 沐木远控交接
 
-## v1.1.13-rc8 源码候选（2026-12-24）
+## v1.1.13-rc9 源码候选（2026-12-24）
 
 本候选基于 GitHub `main` 的 rc6 后续源码修复，尚未生成或发布二进制资产。rc6 保留不覆盖，真机和生产验收仍未完成。
 
@@ -10,12 +10,15 @@
 - 后端 `ServerHarness.call_raw` 返回真实响应头，静态安全头测试已纳入完整套件。`cd web/backend && python -B -m unittest discover -s tests -v` 结果为 28/28。
 - Web 网关返回 404 时显示“生产 Web 远控网关未配置，无法连接”，不使用 fake gateway 伪造可用状态。Node 会话测试包含该错误路径。
 - Windows 视频代码记录实际 `dmDisplayFrequency`，目标 FPS 按显示器实际刷新率封顶。静态屏 ABR 增加保守恢复日志。Texture/RawImage 缩放默认改为 `FilterQuality.medium`，虚拟显示模式支持 60/120/144/165/240 Hz 选择，默认 144 Hz。
+- 打包路径清洗覆盖单文件虚拟显示 DLL 和便携自解压 packer，新增单文件清洗回归测试。视频 QoS 将请求帧率按当前显示刷新率封顶，捕获预算在绝对定拍完成后立即计算，避免 HDR/显示检查消耗本帧预算。
+- rc8 标签已保留且未覆盖。本候选因 rc8 后追加代码改动递增为 rc9，rc8 没有独立二进制资产。
 
 ### 未验证
 
 - 尚未完成 Windows MSI/便携包构建、SHA256SUMS、GitHub Pre-release 和安装生命周期验证。
 - 双机性能、Web 首帧/键鼠/剪贴板、UAC 安全桌面、被控浮条、贡献节点真实流量积分、生产部署、热切换、手柄、文件落盘、权限撤销、无人值守均未真机验证。
 - 系统代理仍只支持配置的 SOCKS/HTTP 代理，未证明读取 Windows 系统代理。
+- 本机 Rust 视频定向测试未能编译到断言阶段，环境缺少 `VCPKG_ROOT`，`magnum-opus`/`scrap` build.rs 直接失败。该结果是构建环境阻断，不代表源码测试通过。
 
 | 资产 | SHA-256 |
 | --- | --- |

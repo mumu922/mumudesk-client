@@ -327,6 +327,10 @@ fn target_fps_for_refresh(requested: i32, refresh_hz: u32) -> i32 {
     requested.max(1).min(refresh_hz.max(1) as i32)
 }
 
+fn target_fps_for_cap(requested: i32, max_fps: i32) -> i32 {
+    requested.max(1).min(max_fps.max(1))
+}
+
 impl FramePacer {
     fn new() -> Self {
         Self {
@@ -1031,6 +1035,11 @@ fn run(vs: VideoService) -> ResultType<()> {
             &mut send_counter,
             &mut second_instant,
             &sp.name(),
+            if vs.source.is_monitor() {
+                c.refresh_hz as i32
+            } else {
+                144
+            },
         )?;
         // On macOS, a refresh here would destroy a hardware encoder that has been fed a frame but
         // not yet produced its first packet, restarting the warm-up forever. Defer until it has;
@@ -1089,6 +1098,10 @@ fn run(vs: VideoService) -> ResultType<()> {
         // consumes the slot instead of being followed by another full-period
         // sleep.
         frame_pacer.wait(spf);
+        // Capture must receive the budget from the same absolute deadline as
+        // soon as pacing completes. Display-change and HDR bookkeeping below
+        // is intentionally outside the capture budget.
+        let capture_budget = frame_pacer.capture_budget();
         let now = time::Instant::now();
         if vs.source.is_monitor() && last_check_displays.elapsed().as_millis() > 1000 {
             last_check_displays = now;
@@ -1122,7 +1135,6 @@ fn run(vs: VideoService) -> ResultType<()> {
         }
         let pipeline_started = Instant::now();
         capture_calls += 1;
-        let capture_budget = frame_pacer.capture_budget();
         let captured = c.frame(capture_budget);
         capture_ms += pipeline_started.elapsed().as_secs_f64() * 1000.0;
         let res = match captured {
@@ -2013,12 +2025,12 @@ fn check_qos(
     send_counter: &mut usize,
     second_instant: &mut Instant,
     name: &str,
+    max_fps: i32,
 ) -> ResultType<(i32, Duration)> {
-    let (fps, spf, requested_ratio, cap_kbps, record, in_vbr_state, latest_quality) = {
+    let (requested_fps, requested_ratio, cap_kbps, record, in_vbr_state, latest_quality) = {
         let mut video_qos = qos.lock().unwrap();
         (
             video_qos.fps() as i32,
-            video_qos.spf(),
             video_qos.ratio(),
             video_qos.relay_cap_kbps(),
             video_qos.record(),
@@ -2026,6 +2038,8 @@ fn check_qos(
             video_qos.latest_quality(),
         )
     };
+    let fps = target_fps_for_cap(requested_fps, max_fps);
+    let spf = Duration::from_secs_f32(1.0 / fps as f32);
     let changed = rate.ratio != requested_ratio
         || (encoder.is_hardware() && (rate.fps != fps || rate.cap_kbps != cap_kbps));
     // Pacing follows QoS immediately, even if a backend rejects a rate update.
@@ -2198,7 +2212,10 @@ fn handle_screenshot(
 
 #[cfg(test)]
 mod tests {
-    use super::{neutralize_chroma, next_frame_deadline, refresh_allowed, target_fps_for_refresh};
+    use super::{
+        neutralize_chroma, next_frame_deadline, refresh_allowed, target_fps_for_cap,
+        target_fps_for_refresh,
+    };
     use base::message_proto::{EncodedVideoFrame, EncodedVideoFrames, VideoFrame};
     use scrap::CodecFormat;
     use std::time::Duration;
@@ -2214,6 +2231,8 @@ mod tests {
         ] {
             assert_eq!(target_fps_for_refresh(requested, refresh), expected);
         }
+        assert_eq!(target_fps_for_cap(144, 60), 60);
+        assert_eq!(target_fps_for_cap(60, 144), 60);
     }
 
     #[cfg(windows)]
@@ -2300,7 +2319,7 @@ mod tests {
             qos.lock().unwrap().user_custom_fps(1, fps);
             qos.lock().unwrap().user_lock_fps(1, true);
             let (target, period) = check_qos(
-                &qos, &mut encoder, &mut rate, false, &mut sent, &mut now, "test",
+                &qos, &mut encoder, &mut rate, false, &mut sent, &mut now, "test", 144,
             ).unwrap();
             assert_eq!(target, fps as i32);
             assert_eq!(period, Duration::from_secs_f32(1.0 / fps as f32));
