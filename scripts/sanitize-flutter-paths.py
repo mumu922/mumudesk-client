@@ -13,6 +13,38 @@ def _replace_padded(data: bytes, pattern: re.Pattern[bytes], replacement: bytes)
     return pattern.sub(repl, data)
 
 
+def _replace_path_prefix(data: bytes, prefix: bytes, replacement: bytes) -> bytes:
+    offset = 0
+    changed = data
+    while True:
+        start = changed.find(prefix, offset)
+        if start < 0:
+            return changed
+        end = start + len(prefix)
+        while end < len(changed) and changed[end] not in b'\0\r\n"\'':
+            end += 1
+        match = changed[start:end]
+        if len(replacement) <= len(match):
+            changed = changed[:start] + replacement + b"\0" * (len(match) - len(replacement)) + changed[end:]
+        offset = start + len(replacement)
+
+
+def _replace_wide_path_prefix(data: bytes, prefix: bytes, replacement: bytes) -> bytes:
+    offset = 0
+    changed = data
+    while True:
+        start = changed.find(prefix, offset)
+        if start < 0:
+            return changed
+        end = start + len(prefix)
+        while end + 1 < len(changed) and changed[end:end + 2] != b"\0\0":
+            end += 2
+        match = changed[start:end]
+        if len(replacement) <= len(match):
+            changed = changed[:start] + replacement + b"\0" * (len(match) - len(replacement)) + changed[end:]
+        offset = start + len(replacement)
+
+
 def sanitize(root: Path, prefix: str | None = None, generic: bool = True) -> int:
     variants: list[tuple[bytes, bytes]] = []
     if prefix:
@@ -24,18 +56,20 @@ def sanitize(root: Path, prefix: str | None = None, generic: bool = True) -> int
                 ((normalized.replace("/", "\\") + "\\").encode(), b"\\MuMuDesk\\"),
             ]
         )
-    patterns = (
-        [
-            (re.compile(rb"file:///([A-Za-z]:/Users/[^\x00\r\n\"']{1,260})"), b"file:///MuMuDesk/"),
-            (re.compile(rb"[A-Za-z]:/Users/[^\x00\r\n\"']{1,260}"), b"C:/MuMuDesk/"),
-            (re.compile(rb"[A-Za-z]:\\Users\\[^\x00\r\n\"']{1,260}"), b"C:\\MuMuDesk\\"),
-            (re.compile(rb"[A-Za-z]:[/\\]agent[/\\][^\x00\r\n\"']{1,260}"), b"C:/MuMuDesk/"),
-            (re.compile(rb"[A-Za-z]:[/\\](?:a|vcpkg)[/\\][^\x00\r\n\"']{1,260}"), b"C:/MuMuDesk/"),
-            (re.compile(rb"/(?:home/runner|workspace)/[^\x00\r\n\"']{1,260}"), b"/MuMuDesk/"),
-        ]
-        if generic
-        else []
-    )
+    prefixes = (
+        (b"file:///C:/Users/", b"file:///MuMuDesk/"),
+        (b"file:///D:/a/", b"file:///MuMuDesk/"),
+        (b"C:/Users/", b"C:/MuMuDesk/"),
+        (b"C:\\Users\\", b"C:\\MuMuDesk\\"),
+        (b"D:/a/", b"C:/MuMuDesk/"),
+        (b"D:\\a\\", b"C:\\MuMuDesk\\"),
+        (b"C:/agent/", b"C:/MuMuDesk/"),
+        (b"C:\\agent\\", b"C:\\MuMuDesk\\"),
+        (b"C:/vcpkg/", b"C:/MuMuDesk/"),
+        (b"C:\\vcpkg\\", b"C:\\MuMuDesk\\"),
+        (b"/home/runner/", b"/MuMuDesk/"),
+        (b"/workspace/", b"/MuMuDesk/"),
+    ) if generic else ()
     wide_prefixes = (
         ("file:///C:/Users/", "file:///MuMuDesk/"),
         ("file:///D:/a/", "file:///MuMuDesk/"),
@@ -50,10 +84,8 @@ def sanitize(root: Path, prefix: str | None = None, generic: bool = True) -> int
         ("/home/runner/", "/MuMuDesk/"),
         ("/workspace/", "/MuMuDesk/"),
     )
-    wide_patterns = [
-        (re.compile(re.escape(source.encode("utf-16le")) + rb"(?:[^\x00]\x00){1,260}"), replacement.encode("utf-16le"))
-        for source, replacement in wide_prefixes
-    ] if generic else []
+    wide_prefixes = [(source.encode("utf-16le"), replacement.encode("utf-16le"))
+                     for source, replacement in wide_prefixes] if generic else []
     changed = 0
     for path in root.rglob("*"):
         if not path.is_file():
@@ -65,10 +97,10 @@ def sanitize(root: Path, prefix: str | None = None, generic: bool = True) -> int
                 continue
             padded = replacement + b"\0" * (len(source) - len(replacement))
             updated = updated.replace(source, padded)
-        for pattern, replacement in patterns:
-            updated = _replace_padded(updated, pattern, replacement)
-        for pattern, replacement in wide_patterns:
-            updated = _replace_padded(updated, pattern, replacement)
+        for prefix, replacement in prefixes:
+            updated = _replace_path_prefix(updated, prefix, replacement)
+        for prefix, replacement in wide_prefixes:
+            updated = _replace_wide_path_prefix(updated, prefix, replacement)
         if updated != data:
             path.write_bytes(updated)
             changed += 1

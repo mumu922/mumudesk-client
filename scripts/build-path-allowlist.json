@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "path": "drivers/USBip-0.9.8.1-x64.exe",
+    "sha256": "ad40e463af6e88f90acc4dcbdd4cba75307021446662c61adc8e3c50b37672de",
+    "reason": "Vendor USB/IP redistributable retains its own build-agent path; fixed vendor hash is verified for this release."
+  }
+]
