@@ -135,9 +135,14 @@ def make_wxs(product_version, files):
                           Start="install", Stop="both", Remove="uninstall", Wait="yes")
     ET.SubElement(package, "CustomAction", Id="CloseInstalledTray", Directory="System64Folder",
                   ExeCommand=r'''"[System64Folder]WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'MuMuDesk.exe' -and $_.ExecutablePath -eq (Join-Path $env:ProgramFiles 'MuMuDesk\MuMuDesk.exe') -and $_.CommandLine -match ' --tray$' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"''', Execute="deferred", Impersonate="no", Return="check")
+    ET.SubElement(package, "CustomAction", Id="RestoreMuMuDeskService", Directory="System64Folder",
+                  ExeCommand='"[System64Folder]sc.exe" start MuMuDesk', Execute="rollback",
+                  Impersonate="no", Return="ignore")
     ET.SubElement(package, "CustomAction", Id="LaunchMuMuDesk", FileRef="F_MuMuDesk_exe",
                   ExeCommand="", Return="asyncNoWait")
     sequence = ET.SubElement(package, "InstallExecuteSequence")
+    ET.SubElement(sequence, "Custom", Action="RestoreMuMuDeskService",
+                  Before="RemoveExistingProducts", Condition="WIX_UPGRADE_DETECTED AND NOT Installed")
     ET.SubElement(sequence, "Custom", Action="CloseInstalledTray", After="StopServices", Condition="WIX_UPGRADE_DETECTED OR REMOVE")
     ET.SubElement(sequence, "Custom", Action="LaunchMuMuDesk", After="InstallFinalize", Condition="NOT REMOVE")
     return ET.ElementTree(root)
