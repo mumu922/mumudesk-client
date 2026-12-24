@@ -30,11 +30,16 @@ function Invoke-MuMuMsi($Name, $File, $Action = '/i') {
 }
 function Test-MuMuInstall($Expected) {
     $service = Get-Service MuMuDesk
+    Write-Output "checking=$Expected observed=$((Get-Item $app).VersionInfo.ProductVersion) initial_state=$($service.Status)"
     $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
     $actual = (Get-Item $app).VersionInfo.ProductVersion
     $service.Refresh()
     if ($service.StartType -ne 'Automatic' -or $actual -ne $Expected) { throw "Unexpected installed version or service state: $actual" }
     $running = @(Get-Process MuMuDesk -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app -and $_.SessionId -gt 0 })
+    Get-CimInstance Win32_Process -Filter "Name='MuMuDesk.exe'" | ForEach-Object {
+        $role = if ($_.CommandLine -match ' --([a-z-]+)') { $Matches[1] } else { 'ui' }
+        Write-Output "process id=$($_.ProcessId) role=$role session=$($_.SessionId)"
+    }
     Write-Output "installed=$actual service=$($service.Status) start=$($service.StartType) user_processes=$($running.Count)"
 }
 function Test-MuMuRemoved {
@@ -94,6 +99,8 @@ public static class MuMuMsiTransaction {
 }
 '@
 Invoke-MuMuMsi rollback-seed $rc4
+Test-MuMuInstall '1.1.13-rc4'
+$before = (Get-FileHash $app,"$root/librustdesk.dll","$root/data/app.so").Hash
 [uint32]$handle = 0
 $evt = [IntPtr]::Zero
 [void][MuMuMsiTransaction]::MsiSetInternalUI(2, [IntPtr]::Zero)
@@ -111,6 +118,9 @@ try {
 Write-Output "explicit transaction rollback=$rollback"
 if ($rc -or $rollback -or $during -ne $version) { throw 'Rollback not proven' }
 Test-MuMuInstall '1.1.13-rc4'
+$after = (Get-FileHash $app,"$root/librustdesk.dll","$root/data/app.so").Hash
+if (Compare-Object $before $after) { throw 'Rollback payload hashes differ' }
+Write-Output 'rollback hashes restored for executable, native library and Flutter AOT'
 Test-MuMuPreserved
 Invoke-MuMuMsi remove-rollback $rc4 '/x'
 Test-MuMuRemoved

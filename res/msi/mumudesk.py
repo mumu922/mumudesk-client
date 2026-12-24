@@ -134,7 +134,14 @@ def make_wxs(product_version, files):
                           Start="install", Stop="both", Remove="uninstall", Wait="yes")
     ET.SubElement(package, "CustomAction", Id="LaunchMuMuDesk", FileRef="F_MuMuDesk_exe",
                   ExeCommand="", Return="asyncNoWait")
+    # Rollback runs in reverse. Schedule before removing the old product so its
+    # service registration and files exist again when the restart is attempted.
+    ET.SubElement(package, "CustomAction", Id="RestoreMuMuDeskService", Directory="System64Folder",
+                  ExeCommand='"[System64Folder]sc.exe" start MuMuDesk', Execute="rollback",
+                  Impersonate="no", Return="ignore")
     sequence = ET.SubElement(package, "InstallExecuteSequence")
+    ET.SubElement(sequence, "Custom", Action="RestoreMuMuDeskService",
+                  Before="RemoveExistingProducts", Condition="WIX_UPGRADE_DETECTED AND NOT Installed")
     ET.SubElement(sequence, "Custom", Action="LaunchMuMuDesk", After="InstallFinalize", Condition="NOT REMOVE")
     return ET.ElementTree(root)
 
