@@ -1,6 +1,6 @@
 ## v1.1.13-rc6 Windows 候选（2026-12-24）
 
-构建提交为 `ad9c5ea1b8ba378355ea621f394b3cab8cccad1c`。rc5 保留不覆盖，rc6 使用 GitHub Pre-release，稳定版不发布。候选资产目录为 `C:\Users\Administrator\Downloads\MuMuDesk-1.1.13-rc6-stage-final4`。
+构建提交为 `62c5ff05f0fb1748f5e8edfa29d7389211fd8d29`。rc5 保留不覆盖，rc6 使用 GitHub Pre-release，稳定版不发布。候选资产目录为 `C:\Users\Administrator\Downloads\MuMuDesk-1.1.13-rc6-stage-final4`。
 
 | 资产 | SHA-256 |
 | --- | --- |
@@ -243,4 +243,5 @@ MSI 由 WiX Toolset 7 生成，未使用 IExpress/SED。最新 MSI 管理员提�
 ## 回归范围
 
 本轮修改覆盖版本单一来源、FramePacer、Windows 定时器、硬件编码 FPS 传递、ABR 日志/回升、游戏画质、鼠标合并、编码预算、动态 FPS 重建、编码率错误传播和中文弹窗生命周期。未修改 libs/hbb_common 子模块，未触碰生产配置，不把任何本机或合成结果写成真机通过。
+
 
