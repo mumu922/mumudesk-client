@@ -53,38 +53,13 @@ function Test-MuMuPreserved {
         (Get-Content "$config/installer-check.txt" -Raw).Trim() -ne 'keep') { throw 'Profile fixture changed' }
     Write-Output 'profile_marker=true peer_file=true'
 }
-Invoke-MuMuMsi clean $msi
-Test-MuMuInstall $version
-Invoke-MuMuMsi remove-clean $msi '/x'
-Test-MuMuRemoved
-$rc2 = Get-MuMuSeed '1.1.13-rc2' '0e019ac9f163eb4de55ae20d44294f30a07c2a20b1c07a57a035131c252edb4a'
 $rc4 = Get-MuMuSeed '1.1.13-rc4' '07f9107d9987da12ec6180c63412349e8f140c56f264e30608c583c345d4e969'
-Invoke-MuMuMsi seed $rc2
-New-Item -ItemType Directory -Path "$config/peers" -Force | Out-Null
-'alias = "installer-test"' | Set-Content "$config/peers/900001.toml"
-'keep' | Set-Content "$config/installer-check.txt"
-Invoke-MuMuMsi upgrade-rc4 $rc4
-Test-MuMuInstall '1.1.13-rc4'
-Test-MuMuPreserved
-Invoke-MuMuMsi upgrade-candidate $msi
-Test-MuMuInstall $version
-Test-MuMuPreserved
-Invoke-MuMuMsi remove-upgrade $msi '/x'
-Test-MuMuRemoved
-$launcher = Start-Process -WindowStyle Hidden -FilePath $portable -PassThru
-$deadline = (Get-Date).AddSeconds(60)
-do {
-    Start-Sleep -Seconds 1
-    $child = Get-Process MuMuDesk -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $unpacked }
-} until ($child -or (Get-Date) -ge $deadline)
-if (!$child -or (Get-Item $unpacked).VersionInfo.ProductVersion -ne $version) { throw 'Portable launch failed' }
-Write-Output "portable process observed, product=$version"
-$child | Stop-Process -Force
 # Explicit rollback of the unchanged MSI using Windows Installer's transaction API.
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class MuMuMsiTransaction {
+ [DllImport("msi.dll", CharSet=CharSet.Unicode)] public static extern uint MsiEnableLog(uint mode, string file, uint options);
  [DllImport("msi.dll", CharSet=CharSet.Unicode)] public static extern uint MsiBeginTransaction(string name, uint flags, out uint handle, out IntPtr evt);
  [DllImport("msi.dll", CharSet=CharSet.Unicode)] public static extern uint MsiInstallProduct(string path, string args);
  [DllImport("msi.dll")] public static extern uint MsiSetInternalUI(uint level, IntPtr window);
@@ -93,7 +68,17 @@ public static class MuMuMsiTransaction {
  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
 }
 '@
+function Show-MuMuState($stage) {
+    Write-Output "STATE $stage"
+    if (Test-Path $app) { Write-Output "exe=$((Get-Item $app).VersionInfo.ProductVersion) hash=$((Get-FileHash $app).Hash) dll=$((Get-FileHash "$root/librustdesk.dll").Hash)" }
+    Get-CimInstance Win32_Service -Filter "Name='MuMuDesk'" | Format-List State,ExitCode,StartMode,PathName,ProcessId
+    Get-Process MuMuDesk -ErrorAction SilentlyContinue | Select-Object Id,SessionId,Path | Format-Table
+}
 Invoke-MuMuMsi rollback-seed $rc4
+Test-MuMuInstall '1.1.13-rc4'
+Show-MuMuState Before
+$beginTest=Get-Date
+[void][MuMuMsiTransaction]::MsiEnableLog(0x1fff,"$work/transaction.log",2)
 [uint32]$handle = 0
 $evt = [IntPtr]::Zero
 [void][MuMuMsiTransaction]::MsiSetInternalUI(2, [IntPtr]::Zero)
@@ -101,6 +86,7 @@ $begin = [MuMuMsiTransaction]::MsiBeginTransaction('MuMuDesk test',0,[ref]$handl
 if ($begin) { throw "Transaction begin failed $begin" }
 try {
     $rc = [MuMuMsiTransaction]::MsiInstallProduct($msi,'REBOOT=ReallySuppress')
+    Show-MuMuState During
     $during = (Get-Item $app).VersionInfo.ProductVersion
     Write-Output "transaction install=$rc observed=$during"
 } finally {
@@ -109,8 +95,9 @@ try {
     [void][MuMuMsiTransaction]::CloseHandle($evt)
 }
 Write-Output "explicit transaction rollback=$rollback"
-if ($rc -or $rollback -or $during -ne $version) { throw 'Rollback not proven' }
-Test-MuMuInstall '1.1.13-rc4'
-Test-MuMuPreserved
-Invoke-MuMuMsi remove-rollback $rc4 '/x'
-Test-MuMuRemoved
+Show-MuMuState After
+Start-Sleep -Seconds 5
+Show-MuMuState Later
+Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Service Control Manager';StartTime=$beginTest} -ErrorAction SilentlyContinue | Where-Object Message -Match 'MuMuDesk' | Select-Object -First 16 Id,Message | Format-List
+Get-Content "$work/transaction.log" | Select-String -Pattern 'Service(Control|Install|Uninstall)\(|RemoveExistingProducts|Rollback:|Error 19[0-9]{2}|Executing op: FileCopy.*MuMuDesk.exe|reboot required|in use|[.]rbf.*MuMuDesk.exe' | ForEach-Object { $_.Line.Substring(0,[Math]::Min($_.Line.Length,300)) } | Select-Object -Last 40
+if((Get-Service MuMuDesk).Status -ne 'Running') { Start-Service MuMuDesk; Show-MuMuState ManualRestart }

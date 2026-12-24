@@ -1,0 +1,25 @@
+name: Verify MSI transaction
+on:
+  push:
+    branches: [verify-rc18-msi-c45f858]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transaction:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: mumudesk-windows-x86_64
+          path: release
+          run-id: 51646306734
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        run: |
+          if ((Get-FileHash release/*.msi).Hash -ne '507f6bdd383b41f408a007082a29ae63b89ef6464a8e9f0c9030a3f98d886e40') { throw 'wrong seed' }
+          ./scripts/test-mumudesk-installer.ps1 -ReleaseDir ./release
