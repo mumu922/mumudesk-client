@@ -161,7 +161,7 @@ def build_msi(args, dist_dir):
         wxs = Path(temp, "MuMuDesk.wxs")
         msi = Path(temp, "MuMuDesk.msi")
         make_wxs(product_version, files).write(wxs, encoding="utf-8", xml_declaration=True)
-        subprocess.run([args.wix, "build", "-arch", "x64", "-ext", args.util_extension,
+        subprocess.run([args.wix, "build", "-acceptEula", "wix7", "-arch", "x64", "-ext", args.util_extension,
                         "-d", f"SourceDir={dist_dir}", "-pdbtype", "none", "-out", msi, wxs], check=True)
         properties = verify_msi(msi, product_version, len(files))
         msi.rename(output)
