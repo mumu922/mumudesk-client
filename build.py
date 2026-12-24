@@ -953,7 +953,7 @@ def build_flutter_windows(version, features, skip_portable_pack):
         # Flutter's AOT snapshot. Sanitize the release DLL before packaging.
         subprocess.run(
             [sys.executable, "scripts/sanitize-flutter-paths.py",
-             os.path.abspath("target/release"), "--prefix", REPO_ROOT],
+             os.path.abspath("target/release/librustdesk.dll"), "--prefix", REPO_ROOT],
             check=True)
     os.chdir('flutter')
     symbols = Path("build", "mumudesk-symbols", version).resolve()
