@@ -16,6 +16,18 @@ test('ticket request rejects device passwords and reusable proofs', async () => 
   await assert.rejects(() => jsonFetch('/ticket', { peer_id: '123', password: 'plaintext' }, { fetchImpl }), /禁止向网关发送设备密码/);
 });
 
+test('missing production gateway is reported as an explicit deployment error', async () => {
+  const fetchImpl = async () => ({
+    ok: false,
+    status: 404,
+    text: async () => JSON.stringify({ error: '接口不存在' }),
+  });
+  await assert.rejects(
+    () => jsonFetch('/api/web/sessions', { peer_id: '123' }, { fetchImpl }),
+    /生产 Web 远控网关未配置/,
+  );
+});
+
 test('keeps compatibility with an isolated legacy ticket response', async () => {
   const fetchImpl = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ ticket: 'old', ws_url: 'wss://desk.example/ws' }) });
   const result = await jsonFetch('/legacy', { peer_id: 'x' }, { fetchImpl });

@@ -614,6 +614,7 @@ pub(super) struct CapturerInfo {
     pub current: usize,
     pub privacy_mode_id: i32,
     pub _capturer_privacy_mode_id: i32,
+    pub refresh_hz: u32,
     pub capturer: Box<dyn TraitCapturer>,
 }
 
@@ -713,6 +714,10 @@ fn get_capturer_monitor(
         current,
         portable_service_running,
     )?;
+    #[cfg(windows)]
+    let refresh_hz = crate::platform::current_refresh_rate(&name);
+    #[cfg(not(windows))]
+    let refresh_hz = 60;
     Ok(CapturerInfo {
         origin,
         width,
@@ -721,6 +726,7 @@ fn get_capturer_monitor(
         current,
         privacy_mode_id,
         _capturer_privacy_mode_id: capturer_privacy_mode_id,
+        refresh_hz,
         capturer,
     })
 }
@@ -762,6 +768,7 @@ fn get_capturer_camera(current: usize) -> ResultType<CapturerInfo> {
         current,
         privacy_mode_id,
         _capturer_privacy_mode_id: privacy_mode_id,
+        refresh_hz: 60,
         capturer,
     });
 }
@@ -852,7 +859,15 @@ fn run(vs: VideoService) -> ResultType<()> {
     } else {
         None
     };
-    let target_fps = video_qos.fps() as i32;
+    let requested_fps = video_qos.fps() as i32;
+    let target_fps = if vs.source.is_monitor() {
+        requested_fps.min(c.refresh_hz.max(1) as i32)
+    } else {
+        requested_fps
+    };
+    if vs.source.is_monitor() {
+        log::info!("video display refresh actual_hz={} requested_fps={} target_fps={}", c.refresh_hz, requested_fps, target_fps);
+    }
     drop(video_qos);
     // Keep the original luminance plane and discard chroma before encoding.
     // As for screenshots, use RAM input while this display needs CPU pixels.

@@ -63,6 +63,10 @@ class ServerHarness:
         self.httpd.server_close()
 
     def call(self, method: str, path: str, body=None, token: str | None = None, *, if_match=None):
+        status, _, parsed, text = self.call_raw(method, path, body, token, if_match=if_match)
+        return status, parsed, text
+
+    def call_raw(self, method: str, path: str, body=None, token: str | None = None, *, if_match=None):
         url = self.base + path
         data = None
         headers = {}
@@ -79,10 +83,12 @@ class ServerHarness:
                 raw = resp.read()
                 status = resp.status
                 ctype = resp.headers.get("Content-Type", "")
+                response_headers = dict(resp.headers.items())
         except urllib.error.HTTPError as err:
             raw = err.read()
             status = err.code
             ctype = err.headers.get("Content-Type", "")
+            response_headers = dict(err.headers.items())
         text = raw.decode("utf-8", "replace")
         parsed = None
         if "application/json" in ctype:
@@ -90,7 +96,7 @@ class ServerHarness:
                 parsed = json.loads(text)
             except ValueError:
                 parsed = None
-        return status, parsed, text
+        return status, response_headers, parsed, text
 
 
 class ApiFlowTest(unittest.TestCase):
@@ -461,7 +467,7 @@ class ApiFlowTest(unittest.TestCase):
         status, _, text = self.srv.call("GET", "/remote/")
         self.assertEqual(status, 200)
         self.assertIn("Web Remote", text)
-        status, headers, text = self.srv.call("GET", "/remote/src/page.js")
+        status, headers, _, text = self.srv.call_raw("GET", "/remote/src/page.js")
         self.assertEqual(status, 200)
         self.assertIn("remotePage", text)
         self.assertEqual(headers.get("Cache-Control"), "no-cache")

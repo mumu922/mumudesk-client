@@ -3200,6 +3200,22 @@ pub fn current_resolution(name: &str) -> ResultType<Resolution> {
     }
 }
 
+/// Return the refresh rate Windows is actually using for a display.
+/// Drivers occasionally report zero, so callers get a safe 60 Hz fallback.
+pub fn current_refresh_rate(name: &str) -> u32 {
+    let device_name = str_to_device_name(name);
+    unsafe {
+        let mut dm: DEVMODEW = std::mem::zeroed();
+        dm.dmSize = std::mem::size_of::<DEVMODEW>() as _;
+        if EnumDisplaySettingsW(device_name.as_ptr(), ENUM_CURRENT_SETTINGS, &mut dm) == 0 {
+            log::warn!("failed to read refresh rate for display {:?}: {}", name, io::Error::last_os_error());
+            return 60;
+        }
+        let hz = dm.dmDisplayFrequency as u32;
+        if hz == 0 { 60 } else { hz }
+    }
+}
+
 pub(super) fn change_resolution_directly(
     name: &str,
     width: usize,

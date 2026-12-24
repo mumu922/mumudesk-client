@@ -121,7 +121,7 @@ export function mountRemote(root) {
     text('clip-status', clipInfo);
     byId('policy').hidden = true;
     controls();
-    status(reason ? 'error' : 'idle', reason ? '连接已结束' : '未连接', reason);
+    status(reason ? 'error' : 'idle', reason?.includes('Web 远控网关未配置') ? '网关未配置' : reason ? '连接已结束' : '未连接', reason);
     tell(reason || defaultInfo);
   }
   function send(message) {

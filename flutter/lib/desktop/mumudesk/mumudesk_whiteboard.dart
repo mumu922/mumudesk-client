@@ -282,7 +282,7 @@ class _WhiteboardState extends State<_Whiteboard> {
             RawImage(
                 image: image.image,
                 fit: BoxFit.fill,
-                filterQuality: FilterQuality.low),
+                filterQuality: FilterQuality.medium),
           MouseRegion(
             cursor: SystemMouseCursors.precise,
             child: Listener(

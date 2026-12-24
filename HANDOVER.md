@@ -1,32 +1,21 @@
-## v1.1.13-rc6 Windows 候选（2026-12-24）
-
-构建提交为 `62c5ff05f0fb1748f5e8edfa29d7389211fd8d29`。rc5 保留不覆盖，rc6 使用 GitHub Pre-release，稳定版不发布。候选资产目录为 `C:\Users\Administrator\Downloads\MuMuDesk-1.1.13-rc6-stage-final4`。
-
-| 资产 | SHA-256 |
-| --- | --- |
-| `MuMuDesk-1.1.13-rc6-windows-x86_64-install.msi` | `0d5a0427158afd162bd889773f0d5df706c56054acb8133fee3dafd1cc560f63` |
-| `MuMuDesk-1.1.13-rc6-windows-x86_64-portable.exe` | `5f62f0ba629a214bab538c599849883de320c57c69018f1677f62a7854a49102` |
-| `SHA256SUMS.txt` | 资产目录内，覆盖 MSI 与便携包 |
-
-### 本轮文件/代码证据
-
-- `verify_mumudesk_release.py --tag v1.1.13-rc6` 通过。版本源为 `1.1.13-rc6`，PE 版本为 `1.1.13-rc6`，MSI ProductVersion 为 `1.1.13606`，ProductName/Manufacturer 均为 `MuMuDesk`，UpgradeCode 为 `{4F4E3C75-2A65-4E9D-9CB7-4CE5D5C03F33}`。
-- 正式 WiX MSI 生成成功，共 123 个文件。便携包由新 payload 生成，资产文件名、SHA256SUMS 和 Release 标签一致。
-- `verify-no-build-paths.ps1` 修复了 `$File`/循环变量冲突。对 rc6 dist、MSI 管理员提取目录和便携包隔离扫描均留下 PASS 日志。USB/IP 与嵌套 usbipd 安装器的供应商路径只按固定 SHA-256 白名单放行，未将自有文件静默放行。
-- 路径清洗覆盖 Flutter、用户目录、Cargo/vcpkg、agent、runner 和 UTF-16 路径。路径扫描回归测试构造命中与干净文件均已运行。
-- 之前提交的 Web 资源版本统一、积分契约/幂等与并发保护、更新任务取消、反馈尾部日志、视频定向修复和浮条代码仍包含在 rc6 主线提交中。
-
-### 未验证或不能声称通过
-
-- 当前环境没有双机/生产数据。Web 首帧、键鼠、剪贴板、UAC 安全桌面、被控浮条收起/展开/拖动、贡献节点真实流量与积分、生产部署、热切换和性能门槛均未真机验证。
-- Windows 干净安装、覆盖升级、配置/地址簿保留、自动重启、失败回滚、卸载和便携替换未在独立干净 Windows 环境完成。
-- 系统代理仍只支持配置的 SOCKS/HTTP 代理，未证明读取 Windows 系统代理。
-- 本机后端完整套件测试中有一个静态响应头测试受当前测试夹具路径影响而未通过，不能写成后端全套通过。版本、路径、Web Node、路径清洗、Rust 视频定向测试按此前记录通过。
 # 沐木远控交接
 
-## v1.1.13-rc5 Windows 预发布候选（2026-12-23）
+## v1.1.13-rc7 源码候选（2026-12-24）
 
-构建提交为 `8e9cf84e9cf133da66a4561df26defaeb1f0f154`。rc4 保留不覆盖，rc3 没有候选包，已由本候选取代。候选包目录为 `C:\Users\Administrator\Downloads\MuMuDesk-1.1.13-rc5-stage`，只生成候选资产，稳定版未发布。
+本候选基于 GitHub `main` 的 rc6 后续源码修复，尚未生成或发布二进制资产。rc6 保留不覆盖，真机和生产验收仍未完成。
+
+### 本轮代码与本机验证
+
+- GitHub Actions 路径扫描改用 `-Allowlist`，便携包先复制到只含单个文件的隔离目录再扫描，避免递归扫描整个 release 目录。发布前扫描只允许固定哈希的第三方文件，不对白名单外的自有文件放行。
+- 后端 `ServerHarness.call_raw` 返回真实响应头，静态安全头测试已纳入完整套件。`cd web/backend && python -B -m unittest discover -s tests -v` 结果为 28/28。
+- Web 网关返回 404 时显示“生产 Web 远控网关未配置，无法连接”，不使用 fake gateway 伪造可用状态。Node 会话测试包含该错误路径。
+- Windows 视频代码记录实际 `dmDisplayFrequency`，目标 FPS 按显示器实际刷新率封顶。静态屏 ABR 增加保守恢复日志。Texture/RawImage 缩放默认改为 `FilterQuality.medium`，虚拟显示模式支持 60/120/144/165/240 Hz 选择，默认 144 Hz。
+
+### 未验证
+
+- 尚未完成 Windows MSI/便携包构建、SHA256SUMS、GitHub Pre-release 和安装生命周期验证。
+- 双机性能、Web 首帧/键鼠/剪贴板、UAC 安全桌面、被控浮条、贡献节点真实流量积分、生产部署、热切换、手柄、文件落盘、权限撤销、无人值守均未真机验证。
+- 系统代理仍只支持配置的 SOCKS/HTTP 代理，未证明读取 Windows 系统代理。
 
 | 资产 | SHA-256 |
 | --- | --- |

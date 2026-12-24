@@ -82,6 +82,9 @@ pub fn init() {
             (keys::OPTION_ENABLE_TCP_PUNCH, "Y"),
             (keys::OPTION_ENABLE_UDP_PUNCH, "Y"),
             (keys::OPTION_ENABLE_IPV6_PUNCH, "Y"),
+            // WebRTC remains opt-in. The effective value is still resolved by
+            // get_webrtc_enabled/option2bool and is surfaced in connection logs.
+            (keys::OPTION_ENABLE_WEBRTC, "N"),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.to_owned())),
@@ -91,6 +94,10 @@ pub fn init() {
         "N".to_owned(),
     );
     if is_windows_client() {
+        hbb_common::log::info!(
+            "MuMuDesk transport defaults tcp_punch=Y udp_punch=Y ipv6_punch=Y webrtc={}",
+            crate::common::get_webrtc_enabled()
+        );
         // PeerConfig and the settings UI must resolve the same default. Explicit
         // per-device and user choices still take precedence.
         config::DEFAULT_DISPLAY_SETTINGS.write().unwrap()

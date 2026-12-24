@@ -39,7 +39,15 @@ async function jsonFetch(path, body, {
     const text = await response.text();
     let data;
     try { data = text ? JSON.parse(text) : {}; } catch (_) { data = null; }
-    if (!response.ok) throw new Error(data?.error || `请求失败（HTTP ${response.status}）`);
+    if (!response.ok) {
+      const gatewayEndpoint = path === DEFAULT_TICKET_PATH
+        || path === DEFAULT_RELAY_AUTH_PATH
+        || path.startsWith('/api/web/sessions/');
+      const message = gatewayEndpoint && response.status === 404
+        ? '生产 Web 远控网关未配置，无法连接。请联系管理员部署 Gateway。'
+        : data?.error || `请求失败（HTTP ${response.status}）`;
+      throw new Error(message);
+    }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('网关响应格式错误');
     if (!requireSession) return data;
     const ticket = data.signal_ticket || data.ticket;

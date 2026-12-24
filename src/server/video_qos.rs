@@ -1022,6 +1022,18 @@ impl VideoQoS {
             }
         } else if dynamic_screen {
             v = current_ratio * 1.05;
+        } else {
+            // Repeated static frames are not congestion. Recover conservatively
+            // toward the configured quality ceiling while keeping the state visible.
+            v = current_ratio * 1.02;
+            hbb_common::throttled_log!(
+                Duration::from_secs(2),
+                info,
+                "video ABR static_screen_quality_hold delay_ms={} ratio_before={:.3} target={:.3}",
+                max_delay,
+                current_ratio,
+                target_ratio
+            );
         }
 
         // Limit quality increase rate for better stability

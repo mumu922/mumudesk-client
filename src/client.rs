@@ -451,8 +451,9 @@ impl Client {
             Ok(x) => {
                 if crate::mumudesk::is_windows_client() && !crate::common::is_direct_ip_access(peer) {
                     log::info!(
-                        "MuMuDesk route nat={} forced={} direct={} transport={} secured={}",
+                        "MuMuDesk route nat={} forced={} direct={} transport={} relay_server={} secured={}",
                         Config::get_nat_type(), interface.is_policy_relay(), x.0.1, x.0.4.protocol,
+                        &x.0.4.route,
                         x.0.0.is_secured()
                     );
                 }

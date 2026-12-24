@@ -294,7 +294,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Portable packer failed' }
           Pop-Location
           New-Item -ItemType Directory -Path ./release | Out-Null
-          Copy-Item -LiteralPath ./target/release/rustdesk-portable-packer.exe -Destination "./release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-portable.exe"
+          $portable = Join-Path $PWD "release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-portable.exe"
+          Copy-Item -LiteralPath ./target/release/rustdesk-portable-packer.exe -Destination $portable
 
       - name: Build WiX installer and verify release metadata
         shell: pwsh
@@ -313,24 +314,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'MSI build or property verification failed' }
           python -B -m scripts.verify_mumudesk_release --tag "v$env:PRODUCT_VERSION" --dist $dist --stage ./release
           if ($LASTEXITCODE -ne 0) { throw 'Release metadata or asset verification failed' }
-          $allow = @(
-            'flutter_custom_cursor_plugin.dll',
-            'flutter_gpu_texture_renderer_plugin.dll',
-            'WindowInjection.dll',
-            'OpenSSH/libcrypto.dll',
-            'printer_driver_adapter.dll',
-            'drivers/USBip-0.9.8.1-x64.exe',
-            'drivers/usbipd-win_5.3.0_x64.msi'
-          )
-          & .\scripts\verify-no-build-paths.ps1 -Root $dist -AllowFile $allow
+          & .\scripts\verify-no-build-paths.ps1 -Root $dist -Allowlist (Join-Path $PWD 'scripts/build-path-allowlist.json')
           if ($LASTEXITCODE -ne 0) { throw 'Distribution contains an unapproved build path' }
           $extract = Join-Path $env:RUNNER_TEMP 'mumudesk-msi-path-check'
           if (Test-Path $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
           $admin = Start-Process -FilePath msiexec.exe -WindowStyle Hidden -Wait -PassThru -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$extract`""
           if ($admin.ExitCode -ne 0) { throw "MSI path-check extraction failed: $($admin.ExitCode)" }
-          & .\scripts\verify-no-build-paths.ps1 -Root $extract -AllowFile $allow
+          & .\scripts\verify-no-build-paths.ps1 -Root $extract -Allowlist (Join-Path $PWD 'scripts/build-path-allowlist.json')
           if ($LASTEXITCODE -ne 0) { throw 'MSI payload contains an unapproved build path' }
-          & .\scripts\verify-no-build-paths.ps1 -Root (Split-Path $portable) -File $portable
+          $portableCheck = Join-Path $env:RUNNER_TEMP 'mumudesk-portable-path-check'
+          if (Test-Path $portableCheck) { Remove-Item -LiteralPath $portableCheck -Recurse -Force }
+          New-Item -ItemType Directory -Path $portableCheck | Out-Null
+          Copy-Item -LiteralPath $portable -Destination (Join-Path $portableCheck (Split-Path $portable -Leaf))
+          & .\scripts\verify-no-build-paths.ps1 -Root $portableCheck -Allowlist (Join-Path $PWD 'scripts/build-path-allowlist.json')
           if ($LASTEXITCODE -ne 0) { throw 'Portable package contains an unapproved build path' }
 
       - name: Archive release files

@@ -191,6 +191,14 @@ pub mod rustdesk_idd {
         }
     }
 
+    fn preferred_refresh_hz() -> u32 {
+        std::env::var("MUMUDESK_VIRTUAL_DISPLAY_HZ")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .filter(|hz| matches!(hz, 60 | 120 | 144 | 165 | 240))
+            .unwrap_or(144)
+    }
+
     pub fn install_update_driver() -> ResultType<()> {
         VIRTUAL_DISPLAY_MANAGER
             .lock()
@@ -206,11 +214,9 @@ pub mod rustdesk_idd {
     pub fn plug_in_headless() -> ResultType<()> {
         let mut manager = VIRTUAL_DISPLAY_MANAGER.lock().unwrap();
         manager.prepare_driver()?;
-        let modes = [virtual_display::MonitorMode {
-            width: 1920,
-            height: 1080,
-            sync: 60,
-        }];
+        let sync = preferred_refresh_hz();
+        let modes = [virtual_display::MonitorMode { width: 1920, height: 1080, sync }];
+        log::info!("virtual headless display requested 1920x1080@{}Hz", sync);
         let device_names = get_device_names().into_iter().collect();
         VirtualDisplayManager::plug_in_monitor(VIRTUAL_DISPLAY_INDEX_FOR_HEADLESS, &modes)?;
         let device_name = get_new_device_name(&device_names);
@@ -269,10 +275,11 @@ pub mod rustdesk_idd {
         if !manager.peer_index_name.contains_key(&idx) {
             let device_names = get_device_names().into_iter().collect();
             if modes.is_empty() {
+                let sync = preferred_refresh_hz();
                 modes.push(virtual_display::MonitorMode {
                     width: 1920,
                     height: 1080,
-                    sync: 60,
+                    sync,
                 });
             }
             match VirtualDisplayManager::plug_in_monitor(idx, modes.as_slice()) {
@@ -356,11 +363,19 @@ pub mod rustdesk_idd {
     }
 
     fn change_resolution(index: u32, w: u32, h: u32) -> bool {
+        let sync = preferred_refresh_hz();
         let modes = [virtual_display::MonitorMode {
             width: w,
             height: h,
-            sync: 60,
+            sync,
         }];
+        log::info!(
+            "virtual display {} resolution {}x{}@{}Hz",
+            index,
+            w,
+            h,
+            sync
+        );
         match virtual_display::update_monitor_modes(index, &modes) {
             Ok(_) => true,
             Err(e) => {

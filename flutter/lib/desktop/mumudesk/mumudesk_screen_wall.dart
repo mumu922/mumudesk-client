@@ -294,7 +294,7 @@ class _WallTile extends StatelessWidget {
                                 : RawImage(
                                     image: image.image,
                                     fit: BoxFit.contain,
-                                    filterQuality: FilterQuality.low);
+                                    filterQuality: FilterQuality.medium);
                           }),
                         ),
                 ),
@@ -409,7 +409,7 @@ Widget muMuDisplayTextures(FFI ffi, Widget Function() waiting) {
       child: ready
           ? Texture(
               textureId: ffi.textureModel.getTextureId(index).value,
-              filterQuality: FilterQuality.low)
+              filterQuality: FilterQuality.medium)
           : ColoredBox(
               color: MuMuPalette.forestDeep,
               child: FractionallySizedBox(
