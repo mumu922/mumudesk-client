@@ -131,7 +131,7 @@ def make_wxs(product_version, files):
                           DisplayName="MuMuDesk Service", Arguments="--service", Type="ownProcess",
                           Description="MuMuDesk background service", Start="auto", ErrorControl="normal")
             ET.SubElement(component, "ServiceControl", Id="MuMuDeskServiceControl", Name="MuMuDesk",
-                          Start="install", Stop="both", Remove="uninstall", Wait="yes")
+                          Start="install", Stop="both", Remove="uninstall", Wait="no")
     ET.SubElement(package, "CustomAction", Id="LaunchMuMuDesk", FileRef="F_MuMuDesk_exe",
                   ExeCommand="", Return="asyncNoWait")
     sequence = ET.SubElement(package, "InstallExecuteSequence")
@@ -166,3 +166,4 @@ def build_msi(args, dist_dir):
         properties = verify_msi(msi, product_version, len(files))
         msi.rename(output)
     print(f"Verified {output}: {len(files)} files, {properties}")
+
