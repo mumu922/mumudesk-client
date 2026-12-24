@@ -17,6 +17,8 @@ class MuMuPointsCard extends StatefulWidget {
 
 class _MuMuPointsCardState extends State<MuMuPointsCard> {
   bool _loading = false;
+  bool _redeeming = false;
+  bool _isolated = false;
   String? _error;
   double? _balance;
   double? _reserved;
@@ -31,17 +33,33 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
   }
 
   String _ledgerLabel(Object? value) {
-    switch ('$value'.toLowerCase()) {
+    switch ('$value'.trim().toLowerCase()) {
       case 'initial-grant':
+      case 'welcome':
         return '初始赠送';
+      case 'redeem':
+        return '积分兑换';
+      case 'admin':
+        return '管理员调整';
+      case 'credit':
+        return '入账';
+      case 'debit':
+        return '扣除';
+      case 'refund':
+        return '退回';
+      case 'pool':
+      case 'public_pool':
+        return '公共池';
       case 'official':
       case 'official_relay':
         return '官方中转';
       case 'contributor':
       case 'contribution':
+      case 'contribution_relay':
         return '贡献节点';
       case 'direct':
       case 'p2p':
+      case 'webrtc':
         return '打洞直连';
       case 'settled':
         return '已结算';
@@ -49,6 +67,8 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
         return '待结算';
       case 'anomaly':
         return '异常';
+      case 'unknown':
+        return '未知';
       default:
         return value == null || '$value' == '—' || '$value'.isEmpty
             ? '未提供'
@@ -116,6 +136,10 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
       final productsError = productsResponse.statusCode != 200 || products == null;
       if (!mounted) return;
       setState(() {
+        _isolated = server.host == '127.0.0.1' ||
+            balance['source'] == 'local-isolated' ||
+            ledger['source'] == 'local-isolated' ||
+            products?['source'] == 'local-isolated';
         final balanceValue = _first(balance,
             const ['balance_points', 'balance', 'points', 'available_points']);
         final reservedValue =
@@ -150,26 +174,40 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
     }
   }
 
-  Future<void> _redeem(Map<String, dynamic> product) async {
-    final id = product['product_id'] ?? product['id'];
-    if (id == null) return;
+  Future<void> _redeem(Object id, double points) async {
+    if (!mounted || _redeeming || _loading) return;
+    setState(() => _redeeming = true);
     try {
+      final requestId = 'desktop-${DateTime.now().microsecondsSinceEpoch}';
       final response = await http.post(
         (await _server()).resolve('/api/points/redeem'),
         headers: _headers,
-        body: jsonEncode({
-          'product_id': id,
-          'request_id': 'desktop-${DateTime.now().microsecondsSinceEpoch}'
-        }),
+        body: jsonEncode({'product_id': id, 'request_id': requestId}),
       );
+      if (!mounted) return;
       final body = _body(response);
-      if (response.statusCode != 200 && response.statusCode != 201) {
+      if ((response.statusCode != 200 && response.statusCode != 201) ||
+          body?['error'] != null) {
         throw FormatException(body?['error']?.toString() ?? '兑换未确认');
       }
-      showToast('兑换请求已收到，以服务端回执为准');
+      final receipt = body?['receipt'];
+      if (body == null ||
+          body['ok'] != true ||
+          body['status'] != 'settled' ||
+          receipt is! Map ||
+          receipt['request_id'] != requestId ||
+          receipt['product_id']?.toString() != id.toString() ||
+          double.tryParse('${receipt['points']}') != points) {
+        throw const FormatException('兑换未确认，请刷新流水后核对');
+      }
+      showToast(_isolated || body['source'] == 'local-isolated'
+          ? '本地隔离测试已结算，不计入正式积分'
+          : '兑换已结算，扣除${_pointsText(points)}');
       await _refresh();
     } catch (e) {
       showToast(e.toString().replaceFirst('FormatException: ', ''));
+    } finally {
+      if (mounted) setState(() => _redeeming = false);
     }
   }
 
@@ -185,9 +223,13 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
     return MuMuSettingsCard(
       icon: Icons.stars_rounded,
       title: '贡献与积分',
-      subtitle: loggedIn ? '余额、流水和兑换均以服务端回执为准。' : '登录后查看积分状态。',
+      subtitle: !loggedIn
+          ? '登录后查看积分状态。'
+          : _isolated
+              ? '本地隔离测试（local-isolated），不计入正式积分。'
+              : '余额、流水和兑换均以服务端回执为准。',
       trailing: IconButton(
-          onPressed: _loading || !loggedIn ? null : _refresh,
+          onPressed: _loading || _redeeming || !loggedIn ? null : _refresh,
           icon: const Icon(Icons.refresh_rounded, size: 18)),
       children: [
         if (!loggedIn)
@@ -244,7 +286,9 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
 
   Widget _ledgerRow(Map<String, dynamic> entry) {
     final points = entry['points'] ?? entry['delta'];
-    final kind = _ledgerLabel(entry['kind'] ?? entry['status']);
+    final reason = entry['reason']?.toString().trim() ?? '';
+    final kind = _ledgerLabel(
+        reason.isNotEmpty ? reason : entry['kind'] ?? entry['status']);
     final route = _ledgerLabel(entry['route']);
     final session = entry['session_id']?.toString() ?? '';
     return Padding(
@@ -262,7 +306,11 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
   Widget _productRow(Map<String, dynamic> product) {
     final title =
         product['name']?.toString() ?? product['title']?.toString() ?? '服务端商品';
-    final points = product['points'] ?? product['price_points'];
+    final id = product['product_id'] ?? product['id'];
+    final price =
+        product['points_cost'] ?? product['points'] ?? product['price_points'];
+    final cost = double.tryParse('$price');
+    final points = cost != null && cost.isFinite && cost >= 0 ? cost : null;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(children: [
@@ -271,7 +319,13 @@ class _MuMuPointsCardState extends State<MuMuPointsCard> {
             style: muMuText(fontSize: 11.5, color: MuMuPalette.inkMuted)),
         const SizedBox(width: 7),
         TextButton(
-            onPressed: _loading ? null : () => _redeem(product),
+            onPressed: _loading ||
+                    _redeeming ||
+                    points == null ||
+                    id == null ||
+                    '$id'.trim().isEmpty
+                ? null
+                : () => _redeem(id, points),
             child: const Text('兑换')),
       ]),
     );

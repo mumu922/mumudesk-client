@@ -22,6 +22,7 @@ import '../../models/platform_model.dart';
 import '../../models/shortcut_model.dart';
 import '../../common/shared_state.dart';
 import '../../utils/image.dart';
+import '../mumudesk/mumudesk_session_bar.dart';
 import '../widgets/remote_toolbar.dart';
 import '../widgets/kb_layout_type_chooser.dart';
 import '../widgets/tabbar_widget.dart';
@@ -846,6 +847,38 @@ class _RemotePageState extends State<RemotePage>
                       ? Listener(
                           key: _penSurface, child: getBodyForDesktop(context))
                       : getBodyForDesktop(context))),
+          if (isMuMuDeskWindows &&
+              _ffi.ffiModel.pi.isSet.isTrue &&
+              _ffi.ffiModel.waitForFirstImage.isFalse)
+            Positioned.fill(
+              child: Obx(() => Offstage(
+                    offstage: _ffi.inputModel.relativeMouseMode.value,
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge(
+                          [_ffi.ffiModel, _ffi.qualityMonitorModel]),
+                      builder: (context, _) {
+                        final model = _ffi.ffiModel;
+                        final status = _ffi.qualityMonitorModel.data;
+                        if (_ffi.closed || model.direct == null ||
+                            !status.peerReady || status.issue != null) {
+                          return const SizedBox.shrink();
+                        }
+                        return MuMuRemoteSessionBar(
+                          peerId: widget.id,
+                          viewOnly: model.viewOnly,
+                          keyboard: model.permissions['keyboard'],
+                          onDisconnect: () async {
+                            if (await showConnEndAuditDialogCloseCanceled(
+                                ffi: _ffi)) return;
+                            if (mounted && !_ffi.closed) {
+                              closeConnection(id: widget.id);
+                            }
+                          },
+                        );
+                      },
+                    ),
+                  )),
+            ),
           if (isWindows && appName == 'MuMuDesk')
             Positioned.fill(
               child: ValueListenableBuilder<bool>(

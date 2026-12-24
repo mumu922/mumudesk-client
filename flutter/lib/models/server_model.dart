@@ -74,11 +74,19 @@ class ServerModel with ChangeNotifier {
 
   bool get cmCompact => _cmCompact;
 
+  bool get canCompactCm {
+    if (_clients.length != 1) return false;
+    final client = _clients.single;
+    return client.type_() == ClientType.remote &&
+        client.authorized && !client.disconnected &&
+        !client.incomingVoiceCall && !client.inVoiceCall;
+  }
+
   Future<void> setCmCompact(bool compact) async {
     if (_cmCompact == compact) return;
     _cmCompact = compact;
     notifyListeners();
-    if (!isDesktop || desktopType != DesktopType.cm) return;
+    if (!isDesktop || desktopType != DesktopType.cm || hideCm) return;
     final size = compact
         ? kConnectionManagerWindowSizeCompact
         : kConnectionManagerWindowSizeClosedChat;
@@ -647,6 +655,9 @@ class ServerModel with ChangeNotifier {
         parent.target?.dialogManager.dismissByTag(getLoginDialogTag(client.id));
         final index = _clients.indexWhere((c) => c.id == client.id);
         if (index < 0) {
+          client.cmSessionClock
+            ..reset()
+            ..start();
           _clients.add(client);
         } else {
           if (_clients[index].authorized) {
@@ -655,6 +666,9 @@ class ServerModel with ChangeNotifier {
             return;
           }
           _clients[index].authorized = true;
+          _clients[index].cmSessionClock
+            ..reset()
+            ..start();
           _clients[index].privacyMode = client.privacyMode;
         }
       } else {
@@ -687,9 +701,8 @@ class ServerModel with ChangeNotifier {
   }
 
   void _addTab(Client client) {
-    if (client.authorized && isMuMuDeskWindows) {
-      // Every new controlled session starts with the unobtrusive connection bar.
-      setCmCompact(true);
+    if (isMuMuDeskWindows) {
+      setCmCompact(canCompactCm && !gFFI.chatModel.isShowCMSidePage);
     }
     tabController.add(TabInfo(
         key: client.id.toString(),
@@ -701,7 +714,9 @@ class ServerModel with ChangeNotifier {
       if (!hideCm) windowOnTop(null);
     });
     // Only do the hidden task when on Desktop.
-    if (client.authorized && isDesktop) {
+    if (client.authorized && isDesktop &&
+        !(isMuMuDeskWindows &&
+            _clients.any((c) => c.type_() == ClientType.remote))) {
       cmHiddenTimer = Timer(const Duration(seconds: 3), () {
         if (!hideCm) windowManager.minimize();
         cmHiddenTimer = null;
@@ -804,6 +819,10 @@ class ServerModel with ChangeNotifier {
       }
       parent.target?.invokeMethod("cancel_notification", client.id);
       client.authorized = true;
+      client.cmSessionClock
+        ..reset()
+        ..start();
+      if (isMuMuDeskWindows && canCompactCm) setCmCompact(true);
       notifyListeners();
     } else {
       bind.cmLoginRes(connId: client.id, res: res);
@@ -919,6 +938,8 @@ enum ClientType {
 }
 
 class Client {
+  final Stopwatch cmSessionClock = Stopwatch();
+
   int id = 0; // client connections inner count id
   bool authorized = false;
   bool isFileTransfer = false;
@@ -944,7 +965,9 @@ class Client {
   RxInt unreadChatMessageCount = 0.obs;
 
   Client(this.id, this.authorized, this.isFileTransfer, this.isViewCamera,
-      this.name, this.peerId, this.keyboard, this.clipboard, this.audio);
+      this.name, this.peerId, this.keyboard, this.clipboard, this.audio) {
+    if (authorized) cmSessionClock.start();
+  }
 
   Client.fromJson(Map<String, dynamic> json) {
     id = json['id'];
@@ -969,6 +992,7 @@ class Client {
     fromSwitch = json['from_switch'];
     inVoiceCall = json['in_voice_call'];
     incomingVoiceCall = json['incoming_voice_call'];
+    if (authorized) cmSessionClock.start();
   }
 
   Map<String, dynamic> toJson() {

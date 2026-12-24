@@ -1,8 +1,34 @@
 # MuMuDesk 贡献节点与积分接口
 
-状态：Lux 已按本轮交接声明部署贡献节点、计量、积分和邀请码接口。本文保留客户端对接契约和隔离回归说明，不能替代生产真机回执。仓库内新增的 `/api/contributor/*` 隔离 SQLite 状态机只用于回归客户端的回执门禁，响应会标记 `source=local-isolated`。隔离 `self-test` 使用本机 127.0.0.1 socket loopback 实测并回传 `probe_scope=loopback`，不能代表公网带宽或贡献节点质量。生产联调必须记录服务端状态、计量 connection_id、双方流水和截图，未取得这些证据的项目仍标为未通过。
+本文区分仓库内可复测的 SQLite 接口与拟交给 Lux 的生产契约。当前仓库没有生产部署或真机结算证据。生产联调需记录服务端状态、计量 `connection_id`、双方流水和截图。
 
-## 范围与不变规则
+## 本地隔离接口
+
+积分接口和贡献节点状态的成功响应标记 `source=local-isolated`。兑换成功仅表示测试账本已记账，不会发放公网中转流量或变更正式积分。贡献节点接口只在开发模式且监听回环地址时注册，使用 `GET/PUT /api/contributor/me` 和 `POST /api/contributor/heartbeat`、`/self-test`、`/stop`。`self-test` 返回 `probe_scope=loopback`，只测本机回环。
+
+| 账号接口 | 隔离环境行为 |
+| --- | --- |
+| `GET /api/points/balance` | 返回 `balance_points`、`reserved`、`rule_version` 和 `rules`。新账号首次查询余额、成功兑换或调账时按 `initial_points` 补足一次，默认 100，设为 0 时不发放。 |
+| `GET /api/points/ledger` | `items` 和 `ledger` 均为最近 500 笔流水，含 `ledger_id`、带符号的 `delta`、`balance_after`、`reason`、`route`、`created_at`。 |
+| `GET /api/points/products` | `items` 和 `products` 返回相同商品列表，含 `product_id`、`name`、`points_cost`、`bytes`。1 GB 和 10 GB 商品默认分别为 100、800 分，独立于生产按量计费规则。 |
+| `POST /api/points/redeem` | 提交 `product_id` 和非空 `request_id`。首次成功返回 201，再次提交同一请求返回 200 和 `idempotent=true`。积分不足或同号改换商品返回 409。 |
+
+同一笔兑换重试时复用原请求号。回执中的 `points` 是实际扣分额，`balance_points` 是成交时余额，调价后重试仍返回原始记录。以下示例为零价兑换。
+
+```json
+{"ok":true,"source":"local-isolated","status":"settled","idempotent":false,"rule_version":2,"balance_points":100,
+ "receipt":{"ledger_id":2,"request_id":"example-1","product_id":"relay-1gb","points":0,"balance_points":100,"created_at":1797723600}}
+```
+
+管理员通过 `GET /api/admin/rules` 读取规则，用 `PUT /api/admin/rules` 提交顶层字段，例如 `{"rule_version":1,"redeem_1gb_points":0,"redeem_10gb_points":650}`。旧规则缺失字段按默认值补齐，未提交字段保留原值。初始积分和两个商品价格须为非负整数，0 是有效值。保存后版本递增，旧版本写入返回 409。
+
+`POST /api/admin/users/{id}/points` 接受非零整数 `delta`、`reason` 和 `request_id`。相同管理员重试同一笔调账返回原 `ledger_id` 和记账时余额，同号修改金额、原因或操作人返回 409。`GET /api/admin/points/ledger` 可核对最近 1000 笔流水。
+
+SQLite 对非空请求号按 `(user_id, request_id, route)` 建立唯一索引。初始发放、余额检查和本次记账在同一写事务中完成。旧库若有重复号，初始化会停止，需先备份、人工核对原流水再迁移。迁移不会删除历史流水或重算余额。旧兑换缺少商品编号时只接受与原兑换原因完全匹配的商品，无法核实返回 409，缺失的规则版本返回 `null`。
+
+在 `web/backend` 运行 `python -B -m unittest discover -s tests -v -k test_points` 可复测临时 SQLite 数据库和本机双线程 HTTP 请求。
+
+## 生产结算要求
 
 - 贡献开关默认关闭。用户主动开启后才允许本机成为中转节点，关闭后停止接受新会话并在已有会话安全结束后摘除。
 - 客户端只能选择已验签服务器目录中的节点。贡献节点由目录下发，客户端没有自填地址、端口或密钥入口。
@@ -26,9 +52,9 @@
 }
 ```
 
-`0` 表示使用服务端允许的上限，不能表示无限制。设置页显示“占用上行、月上限、可用时段、CPU 上限、关闭后立即停止”，并显示服务端回执的在线状态。未收到回执时显示状态未知。
+上述资源限制字段中的 `0` 表示使用服务端允许的上限，不能表示无限制。设置页显示“占用上行、月上限、可用时段、CPU 上限、关闭后立即停止”，并显示服务端回执的在线状态。未收到回执时显示状态未知。
 
-## Lux API
+## Lux 生产 API 提案
 
 所有接口使用 HTTPS、Bearer 账号令牌和服务端请求限流。设备心跳不复用账号令牌，使用设备公钥签名的短期注册凭据。以下路径是建议路径，Lux 确认后再实现客户端调用。
 
@@ -163,4 +189,4 @@
 
 ## 当前状态
 
-本文件只提供 Lux 对接契约。贡献节点、计量、积分扣发、兑换和真机验收均未完成。正式客户端不能内置测试节点、测试密钥或模拟积分余额。
+本地隔离回归覆盖积分规则、账本、兑换和管理员调账。生产贡献节点、真实中转计量、积分扣发及流量权益到账仍需真机验收。正式客户端不能内置测试节点、测试密钥或模拟积分余额。

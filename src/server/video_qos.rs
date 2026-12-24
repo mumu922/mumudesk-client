@@ -441,13 +441,16 @@ impl VideoQoS {
         self.bitrate_store
     }
 
+    pub fn relay_cap_kbps(&self) -> Option<u32> {
+        self.relay_bandwidth_mbps.map(|mbps| mbps.saturating_mul(800))
+    }
+
     // Get current bitrate ratio with bounds checking
     pub fn ratio(&mut self) -> f32 {
         if self.ratio < BR_MIN_HIGH_RESOLUTION || self.ratio > BR_MAX {
             self.ratio = BR_BALANCED;
         }
-        if let Some(mbps) = self.relay_bandwidth_mbps {
-            let cap_kbps = mbps.saturating_mul(800);
+        if let Some(cap_kbps) = self.relay_cap_kbps() {
             if self.base_bitrate_store > 0 {
                 let base_bitrate = self.base_bitrate_store as f32 / self.base_ratio_store;
                 let cap_ratio = cap_kbps as f32 / base_bitrate;
@@ -455,8 +458,7 @@ impl VideoQoS {
                     hbb_common::throttled_log!(
                         Duration::from_secs(2),
                         info,
-                        "video ABR relay cap active relay_mbps={} cap_kbps={} base_bitrate={} target_ratio={:.3} applied_ratio={:.3}",
-                        mbps,
+                        "video ABR relay cap active cap_kbps={} base_bitrate={} target_ratio={:.3} applied_ratio={:.3}",
                         cap_kbps,
                         base_bitrate,
                         self.ratio,
@@ -1032,17 +1034,19 @@ impl VideoQoS {
             }
         }
 
-        if (v - current_ratio).abs() > f32::EPSILON {
+        let clamped = v.clamp(min, max);
+        if v != current_ratio || clamped != current_ratio {
             hbb_common::throttled_log!(
                 Duration::from_secs(2),
                 info,
-                "video ABR adjust dynamic={} delay_ms={} fps={} bitrate={} ratio {:.3}->{:.3} target={:.3} step_kbps={}",
+                "video ABR adjust dynamic={} delay_ms={} fps={} configured_kbps={} previous_ratio={:.3} pre_clamp={:.3} post_clamp={:.3} min={min:.3} max={max:.3} target={:.3} step_kbps={}",
                 dynamic_screen,
                 max_delay,
                 self.fps(),
                 current_bitrate,
                 current_ratio,
                 v,
+                clamped,
                 target_ratio,
                 bitrate_step_kbps
             );
@@ -1055,15 +1059,11 @@ impl VideoQoS {
                 {
                     // One outstanding probe may have started before the bitrate change.
                     user.delay.replies_after_bitrate_reduction =
-                        Some(if v.clamp(min, max) < current_ratio {
-                            0
-                        } else {
-                            2
-                        });
+                        Some(if clamped < current_ratio { 0 } else { 2 });
                 }
             }
         }
-        self.ratio = v.clamp(min, max);
+        self.ratio = clamped;
         self.reset_send_counters();
         self.adjust_ratio_instant = self.now();
     }

@@ -120,7 +120,7 @@ def static_response(cfg: Config, path: str) -> Response:
     elif path.startswith("/remote/"):
         remote_path = _safe_join(remote_root, path[len("/remote/"):])
         if remote_path is not None and not os.path.isdir(remote_path):
-            resp = _file_response(remote_path, cache_control="public, max-age=300")
+            resp = _file_response(remote_path, cache_control="no-cache")
             if resp is not None:
                 return resp
         # Assets below /remote/ must never use the account-console history

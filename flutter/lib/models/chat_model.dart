@@ -396,6 +396,9 @@ class ChatModel with ChangeNotifier {
             kConnectionManagerWindowSizeClosedChat, Alignment.topRight);
       }
     } else {
+      if (isMuMuDeskWindows && gFFI.serverModel.cmCompact) {
+        await gFFI.serverModel.setCmCompact(false);
+      }
       final currentSelectedTab =
           gFFI.serverModel.tabController.state.value.selectedTabInfo;
       final client = parent.target?.serverModel.clients.firstWhereOrNull(

@@ -1,8 +1,8 @@
-# RustDesk msi project
+# MuMuDesk Windows MSI packaging
 
 Use Visual Studio 2022 to compile this project.
 
-This project is mainly derived from <https://github.com/MediaPortal/MediaPortal-2.git> .
+This directory contains the MuMuDesk WiX packaging inputs.
 
 ## Steps
 

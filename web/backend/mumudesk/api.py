@@ -1580,17 +1580,23 @@ class Api:
             "invite_reward_points": 50,
             "invite_reward_after_seconds": 600,
             "initial_points": 100,
+            "redeem_1gb_points": 100,
+            "redeem_10gb_points": 800,
         }
 
     def _read_rules(self, conn) -> Tuple[int, Dict[str, Any]]:
-        row = conn.execute("SELECT value FROM console_settings WHERE key='points_rules'").fetchone()
-        version_row = conn.execute("SELECT value FROM console_settings WHERE key='points_rule_version'").fetchone()
+        settings = dict(conn.execute(
+            "SELECT key,value FROM console_settings WHERE key IN ('points_rules','points_rule_version')"
+        ))
+        rules = self._default_rules()
         try:
-            rules = json.loads(row["value"]) if row else self._default_rules()
+            stored = json.loads(settings.get("points_rules", "{}"))
         except (TypeError, ValueError):
-            rules = self._default_rules()
+            stored = {}
+        if isinstance(stored, dict):
+            rules.update({key: value for key, value in stored.items() if value is not None})
         try:
-            version = int(version_row["value"]) if version_row else 1
+            version = int(settings.get("points_rule_version", 1))
         except (TypeError, ValueError):
             version = 1
         return version, rules
@@ -1598,7 +1604,7 @@ class Api:
     def _ensure_initial_points(self, conn, user_id: int, floor: int = 100) -> int:
         """Top up a real account once so the configured welcome balance is visible."""
         current = self._points_balance_conn(conn, user_id)
-        if current >= floor:
+        if floor == 0 or current >= floor:
             return current
         # A redeemed account may legitimately be below the welcome balance.  Do
         # not re-issue the grant on every balance/redeem request.  The welcome
@@ -1619,19 +1625,20 @@ class Api:
             (user_id, delta, floor, "初始积分补足", "welcome", None,
              "initial-grant", now),
         )
-        conn.commit()
         return floor
 
     def points_balance(self, req: Request) -> Response:
         conn = self._db()
         try:
             user = self._auth(conn, req)
+            conn.execute("BEGIN IMMEDIATE")
             version, rules = self._read_rules(conn)
-            balance = self._ensure_initial_points(conn, user["id"], int(rules.get("initial_points", 100) or 100))
+            balance = self._ensure_initial_points(conn, user["id"], int(rules["initial_points"]))
+            conn.commit()
             return json_response({"balance": balance,
                                   "balance_points": balance,
                                   "reserved": 0, "rule_version": version, "rules": rules,
-                                  "source": "local-backend"})
+                                  "source": "local-isolated"})
         finally:
             conn.close()
 
@@ -1640,11 +1647,12 @@ class Api:
         try:
             user = self._auth(conn, req)
             rows = conn.execute(
-                "SELECT delta AS points, delta, balance_after, reason, route, created_at AS at, created_at"
+                "SELECT id AS ledger_id, delta AS points, delta, balance_after, reason, route, created_at AS at, created_at"
                 " FROM points_ledger WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT 500",
                 (user["id"],),
             ).fetchall()
-            return json_response({"items": [dict(row) for row in rows], "ledger": [dict(row) for row in rows]})
+            items = [dict(row) for row in rows]
+            return json_response({"items": items, "ledger": items, "source": "local-isolated"})
         finally:
             conn.close()
 
@@ -1655,7 +1663,7 @@ class Api:
                 "product_id": "relay-1gb",
                 "name": "中转流量 1 GB",
                 "bytes": 1_000_000_000,
-                "points_cost": int(rules.get("redeem_1gb_points", 100) or 100),
+                "points_cost": int(rules["redeem_1gb_points"]),
                 "route": "official",
                 "unit": "GB-decimal",
             },
@@ -1663,7 +1671,7 @@ class Api:
                 "product_id": "relay-10gb",
                 "name": "中转流量 10 GB",
                 "bytes": 10_000_000_000,
-                "points_cost": int(rules.get("redeem_10gb_points", 800) or 800),
+                "points_cost": int(rules["redeem_10gb_points"]),
                 "route": "official",
                 "unit": "GB-decimal",
             },
@@ -1676,9 +1684,10 @@ class Api:
             version, rules = self._read_rules(conn)
             # This repository backend is an isolated SQLite fixture. Production
             # must expose the same contract from the deployed service.
+            products = self._redeem_products(rules)
             return json_response({
-                "items": self._redeem_products(rules),
-                "products": self._redeem_products(rules),
+                "items": products,
+                "products": products,
                 "rule_version": version,
                 "source": "local-isolated",
                 "account_id": str(user["id"]),
@@ -1697,17 +1706,23 @@ class Api:
         conn = self._db()
         try:
             user = self._auth(conn, req)
+            conn.execute("BEGIN IMMEDIATE")
             version, rules = self._read_rules(conn)
             products = {item["product_id"]: item for item in self._redeem_products(rules)}
             product = products.get(product_id)
-            if product is None:
-                raise ApiError(404, "兑换项目不存在")
             existing = conn.execute(
-                "SELECT id,delta,balance_after,created_at FROM points_ledger "
+                "SELECT id,delta,balance_after,created_at,product_id,rule_version,reason FROM points_ledger "
                 "WHERE user_id=? AND request_id=? AND route='redeem' LIMIT 1",
                 (user["id"], request_id),
             ).fetchone()
             if existing is not None:
+                # Before product_id was stored, only the exact receipt label identifies the product.
+                if existing["product_id"] is None:
+                    matches = product is not None and existing["reason"] == f"兑换{product['name']}"
+                else:
+                    matches = existing["product_id"] == product_id
+                if not matches:
+                    raise ApiError(409, "该请求编号已用于其他兑换项目或无法核实原项目")
                 return json_response({
                     "ok": True, "idempotent": True, "status": "settled",
                     "receipt": {
@@ -1717,21 +1732,20 @@ class Api:
                         "created_at": existing["created_at"],
                     },
                     "balance_points": existing["balance_after"],
-                    "rule_version": version, "source": "local-isolated",
+                    "rule_version": existing["rule_version"], "source": "local-isolated",
                 })
-            balance = self._ensure_initial_points(
-                conn, user["id"], int(rules.get("initial_points", 100) or 100)
-            )
+            if product is None:
+                raise ApiError(404, "兑换项目不存在")
+            balance = self._ensure_initial_points(conn, user["id"], int(rules["initial_points"]))
             cost = product["points_cost"]
             if balance < cost:
                 raise ApiError(409, "积分不足，无法兑换")
             now = db.now_ts()
             after = balance - cost
             cur = conn.execute(
-                "INSERT INTO points_ledger(user_id,delta,balance_after,reason,route,actor_id,request_id,created_at)"
-                " VALUES(?,?,?,?,?,?,?,?)",
-                (user["id"], -cost, after, f"兑换{product['name']}", "redeem",
-                 None, request_id, now),
+                "INSERT INTO points_ledger(user_id,delta,balance_after,reason,route,request_id,created_at,product_id,rule_version)"
+                " VALUES(?,?,?,?,?,?,?,?,?)",
+                (user["id"], -cost, after, f"兑换{product['name']}", "redeem", request_id, now, product_id, version),
             )
             conn.commit()
             receipt = {
@@ -1836,15 +1850,29 @@ class Api:
         conn = self._db()
         try:
             admin = self._require_admin(conn, req)
+            conn.execute("BEGIN IMMEDIATE")
             target = self._load_target_user(conn, user_id)
-            balance = self._points_balance_conn(conn, target["id"]) + delta
-            conn.execute(
+            existing = conn.execute(
+                "SELECT id,balance_after,actor_id,delta,reason FROM points_ledger "
+                "WHERE user_id=? AND route='admin' AND request_id=? LIMIT 1",
+                (target["id"], request_id),
+            ).fetchone()
+            if existing is not None:
+                if existing["actor_id"] != admin["id"] or existing["delta"] != delta or existing["reason"] != reason:
+                    raise ApiError(409, "该请求编号已用于其他调账操作")
+                return json_response({"ok": True, "idempotent": True, "source": "local-isolated",
+                                      "ledger_id": existing["id"],
+                                      "balance_points": existing["balance_after"],
+                                      "request_id": request_id})
+            _, rules = self._read_rules(conn)
+            balance = self._ensure_initial_points(conn, target["id"], int(rules["initial_points"])) + delta
+            cur = conn.execute(
                 "INSERT INTO points_ledger(user_id,delta,balance_after,reason,route,actor_id,request_id,created_at)"
                 " VALUES(?,?,?,?,?,?,?,?)",
                 (target["id"], delta, balance, reason, "admin", admin["id"], request_id, db.now_ts()),
             )
             conn.commit()
-            return json_response({"ok": True, "ledger_id": conn.execute("SELECT last_insert_rowid()").fetchone()[0],
+            return json_response({"ok": True, "idempotent": False, "source": "local-isolated", "ledger_id": cur.lastrowid,
                                   "balance_points": balance, "request_id": request_id})
         finally:
             conn.close()
@@ -1854,11 +1882,12 @@ class Api:
         try:
             self._require_admin(conn, req)
             rows = conn.execute(
-                "SELECT p.delta AS points,p.delta,p.balance_after,p.reason,p.route,p.created_at AS at,"
+                "SELECT p.id AS ledger_id,p.delta AS points,p.delta,p.balance_after,p.reason,p.route,p.created_at AS at,"
                 " p.created_at,u.username,u.email FROM points_ledger p JOIN users u ON u.id=p.user_id"
                 " ORDER BY p.created_at DESC,p.id DESC LIMIT 1000"
             ).fetchall()
-            return json_response({"items": [dict(row) for row in rows], "ledger": [dict(row) for row in rows]})
+            items = [dict(row) for row in rows]
+            return json_response({"items": items, "ledger": items, "source": "local-isolated"})
         finally:
             conn.close()
 
@@ -1897,7 +1926,7 @@ class Api:
         try:
             self._require_admin(conn, req)
             version, rules = self._read_rules(conn)
-            return json_response({"rules": rules, "rule_version": version, "revision": version})
+            return json_response({"rules": rules, "rule_version": version, "revision": version, "source": "local-isolated"})
         finally:
             conn.close()
 
@@ -1909,6 +1938,7 @@ class Api:
         conn = self._db()
         try:
             self._require_admin(conn, req)
+            conn.execute("BEGIN IMMEDIATE")
             current, old = self._read_rules(conn)
             if supplied != current:
                 raise ApiError(409, "规则版本已变化，请刷新")
@@ -1916,14 +1946,18 @@ class Api:
             rules = {key: body[key] for key in allowed if key in body}
             merged = {**old, **rules}
             for key, value in merged.items():
-                if type(value) not in (int, float) or value < 0:
+                if key in ("initial_points", "redeem_1gb_points", "redeem_10gb_points") and (
+                        type(value) is not int or not 0 <= value <= 2**53 - 1):
+                    raise ApiError(400, "初始积分和兑换价格必须是非负安全整数")
+                if type(value) not in (int, float) or not 0 <= value < float("inf"):
                     raise ApiError(400, "规则值必须是非负数字")
             next_version = current + 1
             now = db.now_ts()
             conn.execute("INSERT INTO console_settings(key,value,updated_at) VALUES('points_rules',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at", (json.dumps(merged, ensure_ascii=False), now))
             conn.execute("INSERT INTO console_settings(key,value,updated_at) VALUES('points_rule_version',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at", (str(next_version), now))
             conn.commit()
-            return json_response({"rules": merged, "rule_version": next_version, "revision": next_version})
+            return json_response({"rules": merged, "rule_version": next_version, "revision": next_version,
+                                  "source": "local-isolated"})
         finally:
             conn.close()
 

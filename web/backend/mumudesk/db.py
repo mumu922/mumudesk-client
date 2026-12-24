@@ -177,6 +177,8 @@ CREATE TABLE IF NOT EXISTS points_ledger (
   route TEXT NOT NULL DEFAULT '',
   actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   request_id TEXT NOT NULL DEFAULT '',
+  product_id TEXT,
+  rule_version INTEGER,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_points_ledger_user ON points_ledger(user_id, created_at DESC);
@@ -267,6 +269,17 @@ def init_db(db_path: str, *, wal: bool = True) -> None:
             except sqlite3.Error:
                 pass
         conn.executescript(SCHEMA_SQL)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_points_ledger_request "
+                         "ON points_ledger(user_id, request_id, route) WHERE request_id != ''")
+        except sqlite3.IntegrityError as exc:
+            raise RuntimeError("积分流水存在重复请求编号，请先备份数据库，按用户、请求编号和路线人工对账后再迁移") from exc
+        ledger_columns = {col["name"] for col in conn.execute("PRAGMA table_info(points_ledger)")}
+        if "product_id" not in ledger_columns:
+            conn.execute("ALTER TABLE points_ledger ADD COLUMN product_id TEXT")
+        if "rule_version" not in ledger_columns:
+            conn.execute("ALTER TABLE points_ledger ADD COLUMN rule_version INTEGER")
         device_columns = {col["name"] for col in conn.execute("PRAGMA table_info(devices)")}
         migrations = {
             "device_ref": "ALTER TABLE devices ADD COLUMN device_ref TEXT NOT NULL DEFAULT ''",

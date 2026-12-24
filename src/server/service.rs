@@ -46,6 +46,19 @@ pub const MAX_ERROR_TIMEOUT: u64 = 1_000;
 pub const SERVICE_OPTION_VALUE_TRUE: &str = "1";
 pub const SERVICE_OPTION_VALUE_FALSE: &str = "0";
 
+fn video_retry_delay(timeout: &mut u64, elapsed: time::Duration, switch: bool) -> time::Duration {
+    if switch || elapsed >= time::Duration::from_millis(MAX_ERROR_TIMEOUT) {
+        *timeout = HIBERNATE_TIMEOUT;
+    }
+    let delay = time::Duration::from_millis(*timeout);
+    if switch {
+        // A planned switch only needs protection against a rapid restart loop.
+        return delay.saturating_sub(elapsed);
+    }
+    *timeout = (*timeout * 2).min(240);
+    delay
+}
+
 #[derive(Clone)]
 pub struct EmptyExtraFieldService {
     pub sp: GenericService,
@@ -300,11 +313,33 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
         let mut callback = callback;
         let thread = thread::spawn(move || {
             let mut error_timeout = HIBERNATE_TIMEOUT;
+            let video = Server::is_video_service_name(&sp.name());
             while sp.active() {
                 if sp.has_subscribes() {
                     log::debug!("Enter {} service inner loop", sp.name());
                     let tm = time::Instant::now();
                     if let Err(err) = callback(sp.clone()) {
+                        if video {
+                            let switch = err.to_string() == "SWITCH";
+                            let delay = video_retry_delay(&mut error_timeout, tm.elapsed(), switch);
+                            if !switch {
+                                hbb_common::throttled_log!(
+                                    time::Duration::from_secs(1),
+                                    error,
+                                    "video service={} error={err:#} retry_ms={}",
+                                    sp.name(),
+                                    delay.as_millis()
+                                );
+                            }
+                            if !delay.is_zero() {
+                                thread::sleep(delay);
+                            }
+                            #[cfg(windows)]
+                            if !switch {
+                                crate::platform::windows::try_change_desktop();
+                            }
+                            continue;
+                        }
                         log::error!("Error of {} service: {}", sp.name(), err);
                         if tm.elapsed() > time::Duration::from_millis(MAX_ERROR_TIMEOUT) {
                             error_timeout = HIBERNATE_TIMEOUT;
@@ -320,6 +355,9 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
                     } else {
                         log::debug!("Exit {} service inner loop", sp.name());
                     }
+                }
+                if video {
+                    error_timeout = HIBERNATE_TIMEOUT;
                 }
                 thread::sleep(time::Duration::from_millis(HIBERNATE_TIMEOUT));
             }
@@ -354,5 +392,25 @@ impl<T: Subscriber + From<ConnInner>> ServiceSwap<T> {
 impl<T: Subscriber + From<ConnInner>> Drop for ServiceSwap<T> {
     fn drop(&mut self) {
         (self.0).0.write().unwrap().swap_new_subscribes();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{time::Duration, video_retry_delay, HIBERNATE_TIMEOUT};
+
+    #[test]
+    fn video_switch_does_not_inherit_or_accumulate_failure_backoff() {
+        let mut timeout = HIBERNATE_TIMEOUT;
+        let mut retry = |ms, switch| {
+            video_retry_delay(&mut timeout, Duration::from_millis(ms), switch).as_millis()
+        };
+        for expected in [30, 60, 120, 240, 240] {
+            assert_eq!(retry(0, false), expected);
+        }
+        assert_eq!(retry(50, true), 0);
+        assert_eq!(retry(5, true), 25);
+        assert_eq!(retry(0, false), 30);
+        assert_eq!(retry(1000, false), 30);
     }
 }

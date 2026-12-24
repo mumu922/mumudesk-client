@@ -1,0 +1,34 @@
+import tempfile
+import unittest
+import runpy
+from pathlib import Path
+
+sanitize = runpy.run_path(str(Path(__file__).with_name("sanitize-flutter-paths.py")))["sanitize"]
+
+
+class SanitizeBuildPathsTest(unittest.TestCase):
+    def test_removes_checkout_user_registry_and_agent_paths_in_ascii_and_utf16(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            content = (
+                b"file:///C:/Users/Administrator/repo/flutter/main.dart\0"
+                b"C:\\Users\\Administrator\\.cargo\\registry\\src\\lib.rs\0"
+                + "C:\\Users\\Administrator\\AppData\\vcpkg\\port.c".encode("utf-16le")
+                + "C:\\agent\\_work\\project\\source.c".encode("utf-16le")
+            )
+            artifact = root / "app.bin"
+            artifact.write_bytes(content)
+
+            self.assertEqual(sanitize(root), 1)
+            cleaned = artifact.read_bytes()
+            for path in (
+                b"C:/Users/",
+                b"C:\\Users\\",
+                "C:\\Users\\".encode("utf-16le"),
+                "C:\\agent\\".encode("utf-16le"),
+            ):
+                self.assertNotIn(path, cleaned)
+
+
+if __name__ == "__main__":
+    unittest.main()

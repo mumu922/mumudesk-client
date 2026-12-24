@@ -40,10 +40,14 @@ mod bitrate_tests {
 
     #[test]
     fn relay_budget_is_checked_after_encoder_formula() {
-        let h265 = HwRamEncoder::calc_bitrate(1920, 1080, 2.6, false);
-        assert!(h265 > 6000);
         let relay_cap = 3 * 800;
-        assert!(relay_cap < h265);
+        for fps in [15, 60, 120, 144] {
+            let budget = HwRamEncoder::bitrate_for_fps("hevc", 1920, 1080, 2.6, fps);
+            assert!(budget > relay_cap);
+            assert_eq!(HwRamEncoder::limit_bitrate(budget, Some(relay_cap)), relay_cap);
+            assert_eq!(HwRamEncoder::limit_bitrate(budget, None), budget);
+            assert_eq!(HwRamEncoder::limit_bitrate(budget, Some(50_000)), budget);
+        }
     }
 
     #[test]
@@ -218,28 +222,29 @@ impl EncoderApi for HwRamEncoder {
     }
 
     fn set_quality(&mut self, ratio: f32) -> ResultType<()> {
-        let mut bitrate = Self::bitrate_for_fps(
+        self.set_video_rate(ratio, self.config.fps, None)
+    }
+
+    fn set_video_rate(&mut self, ratio: f32, fps: i32, cap_kbps: Option<u32>) -> ResultType<()> {
+        let budget = Self::bitrate_for_fps(
             &self.config.name,
             self.config.width,
             self.config.height,
             ratio,
-            self.config.fps,
+            fps,
         );
-        if bitrate > 0 {
-            bitrate = Self::check_bitrate_range(&self.config, bitrate);
+        let bitrate = Self::limit_bitrate(Self::check_bitrate_range(&self.config, budget), cap_kbps);
+        if bitrate == 0 {
+            bail!("hardware encoder calculated an invalid bitrate for quality={ratio}");
+        }
+        if bitrate != self.bitrate {
             self.encoder
                 .set_bitrate(bitrate as _)
                 .map_err(|err| anyhow!("hardware encoder bitrate update failed: {err:?}"))?;
             self.bitrate = bitrate;
-            log::info!(
-                "hardware encoder bitrate applied backend={} requested_ratio={} configured_bitrate_kbps={} driver_result=ok",
-                self.config.name,
-                ratio,
-                bitrate
-            );
-        } else {
-            bail!("hardware encoder calculated an invalid bitrate for quality={ratio}");
         }
+        // ffmpeg_ram has no frame-rate setter. This is the bitrate budget cadence only.
+        self.config.fps = fps;
         self.config.quality = ratio;
         Ok(())
     }
@@ -308,6 +313,18 @@ impl HwRamEncoder {
 
     pub fn bitrate(name: &str, width: usize, height: usize, ratio: f32) -> u32 {
         Self::bitrate_for_fps(name, width, height, ratio, 60)
+    }
+
+    pub(crate) fn limit_bitrate(budget: u32, cap_kbps: Option<u32>) -> u32 {
+        let target = budget.min(cap_kbps.unwrap_or(u32::MAX));
+        if target < budget {
+            hbb_common::throttled_log!(
+                std::time::Duration::from_secs(1),
+                info,
+                "video ABR hardware relay cap pre_clamp_kbps={budget} post_clamp_kbps={target}"
+            );
+        }
+        target
     }
 
     pub fn bitrate_for_fps(

@@ -22,6 +22,7 @@ import '../../common/widgets/chat_page.dart';
 import '../../models/file_model.dart';
 import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
+import '../mumudesk/mumudesk_session_bar.dart';
 import '../mumudesk/mumudesk_theme.dart';
 
 /// Set only by this window's own close control, and only once the user has confirmed. Any other
@@ -129,6 +130,7 @@ class ConnectionManagerState extends State<ConnectionManager>
     with WidgetsBindingObserver {
   final RxBool _controlPageBlock = false.obs;
   final RxBool _sidePageBlock = false.obs;
+  Timer? _compactTimer;
 
   ConnectionManagerState() {
     gFFI.serverModel.tabController.onSelected = (client_id_str) {
@@ -172,18 +174,63 @@ class ConnectionManagerState extends State<ConnectionManager>
 
   @override
   void dispose() {
+    _compactTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _scheduleCompact() {
+    _compactTimer?.cancel();
+    final model = gFFI.serverModel;
+    if (!model.canCompactCm || model.cmCompact) return;
+    _compactTimer = Timer(muMuSessionBarIdle, () {
+      if (model.canCompactCm && !gFFI.chatModel.isShowCMSidePage) {
+        model.setCmCompact(true);
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final serverModel = Provider.of<ServerModel>(context);
     pointerHandler(PointerEvent e) {
+      if (isMuMuDeskWindows) _scheduleCompact();
       if (serverModel.cmHiddenTimer != null) {
         serverModel.cmHiddenTimer!.cancel();
         serverModel.cmHiddenTimer = null;
         debugPrint("CM hidden timer has been canceled");
+      }
+    }
+
+    if (isMuMuDeskWindows && serverModel.clients.isNotEmpty) {
+      if (serverModel.cmCompact && serverModel.canCompactCm) {
+        final card = _CompactConnectionCard(
+          key: ValueKey(serverModel.clients.single.id),
+          client: serverModel.clients.single,
+          onExpand: () {
+            serverModel.setCmCompact(false);
+            _scheduleCompact();
+          },
+        );
+        return allowRemoteCMModification()
+            ? card
+            : buildRemoteBlock(
+                child: _buildKeyEventBlock(card),
+                block: _controlPageBlock,
+                mask: false,
+              );
+      }
+      if (serverModel.cmCompact) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !serverModel.canCompactCm) {
+            serverModel.setCmCompact(false);
+          }
+        });
+      }
+      // Native resize arrives after the model change. The full controls
+      // cannot be laid out in the 44 px compact window during that frame.
+      if (MediaQuery.sizeOf(context).height <= kConnectionManagerWindowSizeCompact.height) {
+        return const SizedBox.shrink();
       }
     }
 
@@ -201,6 +248,7 @@ class ConnectionManagerState extends State<ConnectionManager>
         : Listener(
             onPointerDown: pointerHandler,
             onPointerMove: pointerHandler,
+            onPointerHover: isMuMuDeskWindows ? pointerHandler : null,
             child: DesktopTab(
               showTitle: false,
               showMaximize: false,
@@ -210,7 +258,20 @@ class ConnectionManagerState extends State<ConnectionManager>
               controller: serverModel.tabController,
               selectedBorderColor: MyTheme.accent,
               maxLabelWidth: 100,
-              tail: null, //buildScrollJumper(),
+              tail: isMuMuDeskWindows && serverModel.canCompactCm &&
+                      !context.watch<ChatModel>().isShowCMSidePage
+                  ? IconButton(
+                      padding: EdgeInsets.zero,
+                      tooltip: '收起连接详情',
+                      icon: const Icon(Icons.expand_less_rounded, size: 18),
+                      onPressed: () => checkClickTime(
+                          serverModel.clients.single.id, () {
+                        if (mounted && serverModel.canCompactCm) {
+                          serverModel.setCmCompact(true);
+                        }
+                      }),
+                    )
+                  : null,
               tabBuilder: (key, icon, label, themeConf) {
                 final client = serverModel.clients
                     .firstWhereOrNull((client) => client.id.toString() == key);
@@ -367,18 +428,6 @@ class ConnectionManagerState extends State<ConnectionManager>
 Widget buildConnectionCard(Client client) {
   return Consumer<ServerModel>(
     builder: (context, value, child) {
-      final compact = isMuMuDeskWindows &&
-          value.cmCompact &&
-          client.authorized &&
-          !client.disconnected;
-      if (isMuMuDeskWindows && !compact && value.cmCompact) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (context.mounted && value.cmCompact) value.setCmCompact(false);
-        });
-      }
-      if (compact) {
-        return _CompactConnectionCard(client: client);
-      }
       return Column(
         mainAxisAlignment: MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -403,41 +452,18 @@ Widget buildConnectionCard(Client client) {
   );
 }
 
-class _CompactConnectionCard extends StatefulWidget {
+class _CompactConnectionCard extends StatelessWidget {
   final Client client;
+  final VoidCallback onExpand;
 
-  const _CompactConnectionCard({Key? key, required this.client})
-      : super(key: key);
+  const _CompactConnectionCard({
+    super.key, required this.client, required this.onExpand,
+  });
 
-  @override
-  State<_CompactConnectionCard> createState() => _CompactConnectionCardState();
-}
-
-class _CompactConnectionCardState extends State<_CompactConnectionCard> {
-  final _time = 0.obs;
-  Timer? _timer;
-  bool _hovered = false;
-
-  Client get client => widget.client;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && client.authorized && !client.disconnected) {
-        _time.value++;
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _snapToEdge() async {
+  Future<void> _dragToEdge(BuildContext context) async {
     try {
+      await windowManager.startDragging();
+      if (!context.mounted) return;
       final info = await window_size.getWindowInfo();
       final screen = info.screen;
       if (screen == null) return;
@@ -458,90 +484,17 @@ class _CompactConnectionCardState extends State<_CompactConnectionCard> {
 
   @override
   Widget build(BuildContext context) {
-    final status = client.authorized ? '已连接' : '请求访问';
-    final duration = Obx(() => Text(
-          formatDurationToTime(Duration(seconds: _time.value)),
-          style: muMuText(fontSize: 11, color: MuMuPalette.mint),
-        ));
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: () => gFFI.serverModel.setCmCompact(false),
-        onPanStart: (_) => windowManager.startDragging(),
-        onPanEnd: (_) => _snapToEdge(),
-        child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 180),
-          opacity: _hovered ? 1 : 0.78,
-          child: Container(
-            key: const ValueKey('mumu-compact-connection-bar'),
-            margin: const EdgeInsets.fromLTRB(4, 8, 4, 4),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: const Color(0xff6552b7),
-              borderRadius: BorderRadius.circular(22),
-              boxShadow: const [
-                BoxShadow(
-                    color: Color(0x33000000),
-                    blurRadius: 12,
-                    offset: Offset(0, 4)),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.max,
-              children: [
-                const MuMuCat(size: 20, paws: true),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(status,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: muMuText(
-                              fontSize: 10,
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700)),
-                      Row(children: [
-                        duration,
-                        if (_hovered) ...[
-                          const SizedBox(width: 6),
-                          Icon(Icons.shield_outlined,
-                              size: 11, color: Colors.white.withOpacity(.82)),
-                          const SizedBox(width: 3),
-                          Icon(Icons.keyboard_alt_outlined,
-                              size: 11, color: Colors.white.withOpacity(.82)),
-                        ],
-                      ]),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  constraints:
-                      const BoxConstraints.tightFor(width: 22, height: 22),
-                  padding: EdgeInsets.zero,
-                  tooltip: '展开连接详情',
-                  onPressed: () => gFFI.serverModel.setCmCompact(false),
-                  icon: const Icon(Icons.expand_more_rounded,
-                      color: Colors.white, size: 16),
-                ),
-                IconButton(
-                  constraints:
-                      const BoxConstraints.tightFor(width: 22, height: 22),
-                  padding: EdgeInsets.zero,
-                  tooltip: '断开连接',
-                  onPressed: () => checkClickTime(client.id,
-                      () => gFFI.serverModel.sendLoginResponse(client, false)),
-                  icon: const Icon(Icons.link_off_rounded,
-                      color: Colors.white, size: 15),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return MuMuSessionBadge(
+      key: const ValueKey('mumu-compact-connection-bar'),
+      controlled: true,
+      clock: client.cmSessionClock,
+      onPanStart: (_) => _dragToEdge(context),
+      onToggle: () => checkClickTime(client.id, () {
+        if (context.mounted) onExpand();
+      }),
+      onDisconnect: () => checkClickTime(client.id, () {
+        if (context.mounted) bind.cmCloseConnection(connId: client.id);
+      }),
     );
   }
 }
@@ -598,7 +551,9 @@ class _CmHeaderState extends State<_CmHeader>
     super.initState();
     _timer = Timer.periodic(Duration(seconds: 1), (_) {
       if (client.authorized && !client.disconnected) {
-        _time.value = _time.value + 1;
+        _time.value = isMuMuDeskWindows
+            ? client.cmSessionClock.elapsed.inSeconds
+            : _time.value + 1;
       }
     });
     // Call onSelected in post frame callback, since we cannot guarantee that the callback will not call setState.
@@ -647,7 +602,7 @@ class _CmHeaderState extends State<_CmHeader>
                         client.disconnected
                             ? '连接已结束'
                             : client.authorized
-                                ? '$kind · 已连接'
+                                ? '$kind · 被控端已连接'
                                 : '$kind · 请求访问',
                         style: muMuText(fontSize: 12, color: Colors.white))),
                 const SizedBox(height: 3),
@@ -669,7 +624,8 @@ class _CmHeaderState extends State<_CmHeader>
                           style: muMuText(fontSize: 11, color: Colors.white))),
                 if (client.authorized && !client.disconnected)
                   Obx(() => Text(
-                      formatDurationToTime(Duration(seconds: _time.value)),
+                      formatDurationToTime(Duration(seconds:
+                          max(_time.value, client.cmSessionClock.elapsed.inSeconds))),
                       style: muMuText(fontSize: 11, color: MuMuPalette.mint))),
               ])),
           if (client.authorized &&
@@ -1348,7 +1304,10 @@ class _CmControlPanel extends StatelessWidget {
                       color: MyTheme.accent,
                       onClick: () {
                         handleAccept(context);
-                        windowManager.minimize();
+                        if (!isMuMuDeskWindows ||
+                            client.type_() != ClientType.remote) {
+                          windowManager.minimize();
+                        }
                       },
                       text: 'Accept',
                       textColor: Colors.white,

@@ -461,9 +461,10 @@ class ApiFlowTest(unittest.TestCase):
         status, _, text = self.srv.call("GET", "/remote/")
         self.assertEqual(status, 200)
         self.assertIn("Web Remote", text)
-        status, _, text = self.srv.call("GET", "/remote/src/page.js")
+        status, headers, text = self.srv.call("GET", "/remote/src/page.js")
         self.assertEqual(status, 200)
         self.assertIn("remotePage", text)
+        self.assertEqual(headers.get("Cache-Control"), "no-cache")
         status, _, _ = self.srv.call("GET", "/../backend/app.py")
         self.assertEqual(status, 404)
         status, _, _ = self.srv.call("POST", "/api/register")
@@ -882,6 +883,7 @@ class ApiFlowTest(unittest.TestCase):
         status, balance, _ = call("GET", "/api/points/balance", token=owner)
         self.assertEqual(status, 200)
         self.assertEqual(balance["balance_points"], 100)
+        self.assertEqual(balance["source"], "local-isolated")
         request = {"product_id": "relay-1gb", "request_id": "redeem-local-1"}
         status, receipt, _ = call("POST", "/api/points/redeem", request, owner)
         self.assertEqual(status, 201, receipt)
@@ -892,12 +894,101 @@ class ApiFlowTest(unittest.TestCase):
         status, duplicate, _ = call("POST", "/api/points/redeem", request, owner)
         self.assertEqual(status, 200)
         self.assertTrue(duplicate["idempotent"])
-        self.assertEqual(duplicate["receipt"]["ledger_id"], receipt["receipt"]["ledger_id"])
+        self.assertEqual(duplicate["receipt"], receipt["receipt"])
+        status, conflict, _ = call("POST", "/api/points/redeem", dict(request, product_id="relay-10gb"), owner)
+        self.assertEqual(status, 409)
+        self.assertNotIn("receipt", conflict)
         status, insufficient, _ = call("POST", "/api/points/redeem", {
             "product_id": "relay-1gb", "request_id": "redeem-local-2"
         }, owner)
         self.assertEqual(status, 409)
         self.assertIn("积分不足", insufficient["error"])
+
+    def test_points_redeem_concurrent_request_is_single_ledger_entry(self):
+        call = self.srv.call
+        admin = self.login_admin()
+        credentials = {"email": "points-race@qq.com", "password": secrets.token_urlsafe(16)}
+        status, created, _ = call("POST", "/api/admin/users", credentials, admin)
+        self.assertEqual(status, 201)
+        owner = call("POST", "/api/login", {
+            "username": credentials["email"], "password": credentials["password"]
+        })[1]["access_token"]
+
+        def race(path, token, first, second):
+            barrier = threading.Barrier(2, timeout=10)
+
+            def post(body):
+                barrier.wait()
+                return call("POST", path, body, token)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                return list(pool.map(post, [first, second]))
+
+        redeem = "/api/points/redeem"
+        request = {"product_id": "relay-1gb", "request_id": "redeem-race-1"}
+        results = race(redeem, owner, request, request)
+        self.assertEqual(sorted(status for status, _, _ in results), [200, 201])
+        self.assertEqual(results[0][1]["receipt"], results[1][1]["receipt"])
+
+        adjust = f"/api/admin/users/{created['user']['id']}/points"
+        change = {"delta": 100, "reason": "调账回归", "request_id": request["request_id"]}
+        results = race(adjust, admin, change, change)
+        self.assertEqual([status for status, _, _ in results], [200, 200])
+        self.assertEqual(sorted(body["idempotent"] for _, body, _ in results), [False, True])
+        self.assertEqual(results[0][1]["ledger_id"], results[1][1]["ledger_id"])
+        for conflict in [dict(change, delta=5), dict(change, reason="另一笔")]:
+            self.assertEqual(call("POST", adjust, conflict, admin)[0], 409)
+
+        results = race(redeem, owner, dict(request, request_id="second"), dict(request, request_id="third"))
+        self.assertEqual(sorted(status for status, _, _ in results), [201, 409])
+        self.assertIn("积分不足", next(body["error"] for status, body, _ in results if status == 409))
+        self.assertEqual(call("GET", "/api/points/balance", token=owner)[1]["balance_points"], 0)
+        ledger = call("GET", "/api/points/ledger", token=owner)[1]
+        self.assertEqual(ledger["source"], "local-isolated")
+        self.assertEqual([(row["route"], row["delta"]) for row in ledger["items"]],
+                         [("redeem", -100), ("admin", 100), ("redeem", -100), ("welcome", 100)])
+
+        status, created, _ = call("POST", "/api/admin/users", dict(credentials, email="adjust-first@qq.com"), admin)
+        self.assertEqual(status, 201)
+        path = f"/api/admin/users/{created['user']['id']}/points"
+        results = race(path, admin, dict(change, delta=5), dict(change, request_id="other", delta=-5))
+        self.assertEqual([status for status, _, _ in results], [200, 200])
+        self.assertIn([body["balance_points"] for _, body, _ in results], [[105, 100], [100, 95]])
+
+    def test_points_legacy_rules_zero_prices_and_replay_after_repricing(self):
+        with tempfile.TemporaryDirectory() as tmp, closing(ServerHarness(tmp)) as server:
+            call = server.call
+            admin = call("POST", "/api/login", {
+                "username": server.cfg.bootstrap_admin_email, "password": server.cfg.bootstrap_admin_password,
+            })[1]["access_token"]
+            with closing(db.connect(server.cfg.db_path)) as conn, conn:
+                conn.execute("INSERT INTO console_settings VALUES('points_rules',?,0)",
+                             (json.dumps({"points_per_gb": 65, "initial_points": 0}),))
+            path = "/api/admin/rules"
+            old = call("GET", path, token=admin)[1]
+            self.assertEqual(old["rules"]["points_per_gb"], 65)
+            self.assertEqual(old["rules"]["redeem_10gb_points"], 800)
+            rules = {"rule_version": old["rule_version"], "redeem_1gb_points": 0, "redeem_10gb_points": 0}
+            self.assertEqual(call("PUT", path, dict(rules, redeem_1gb_points=0.5), admin)[0], 400)
+            status, saved, _ = call("PUT", path, rules, admin)
+            self.assertEqual(status, 200)
+            self.assertEqual(call("PUT", path, rules, admin)[0], 409)
+            self.assertEqual(call("GET", "/api/points/balance", token=admin)[1]["balance_points"], 0)
+            products = call("GET", "/api/points/products", token=admin)[1]["products"]
+            self.assertEqual([p["points_cost"] for p in products], [0, 0])
+            request = {"product_id": "relay-10gb", "request_id": "free"}
+            status, free, _ = call("POST", "/api/points/redeem", request, admin)
+            self.assertEqual(status, 201)
+            self.assertEqual(free["receipt"]["points"], 0)
+            update = {"rule_version": saved["rule_version"], "redeem_10gb_points": 25}
+            self.assertEqual(call("PUT", path, update, admin)[0], 200)
+            updated = call("GET", "/api/points/products", token=admin)[1]["items"]
+            self.assertEqual([p["points_cost"] for p in updated], [0, 25])
+            status, replay, _ = call("POST", "/api/points/redeem", request, admin)
+            self.assertEqual(status, 200)
+            self.assertEqual(replay["receipt"], free["receipt"])
+            self.assertEqual(replay["rule_version"], free["rule_version"])
+            self.assertEqual(call("POST", "/api/points/redeem", dict(request, request_id="paid"), admin)[0], 409)
 
     def test_16_admin_relay_directory_metadata_and_revision(self):
         admin = self.login_admin()
@@ -1070,6 +1161,28 @@ class PasswordAndTurnstileTest(unittest.TestCase):
 
 
 class MigrationTest(unittest.TestCase):
+    def test_points_conflicting_legacy_requests_preserve_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "legacy.db")
+            with closing(db.connect(path)) as conn, conn:
+                conn.executescript("""
+                    CREATE TABLE points_ledger(id INTEGER PRIMARY KEY, user_id INTEGER, delta INTEGER,
+                        balance_after INTEGER, reason TEXT, route TEXT, actor_id INTEGER,
+                        request_id TEXT NOT NULL DEFAULT '', created_at INTEGER);
+                    INSERT INTO points_ledger VALUES(1,1,5,5,'调整','admin',2,'same',1);
+                    INSERT INTO points_ledger VALUES(2,1,5,10,'调整','admin',2,'same',2);
+                """)
+                original = conn.execute("SELECT * FROM points_ledger ORDER BY id").fetchall()
+            with self.assertRaisesRegex(RuntimeError, "备份.*对账"):
+                db.init_db(path)
+            with closing(db.connect(path)) as conn, conn:
+                self.assertEqual(conn.execute("SELECT * FROM points_ledger ORDER BY id").fetchall(), original)
+                conn.execute("UPDATE points_ledger SET request_id='other' WHERE id=2")
+            db.init_db(path)
+            db.init_db(path)
+            with closing(db.connect(path)) as conn, self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE points_ledger SET request_id='same' WHERE id=2")
+
     def _make_old_db(self, path: str):
         conn = sqlite3.connect(path)
         conn.executescript(

@@ -71,6 +71,11 @@ pub trait EncoderApi {
 
     fn set_quality(&mut self, ratio: f32) -> ResultType<()>;
 
+    // Timestamp-driven software encoders need only the quality update.
+    fn set_video_rate(&mut self, ratio: f32, _fps: i32, _cap_kbps: Option<u32>) -> ResultType<()> {
+        self.set_quality(ratio)
+    }
+
     fn bitrate(&self) -> u32;
 
     fn support_changing_quality(&self) -> bool;

@@ -342,7 +342,9 @@ impl FramePacer {
         if self.period != Some(frame_period) {
             self.period = Some(frame_period);
             self.deadline = now;
-            log::info!(
+            hbb_common::throttled_log!(
+                Duration::from_secs(1),
+                info,
                 "video frame pacing period changed period_ms={:.3}",
                 frame_period.as_secs_f32() * 1000.0
             );
@@ -838,8 +840,7 @@ fn run(vs: VideoService) -> ResultType<()> {
         c.set_gdi();
     }
     let mut video_qos = VIDEO_QOS.lock().unwrap();
-    let mut spf = video_qos.spf();
-    let mut quality = video_qos.ratio();
+    let quality = video_qos.ratio();
     let record_incoming = config::option2bool(
         "allow-auto-record-incoming",
         &Config::get_option("allow-auto-record-incoming"),
@@ -903,6 +904,12 @@ fn run(vs: VideoService) -> ResultType<()> {
         }
     }
     VIDEO_QOS.lock().unwrap().store_bitrate(encoder.bitrate());
+    let mut rate = EncoderRate {
+        fps: target_fps,
+        ratio: quality,
+        cap_kbps: None,
+        retry_after: None,
+    };
     VIDEO_QOS
         .lock()
         .unwrap()
@@ -983,6 +990,8 @@ fn run(vs: VideoService) -> ResultType<()> {
     let mut encode_bytes = 0u64;
     let mut send_frames = 0u64;
     let mut send_connections = 0u64;
+    let mut capture_ms = 0.0f64;
+    let mut fetch_wait_ms = 0.0f64;
     let mut encode_ms = 0.0f64;
     let mut dispatch_ms = 0.0f64;
 
@@ -995,24 +1004,15 @@ fn run(vs: VideoService) -> ResultType<()> {
         }
         #[cfg(windows)]
         check_uac_switch(c.privacy_mode_id, c._capturer_privacy_mode_id)?;
-        check_qos(
+        let (target_fps, spf) = check_qos(
+            &VIDEO_QOS,
             &mut encoder,
-            &mut quality,
-            &mut spf,
+            &mut rate,
             client_record,
             &mut send_counter,
             &mut second_instant,
             &sp.name(),
         )?;
-        let negotiated_fps = VIDEO_QOS.lock().unwrap().fps() as i32;
-        if negotiated_fps != target_fps {
-            log::info!(
-                "video encoder fps renegotiation requested configured_fps={} requested_fps={} action=rebuild",
-                target_fps,
-                negotiated_fps
-            );
-            bail!("SWITCH");
-        }
         // On macOS, a refresh here would destroy a hardware encoder that has been fed a frame but
         // not yet produced its first packet, restarting the warm-up forever. Defer until it has;
         // one that never does is still switched away from by max_fail_times in handle_one_frame.
@@ -1070,7 +1070,6 @@ fn run(vs: VideoService) -> ResultType<()> {
         // consumes the slot instead of being followed by another full-period
         // sleep.
         frame_pacer.wait(spf);
-        let capture_budget = frame_pacer.capture_budget();
         let now = time::Instant::now();
         if vs.source.is_monitor() && last_check_displays.elapsed().as_millis() > 1000 {
             last_check_displays = now;
@@ -1104,7 +1103,10 @@ fn run(vs: VideoService) -> ResultType<()> {
         }
         let pipeline_started = Instant::now();
         capture_calls += 1;
-        let res = match c.frame(capture_budget) {
+        let capture_budget = frame_pacer.capture_budget();
+        let captured = c.frame(capture_budget);
+        capture_ms += pipeline_started.elapsed().as_secs_f64() * 1000.0;
+        let res = match captured {
             Ok(frame) => {
                 repeat_encode_counter = 0;
                 if frame.valid() {
@@ -1215,7 +1217,7 @@ fn run(vs: VideoService) -> ResultType<()> {
                         capture_width,
                         capture_height,
                     )?;
-                    encode_ok += 1;
+                    encode_ok += u64::from(result.encoded_bytes > 0);
                     encode_bytes += result.encoded_bytes as u64;
                     send_frames += u64::from(!result.send_conn_ids.is_empty());
                     send_connections += result.send_conn_ids.len() as u64;
@@ -1324,7 +1326,7 @@ fn run(vs: VideoService) -> ResultType<()> {
                 static_refresh.try_encode(
                     &yuv,
                     spf,
-                    quality,
+                    rate.ratio,
                     now,
                     ms,
                     &mut encoder,
@@ -1388,11 +1390,14 @@ fn run(vs: VideoService) -> ResultType<()> {
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+        fetch_wait_ms += wait_begin.elapsed().as_secs_f64() * 1000.0;
         DISPLAY_CONN_IDS.lock().unwrap().remove(&display_idx);
 
         if pipeline_samples >= 60 {
-            log::info!(
-                "video pipeline timing samples={} avg_capture_encode_send_ms={} target_fps={} bitrate={}",
+            hbb_common::throttled_log!(
+                Duration::from_secs(1),
+                info,
+                "video pipeline timing samples={} avg_capture_encode_send_ms={} target_fps={} configured_kbps={}",
                 pipeline_samples,
                 pipeline_ms / pipeline_samples,
                 target_fps,
@@ -1403,12 +1408,18 @@ fn run(vs: VideoService) -> ResultType<()> {
         }
         if diagnostic_window.elapsed() >= Duration::from_secs(1) {
             let elapsed = diagnostic_window.elapsed().as_secs_f64().max(0.001);
-            #[cfg(feature = "vram")]
-            let pixelbuffer = encoder.input_texture();
-            #[cfg(not(feature = "vram"))]
-            let pixelbuffer = false;
+            #[cfg(windows)]
+            let capture_backend = if c.is_gdi() { "gdi" } else { "dxgi" };
+            let rate_mode = match &encoder_cfg {
+                #[cfg(feature = "vram")]
+                EncoderCfg::VRAM(_) => "ffmpeg_context",
+                #[cfg(feature = "hwcodec")]
+                EncoderCfg::HWRAM(_) => "bitrate_budget_only",
+                _ => "timestamps",
+            };
             log::info!(
-                "video pipeline stages capture_calls={} capture_ok={} capture_would_block={} encode_ok={} encode_bytes={} send_frames={} send_connections={} capture_rate_fps={:.1} encoded_kbps={:.1} encode_ms_avg={:.3} dispatch_ms_avg={:.3} codec={:?} backend={} pixelbuffer={}",
+                "video pipeline stages display={display_idx} target_fps={target_fps} rate_mode={rate_mode} configured_kbps={} capture_calls={} capture_ok={} capture_would_block={} encode_ok={} encode_bytes={} send_frames={} send_connections={} capture_rate_fps={:.1} encode_rate_fps={:.1} dispatch_rate_fps={:.1} encoded_kbps={:.1} capture_ms_avg={:.3} encode_ms_avg={:.3} dispatch_ms_avg={:.3} fetch_wait_ms_avg={:.3} codec={:?} backend={}",
+                encoder.bitrate(),
                 capture_calls,
                 capture_ok,
                 capture_would_block,
@@ -1417,12 +1428,15 @@ fn run(vs: VideoService) -> ResultType<()> {
                 send_frames,
                 send_connections,
                 capture_ok as f64 / elapsed,
+                encode_ok as f64 / elapsed,
+                send_frames as f64 / elapsed,
                 encode_bytes as f64 * 8.0 / elapsed / 1000.0,
+                capture_ms / capture_calls as f64,
                 if encode_ok > 0 { encode_ms / encode_ok as f64 } else { 0.0 },
                 if send_frames > 0 { dispatch_ms / send_frames as f64 } else { 0.0 },
+                fetch_wait_ms / capture_calls as f64,
                 codec_format,
                 capture_backend,
-                pixelbuffer,
             );
             diagnostic_window = Instant::now();
             capture_calls = 0;
@@ -1432,6 +1446,8 @@ fn run(vs: VideoService) -> ResultType<()> {
             encode_bytes = 0;
             send_frames = 0;
             send_connections = 0;
+            capture_ms = 0.0;
+            fetch_wait_ms = 0.0;
             encode_ms = 0.0;
             dispatch_ms = 0.0;
         }
@@ -1963,47 +1979,63 @@ pub fn make_display_changed_msg(
     Some(msg_out)
 }
 
+struct EncoderRate {
+    fps: i32,
+    ratio: f32,
+    cap_kbps: Option<u32>,
+    retry_after: Option<Instant>,
+}
+
 fn check_qos(
+    qos: &Mutex<VideoQoS>,
     encoder: &mut Encoder,
-    ratio: &mut f32,
-    spf: &mut Duration,
+    rate: &mut EncoderRate,
     client_record: bool,
     send_counter: &mut usize,
     second_instant: &mut Instant,
     name: &str,
-) -> ResultType<()> {
-    let (requested_ratio, record, in_vbr_state, latest_quality) = {
-        let mut video_qos = VIDEO_QOS.lock().unwrap();
-        *spf = video_qos.spf();
+) -> ResultType<(i32, Duration)> {
+    let (fps, spf, requested_ratio, cap_kbps, record, in_vbr_state, latest_quality) = {
+        let mut video_qos = qos.lock().unwrap();
         (
+            video_qos.fps() as i32,
+            video_qos.spf(),
             video_qos.ratio(),
+            video_qos.relay_cap_kbps(),
             video_qos.record(),
             video_qos.in_vbr_state(),
             video_qos.latest_quality(),
         )
     };
-    if *ratio != requested_ratio {
+    let changed = rate.ratio != requested_ratio
+        || (encoder.is_hardware() && (rate.fps != fps || rate.cap_kbps != cap_kbps));
+    // Pacing follows QoS immediately, even if a backend rejects a rate update.
+    if rate.retry_after.map_or(changed, |retry| Instant::now() >= retry) {
         if encoder.support_changing_quality() {
-            match encoder.set_quality(requested_ratio) {
+            match encoder.set_video_rate(requested_ratio, fps, cap_kbps) {
                 Ok(()) => {
-                    *ratio = requested_ratio;
-                    let mut video_qos = VIDEO_QOS.lock().unwrap();
-                    video_qos.store_bitrate(encoder.bitrate());
-                    log::info!(
-                        "video encoder quality applied requested_ratio={} configured_bitrate_kbps={} driver_result=ok",
-                        requested_ratio,
+                    rate.ratio = requested_ratio;
+                    rate.fps = fps;
+                    rate.cap_kbps = cap_kbps;
+                    rate.retry_after = None;
+                    qos.lock().unwrap().store_bitrate(encoder.bitrate());
+                    hbb_common::throttled_log!(
+                        Duration::from_secs(1),
+                        info,
+                        "video encoder rate service={name} target_fps={fps} requested_ratio={requested_ratio:.3} cap_kbps={cap_kbps:?} configured_kbps={} api_result=ok driver_confirmed=false",
                         encoder.bitrate()
                     );
                 }
                 Err(err) => {
-                    log::warn!(
-                        "video encoder quality rejected ratio={} previous_ratio={} reason={err:#}",
-                        requested_ratio,
-                        *ratio
+                    rate.retry_after = Some(Instant::now() + Duration::from_secs(1));
+                    hbb_common::throttled_log!(
+                        Duration::from_secs(1),
+                        warn,
+                        "video encoder rate service={name} target_fps={fps} requested_ratio={requested_ratio:.3} api_result=error action=pace_only reason={err:#}"
                     );
                 }
             }
-        } else {
+        } else if rate.ratio != requested_ratio {
             // Now only vaapi doesn't support changing quality
             if !in_vbr_state && !latest_quality.is_custom() {
                 log::info!("switch to change quality");
@@ -2017,11 +2049,11 @@ fn check_qos(
     }
     if second_instant.elapsed() > Duration::from_secs(1) {
         *second_instant = Instant::now();
-        let mut video_qos = VIDEO_QOS.lock().unwrap();
-        video_qos.update_display_data(&name, *send_counter);
+        let mut video_qos = qos.lock().unwrap();
+        video_qos.update_display_data(name, *send_counter);
         *send_counter = 0;
     }
-    Ok(())
+    Ok((fps, spf))
 }
 
 pub fn set_take_screenshot(
@@ -2210,6 +2242,40 @@ mod tests {
         assert!(refresh_allowed(false, false, true));
         // Nothing fed yet: no warm-up to lose, and a refresh can restart a stalled capturer.
         assert!(refresh_allowed(true, false, false));
+    }
+
+    #[test]
+    fn frame_pacer_fps_changes_preserve_a_live_vp9_stream() {
+        use super::*;
+        let qos = Mutex::new(VideoQoS::default());
+        let quality = qos.lock().unwrap().ratio();
+        let mut encoder = Encoder::new(
+            EncoderCfg::VPX(VpxEncoderConfig {
+                width: 256,
+                height: 128,
+                quality,
+                codec: VpxVideoCodecId::VP9,
+                keyframe_interval: None,
+            }),
+            false,
+        ).unwrap();
+        let mut rate = EncoderRate { fps: 30, ratio: quality, cap_kbps: None, retry_after: None };
+        let yuv = vec![128; 256 * 128 * 3 / 2];
+        let mut now = Instant::now();
+        let mut sent = 0;
+        qos.lock().unwrap().on_connection_open(1);
+        for (ms, fps) in [(0, 15), (67, 5), (267, 12)] {
+            qos.lock().unwrap().user_custom_fps(1, fps);
+            qos.lock().unwrap().user_lock_fps(1, true);
+            let (target, period) = check_qos(
+                &qos, &mut encoder, &mut rate, false, &mut sent, &mut now, "test",
+            ).unwrap();
+            assert_eq!(target, fps as i32);
+            assert_eq!(period, Duration::from_secs_f32(1.0 / fps as f32));
+            let frame = encoder.encode_to_message(EncodeInput::YUV(&yuv), ms).unwrap();
+            assert_eq!(frame.vp9s().frames[0].pts, ms);
+            assert_eq!(frame.vp9s().frames[0].key, ms == 0);
+        }
     }
 
     #[test]

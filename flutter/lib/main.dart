@@ -331,10 +331,14 @@ void runConnectionManagerScreen() async {
 
 bool _isCmReadyToShow = false;
 
+Size get _cmWindowSize => isMuMuDeskWindows && !gFFI.serverModel.cmCompact
+    ? kConnectionManagerWindowSizeClosedChat
+    : kConnectionManagerWindowSizeCompact;
+
 showCmWindow({bool isStartup = false}) async {
   if (isStartup) {
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
-        size: kConnectionManagerWindowSizeCompact, alwaysOnTop: true);
+        size: _cmWindowSize, alwaysOnTop: true);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
     bind.mainHideDock();
     await Future.wait([
@@ -343,16 +347,14 @@ showCmWindow({bool isStartup = false}) async {
       windowManager.setOpacity(1)
     ]);
     // ensure initial window size to be changed
-    await windowManager.setSizeAlignment(
-        kConnectionManagerWindowSizeCompact, Alignment.topRight);
+    await windowManager.setSizeAlignment(_cmWindowSize, Alignment.topRight);
     _isCmReadyToShow = true;
   } else if (_isCmReadyToShow) {
     if (await windowManager.getOpacity() != 1) {
       await windowManager.setOpacity(1);
       await windowManager.focus();
       await windowManager.minimize(); //needed
-      await windowManager.setSizeAlignment(
-          kConnectionManagerWindowSizeCompact, Alignment.topRight);
+      await windowManager.setSizeAlignment(_cmWindowSize, Alignment.topRight);
       windowOnTop(null);
     }
   }
