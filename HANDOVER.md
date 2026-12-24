@@ -1,17 +1,20 @@
 # 沐木远控交接
 
-## v1.1.13-rc9 源码候选（2026-12-24）
+## v1.1.13-rc10 源码候选（2026-12-24）
 
-本候选基于 GitHub `main` 的 rc6 后续源码修复，尚未生成或发布二进制资产。rc6 保留不覆盖，真机和生产验收仍未完成。
+本候选基于 `v1.1.13-rc9` 的干净提交继续修复。rc9 标签保留不覆盖，本轮因新增代码改动递增为 rc10。尚未生成或发布二进制资产，真机和生产验收仍未完成。
 
 ### 本轮代码与本机验证
 
 - GitHub Actions 路径扫描改用 `-Allowlist`，便携包先复制到只含单个文件的隔离目录再扫描，避免递归扫描整个 release 目录。发布前扫描只允许固定哈希的第三方文件，不对白名单外的自有文件放行。
 - 后端 `ServerHarness.call_raw` 返回真实响应头，静态安全头测试已纳入完整套件。`cd web/backend && python -B -m unittest discover -s tests -v` 结果为 28/28。
 - Web 网关返回 404 时显示“生产 Web 远控网关未配置，无法连接”，不使用 fake gateway 伪造可用状态。Node 会话测试包含该错误路径。
-- Windows 视频代码记录实际 `dmDisplayFrequency`，目标 FPS 按显示器实际刷新率封顶。静态屏 ABR 增加保守恢复日志。Texture/RawImage 缩放默认改为 `FilterQuality.medium`，虚拟显示模式支持 60/120/144/165/240 Hz 选择，默认 144 Hz。
+- Windows 视频代码记录实际 `dmDisplayFrequency`，目标 FPS 按显示器实际刷新率封顶。静态屏 ABR 增加保守恢复日志。Texture/RawImage 缩放默认改为 `FilterQuality.medium`。当前默认虚拟显示实现是 Amyuni，驱动分支会忽略高刷 modes，本候选不宣称 120/144/165/240Hz 支持，实际模式必须以 Windows 回读为准。
 - 打包路径清洗覆盖单文件虚拟显示 DLL 和便携自解压 packer，新增单文件清洗回归测试。视频 QoS 将请求帧率按当前显示刷新率封顶，捕获预算在绝对定拍完成后立即计算，避免 HDR/显示检查消耗本帧预算。
-- rc8 标签已保留且未覆盖。本候选因 rc8 后追加代码改动递增为 rc9，rc8 没有独立二进制资产。
+- rc7、rc8、rc9 标签均已保留且未覆盖。rc9 没有独立二进制资产，本候选不会补造 rc9 包。
+- Web Gateway 路由尚未在后端实现，Web 页面保持明确的“生产 Web 远控网关未配置，无法连接”状态，不使用 fake gateway，也不宣称 Web 可用。
+- 路径扫描现在输出 `SCAN_FILES` 和 `EXIT_CODE`，并继续对分发目录、MSI 管理员提取目录、隔离 portable 三处执行实际扫描。
+- 研究结论保留：CrossDesk 仅作 144Hz/MiniRTC 参考，Airhand 仅作 QUIC/在途字节上限参考，Selkies 仅作 Linux Web 参考，cortendesk/rdweb 仅作 hbbs WebSocket bridge 参考，SudoVDA/MttVDD 仅作虚拟显示驱动参考。它们的代码、驱动和协议未直接复制，当前决定仍是 Web Gateway 未配置、Amyuni 高刷不宣称。
 
 ### 未验证
 
@@ -20,24 +23,19 @@
 - 系统代理仍只支持配置的 SOCKS/HTTP 代理，未证明读取 Windows 系统代理。
 - 本机 Rust 视频定向测试未能编译到断言阶段，环境缺少 `VCPKG_ROOT`，`magnum-opus`/`scrap` build.rs 直接失败。该结果是构建环境阻断，不代表源码测试通过。
 
-| 资产 | SHA-256 |
-| --- | --- |
-| `MuMuDesk-1.1.13-rc5-windows-x86_64-install.msi` | `2ceef5dee9153871844d72d07a4ea920c0765574be5c71f32230c308009985e9` |
-| `MuMuDesk-1.1.13-rc5-windows-x86_64-portable.exe` | `3eadc37789af1b67e7c7d6c70b759aab5d7583d84986c52d5af789dd166c2270` |
-| `SHA256SUMS.txt` | 随候选目录提供，内容覆盖上面两个文件 |
+### 当前资产
+
+未生成 `MuMuDesk-1.1.13-rc10-windows-x86_64-install.msi`、便携包或 `SHA256SUMS.txt`。README 不把这些未生成文件当作可下载资产。
 
 ### 本轮已验证
 
-- 版本源统一为 `1.1.13-rc5`，Windows 数字版本为 `1.1.13.605`，MSI ProductVersion 为 `1.1.13605`。MSI ProductName、Manufacturer、UpgradeCode 与 rc4 保持一致。
-- WiX MSI 生成并回读成功，共 123 个文件。分发目录、MSI 管理员提取目录和便携包均包含主程序、虚拟显示 DLL、ViGEmBus、USB/IP、OpenSSH、打印驱动和许可文件。
-- `verify_mumudesk_release.py` 已拒绝脏工作树、校验提交哈希、版本注入、PE/MSI 属性和 SHA256SUMS。`verify-no-build-paths.ps1` 已扫描分发目录、MSI 提取目录和便携包，当前未发现构建机路径。第三方组件若含其自身调试字符串，只能按工作流显式白名单记录，不能当作路径扫描通过的自有代码。
-- 后端定向测试 25/25，更新器/反馈定向测试 26/26，MSI/版本脚本 8/8，Web 版本资源测试 1/1。测试中的 Rust 生成桥文件由本机忽略产物提供，未提交到仓库。
-- 便携更新与安装版共用活动会话空闲检查，取消任务按任务 ID 中断检查、下载和校验，安装阶段不可取消。反馈日志改为读取尾部并覆盖大日志回归。
-- 等待接受弹窗按 `sessionId + type` 隔离并提供中文兜底，更新卡错误不会被排队的通道切换提示覆盖。远程 Web 资源统一使用 rc5 缓存版本和通道元数据。
+- 版本源为 `1.1.13-rc10`，Windows 数字版本为 `1.1.13.610`。MSI 尚未生成，因此 MSI 属性未验证。
+- Python 版本/路径清洗回归 10/10，Web 定向测试 17/17，后端完整测试 28/28。
+- Rust 视频测试未进入断言阶段，因环境缺少 `VCPKG_ROOT` 被 `magnum-opus`/`scrap` build.rs 阻断。
 
 ### 仍未通过或未验证
 
-- 未创建稳定版 Release。Windows 干净安装、rc2→rc4→rc5 覆盖升级、配置/地址簿保留、自动重启、失败回滚、卸载和便携替换没有在独立 Windows 环境完成。
+- 未创建 rc10 Release。GitHub Actions 的 Windows 和 Rust workflow 均以 `startup_failure` 结束，没有作业或产物。Windows 干净安装、覆盖升级、配置/地址簿保留、自动重启、失败回滚、卸载和便携替换没有在独立 Windows 环境完成。
 - 双机拖动/滚动/视频/游戏性能指标，生产 Web 首帧键鼠剪贴板、贡献节点真实流量积分、UAC 安全桌面和被控浮条均没有新的真机证据，不能写成通过。
 - 视频动态 FPS 热重配、ABR clamp 详细遥测和失败退避仍未在本轮修改，继续保留未通过状态。
 - 仓库隔离 SQLite 的积分兑换接口返回 `source=local-isolated`，不能替代 Lux 生产积分、贡献和目录回执。生产部署没有在本轮执行。

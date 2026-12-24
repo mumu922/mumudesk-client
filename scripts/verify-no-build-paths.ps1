@@ -60,8 +60,12 @@ foreach ($scanFile in $files) {
     }
 }
 
+Write-Output "SCAN_FILES: $($files.Count)"
+
 if ($hits.Count -gt 0) {
     $hits | Format-List | Out-String | Write-Error
+    Write-Output "EXIT_CODE: 1"
     exit 1
 }
 Write-Output "PASS: no build-machine path patterns under $resolved"
+Write-Output "EXIT_CODE: 0"

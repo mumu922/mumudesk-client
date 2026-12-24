@@ -64,6 +64,16 @@ const MAX_BR_MULTIPLE: f32 = 1.5;
 const HISTORY_DELAY_LEN: usize = 2;
 const ADJUST_RATIO_INTERVAL: usize = 2; // Adjust quality ratio every 2 seconds
 const DYNAMIC_SCREEN_THRESHOLD: usize = 2; // Allow increase quality ratio if encode more than 2 times in one second
+
+fn static_screen_recovery_multiplier(max_delay_ms: u32) -> f32 {
+    if max_delay_ms < 50 {
+        1.15
+    } else if max_delay_ms < 100 {
+        1.10
+    } else {
+        1.02
+    }
+}
 const DELAY_THRESHOLD_150MS: u32 = 150; // 150ms is the threshold for good network condition
 const RESTORE_GUARD_SAMPLES: u8 = 5; // A restored level that congests this soon is lowered
 
@@ -1013,13 +1023,19 @@ impl VideoQoS {
         if let Some(factor) = reduction {
             v = current_ratio * factor;
         } else if max_delay < 50 {
-            if dynamic_screen {
-                v = current_ratio * 1.15;
-            }
+            v = current_ratio
+                * if dynamic_screen {
+                    1.15
+                } else {
+                    static_screen_recovery_multiplier(max_delay)
+                };
         } else if max_delay < 100 {
-            if dynamic_screen {
-                v = current_ratio * 1.1;
-            }
+            v = current_ratio
+                * if dynamic_screen {
+                    1.1
+                } else {
+                    static_screen_recovery_multiplier(max_delay)
+                };
         } else if dynamic_screen {
             v = current_ratio * 1.05;
         } else {
@@ -1151,6 +1167,13 @@ impl RttCalculator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn static_screen_recovery_uses_each_delay_band() {
+        assert_eq!(static_screen_recovery_multiplier(10), 1.15);
+        assert_eq!(static_screen_recovery_multiplier(75), 1.10);
+        assert_eq!(static_screen_recovery_multiplier(150), 1.02);
+    }
 
     #[cfg(windows)]
     #[test]

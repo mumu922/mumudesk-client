@@ -1,5 +1,5 @@
 use base::platform::windows::is_windows_version_or_greater;
-use hbb_common::{bail, ResultType};
+use hbb_common::{bail, log, ResultType};
 
 // This string is defined here.
 //  https://github.com/rustdesk-org/RustDeskIddDriver/blob/b370aad3f50028b039aad211df60c8051c4a64d6/RustDeskIddDriver/RustDeskIddDriver.inf#LL73C1-L73C40
@@ -78,7 +78,15 @@ pub fn get_platform_additions() -> serde_json::Map<String, serde_json::Value> {
 pub fn plug_in_monitor(idx: u32, modes: Vec<virtual_display::MonitorMode>) -> ResultType<()> {
     match IDD_IMPL {
         IDD_IMPL_RUSTDESK => rustdesk_idd::plug_in_index_modes(idx, modes),
-        IDD_IMPL_AMYUNI => amyuni_idd::plug_in_monitor(),
+        IDD_IMPL_AMYUNI => {
+            if modes.iter().any(|mode| mode.sync != 60) {
+                log::warn!(
+                    "Amyuni IDD ignores requested virtual-display refresh modes {:?}; actual driver mode is reported after plug-in",
+                    modes.iter().map(|mode| mode.sync).collect::<Vec<_>>()
+                );
+            }
+            amyuni_idd::plug_in_monitor()
+        }
         _ => bail!("Unsupported virtual display implementation."),
     }
 }
@@ -192,11 +200,10 @@ pub mod rustdesk_idd {
     }
 
     fn preferred_refresh_hz() -> u32 {
-        std::env::var("MUMUDESK_VIRTUAL_DISPLAY_HZ")
-            .ok()
-            .and_then(|value| value.parse::<u32>().ok())
-            .filter(|hz| matches!(hz, 60 | 120 | 144 | 165 | 240))
-            .unwrap_or(144)
+        // The shipped implementation is Amyuni and does not apply requested
+        // refresh modes. Keep the RustDesk IDD fallback conservative until a
+        // signed driver and Windows mode read-back prove a higher rate.
+        60
     }
 
     pub fn install_update_driver() -> ResultType<()> {

@@ -480,6 +480,12 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
     final codec = ffi.qualityMonitorModel.data.codecFormat;
     final trueColorSupported = (codec == 'AV1' || codec == 'VP9') &&
         ffi.ffiModel.pi.features.gameFeedback;
+    final actualChroma = ffi.qualityMonitorModel.data.chroma ?? '等待协商';
+    final trueColorReason = !ffi.ffiModel.pi.features.gameFeedback
+        ? '对端未报告 4:4:4 能力'
+        : (codec != 'AV1' && codec != 'VP9')
+            ? '当前 $codec 编码路径只支持 I420（4:2:0）'
+            : '对端未确认 4:4:4 能力';
     final trueColor =
         bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: 'i444');
     final hardwareCodecAvailable = bind.mainHasHwcodec() || bind.mainHasVram();
@@ -664,8 +670,8 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                         value: trueColor,
                         title: const Text('真彩 4:4:4'),
                         subtitle: Text(trueColorSupported
-                            ? '偏好 4:4:4 · 实际采样 ${ffi.qualityMonitorModel.data.chroma ?? '等待协商'}'
-                            : '当前编码或对端版本不支持 4:4:4'),
+                            ? '偏好 4:4:4 · 实际采样 $actualChroma'
+                            : '4:4:4 不可用：$trueColorReason · 当前采样 $actualChroma'),
                         onChanged: trueColorSupported
                             ? (value) => _setTrueColor(value)
                             : null,
