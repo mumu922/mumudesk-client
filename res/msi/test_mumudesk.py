@@ -8,11 +8,11 @@ else:
 
 
 class MuMuDeskMsiTest(unittest.TestCase):
-    version = "1.1.13-rc20"
+    version = "1.1.13-rc21"
     properties = {
         "ProductName": "MuMuDesk",
         "Manufacturer": "MuMuDesk",
-        "ProductVersion": "1.1.13620",
+        "ProductVersion": "1.1.13621",
         "MUMUDESK_PRODUCT_VERSION": version,
         "UpgradeCode": "{4F4E3C75-2A65-4E9D-9CB7-4CE5D5C03F33}",
     }
@@ -31,7 +31,7 @@ class MuMuDeskMsiTest(unittest.TestCase):
 
     def test_verifies_built_database_before_accepting_output(self):
         database = dict(Properties=self.properties, FileName="MuMuDesk.exe",
-                        FileVersion="1.1.13.620", Count=123)
+                        FileVersion="1.1.13.621", Count=123)
         with patch.object(mumudesk, "_read_windows_metadata", return_value=database):
             self.assertEqual(mumudesk.verify_msi("app.msi", self.version, 123), self.properties)
             for key, invalid in (("FileVersion", "1.1.13.0"), ("Count", 121),
@@ -66,3 +66,4 @@ class MuMuDeskMsiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

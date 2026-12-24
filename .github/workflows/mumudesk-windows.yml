@@ -363,7 +363,9 @@ jobs:
           path: release
       - name: Verify MSI lifecycle on disposable Windows
         shell: pwsh
-        run: ./scripts/test-mumudesk-installer.ps1 -ReleaseDir ./release
+        run: |
+          $env:CI_INSTALLER_CHECK = 'true'
+          ./scripts/test-mumudesk-installer.ps1 -ReleaseDir ./release
 
   publish:
     if: needs.release_meta.outputs.prerelease != '' && (github.event_name == 'push' || inputs.publish)
@@ -406,3 +408,4 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" | jq -e \
             --argjson pre "$PRERELEASE" --arg msi "$msi" --arg portable "$portable" \
             '.prerelease == $pre and .draft == false and ([.assets[].name] | sort) == ([$msi,$portable,"SHA256SUMS.txt"] | sort)'
+

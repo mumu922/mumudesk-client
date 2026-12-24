@@ -9,7 +9,7 @@
 已发布版本见本仓库 [Releases](https://github.com/mumu922/mumudesk-client/releases)。请核对版本对应的源码提交。当前源码的验收范围与打包状态见 [Windows 交接总表](HANDOVER.md)。
 
 > 说明：界面与产品显示名称为「沐木远控」，可执行文件与安装包内部文件名为 `MuMuDesk`（`MuMuDesk.exe`、`%APPDATA%\\MuMuDesk`）。
-- rc20 二进制资产尚未生成。构建完成后文件名将为 `MuMuDesk-1.1.13-rc20-windows-x86_64-install.msi`、`MuMuDesk-1.1.13-rc20-windows-x86_64-portable.exe` 和 `SHA256SUMS.txt`，当前没有可下载链接。
+- rc21 二进制资产尚未生成。构建完成后文件名将为 `MuMuDesk-1.1.13-rc21-windows-x86_64-install.msi`、`MuMuDesk-1.1.13-rc21-windows-x86_64-portable.exe` 和 `SHA256SUMS.txt`，当前没有可下载链接。
 
 首版没有代码签名证书，Windows 可能显示 SmartScreen 提示。安装版使用 WiX MSI，便携版为独立可运行文件。两种启动方式需分别验收。
 
@@ -56,3 +56,4 @@ Windows 账号页支持临时登录和记住登录。账号令牌不应写入源
 本项目按 **GNU AGPL-3.0** 发布，保留 [LICENCE](LICENCE)、必要版权和第三方声明。沐木远控品牌、客户端代码和部署配置由本项目维护。
 
 分发二进制时必须同时提供对应完整修改源码与构建说明，并遵守 AGPL 的其他要求；不提供闭源分发版本。每个 Release 链接其精确源码提交，子模块提交由 Git 固定，可递归检出。
+

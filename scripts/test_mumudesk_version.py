@@ -23,7 +23,7 @@ class WindowsVersionTest(unittest.TestCase):
 
     def test_pe_and_msi_order_across_channels_and_patch(self):
         versions = ["1.1.12", "1.1.13-beta1", "1.1.13-beta499", "1.1.13-rc1",
-                    "1.1.13-rc20", "1.1.13-rc398", "1.1.13", "1.1.14-beta1"]
+                    "1.1.13-rc21", "1.1.13-rc398", "1.1.13", "1.1.14-beta1"]
         last_pe, last_msi = (1, 1, 12, 0), (1, 1, 13)  # legacy rc2 MSI
         for version in versions:
             pe, msi = windows_versions(version)
@@ -60,3 +60,4 @@ class WindowsVersionTest(unittest.TestCase):
         with patch.dict(os.environ, MUMUDESK_BUILD_COMMIT="unknown"):
             with self.assertRaisesRegex(RuntimeError, "commit hash"):
                 build.resolve_build_commit()
+

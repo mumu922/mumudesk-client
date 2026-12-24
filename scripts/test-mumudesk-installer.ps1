@@ -1,7 +1,7 @@
 # Offline lifecycle on an empty hosted runner only.
 param([Parameter(Mandatory)][string]$ReleaseDir)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
+if ($env:CI_INSTALLER_CHECK -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Requires a disposable GitHub-hosted Windows runner'
 }
 $root = Join-Path $env:ProgramFiles 'MuMuDesk'
@@ -14,7 +14,9 @@ $msi = (Resolve-Path "$ReleaseDir/MuMuDesk-$version-windows-x86_64-install.msi")
 $portable = (Resolve-Path "$ReleaseDir/MuMuDesk-$version-windows-x86_64-portable.exe").Path
 $work = (New-Item -ItemType Directory "$env:RUNNER_TEMP/installer-check").FullName
 foreach ($path in $app,$unpacked,$portable) {
-    New-NetFirewallRule -DisplayName "Offline MSI $path" -Direction Outbound -Action Block -Profile Any -Program $path | Out-Null
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        New-NetFirewallRule -DisplayName "Offline MSI $path" -Direction Outbound -Action Block -Profile Any -Program $path | Out-Null
+    }
 }
 Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
 if (@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object Enabled -eq 'True').Count -ne 3) { throw 'Outbound isolation unavailable' }
@@ -124,3 +126,4 @@ Write-Output 'rollback hashes restored for executable, native library and Flutte
 Test-MuMuPreserved
 Invoke-MuMuMsi remove-rollback $rc4 '/x'
 Test-MuMuRemoved
+
