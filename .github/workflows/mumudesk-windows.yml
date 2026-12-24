@@ -312,6 +312,19 @@ jobs:
           $msi = Join-Path $PWD "release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-install.msi"
           python -B ./res/msi/preprocess.py --arp -d $dist --version $env:VERSION --app-name MuMuDesk --manufacturer MuMuDesk --product-version $env:PRODUCT_VERSION --output $msi --wix $wix --util-extension $util
           if ($LASTEXITCODE -ne 0) { throw 'MSI build or property verification failed' }
+          # The component download steps leave untracked archives and staging
+          # directories in the checkout. Remove them before the clean-worktree
+          # release gate so they cannot be mistaken for source changes.
+          foreach ($path in @(
+            './usbmmidd_v2.zip',
+            './rustdesk_printer_driver_v4-1.4.zip',
+            './printer_driver_adapter.zip',
+            './mumudesk-drivers',
+            './windows-x64-release.zip',
+            './windows-x64-release'
+          )) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+          }
           # preprocess.py materializes WiX source files in the tracked res/msi tree.
           # Restore those build-time mutations before the clean-worktree release gate.
           git diff --name-only | ForEach-Object { git restore --worktree --staged -- $_ }

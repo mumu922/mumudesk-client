@@ -6,13 +6,13 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-test('remote entry and console links use the rc15 version and expose channel metadata', async () => {
+test('remote entry and console links use the rc16 version and expose channel metadata', async () => {
   const html = await readFile(path.join(root, 'web/remote/index.html'), 'utf8');
-  assert.match(html, /data-version="1\.1\.13-rc15"/);
+  assert.match(html, /data-version="1\.1\.13-rc16"/);
   assert.match(html, /data-channel="rc"/);
-  assert.equal((html.match(/\?v=1\.1\.13-rc15/g) || []).length, 2);
+  assert.equal((html.match(/\?v=1\.1\.13-rc16/g) || []).length, 2);
   const app = await readFile(path.join(root, 'web/frontend/js/app.js'), 'utf8');
-  assert.match(app, /REMOTE_ASSET_VERSION = '1\.1\.13-rc15'/);
+  assert.match(app, /REMOTE_ASSET_VERSION = '1\.1\.13-rc16'/);
   assert.match(app, /\/remote\/index\.html\?v=\$\{REMOTE_ASSET_VERSION\}/);
   assert.match(app, /\/remote\/remote\.css\?v=\$\{REMOTE_ASSET_VERSION\}/);
   assert.match(app, /\/remote\/src\/page\.js\?v=\$\{REMOTE_ASSET_VERSION\}/);
@@ -34,6 +34,6 @@ test('no web remote link retains a stale cache key', async () => {
   for (const file of files) {
     const source = await readFile(file, 'utf8');
     assert.doesNotMatch(source, /\/remote\/[^\s"']*\?v=1\.1\.11/, path.relative(root, file));
-    assert.doesNotMatch(source, /(?:remote\.css|src\/page\.js)\?v=1\.1\.13-rc[1-5](?![0-9])/, path.relative(root, file));
+    assert.doesNotMatch(source, /(?:remote\.css|src\/page\.js)\?v=1\.1\.13-rc(?:[1-9]|1[0-5])(?:\D|$)/, path.relative(root, file));
   }
 });

@@ -1,8 +1,8 @@
 # 沐木远控交接
 
-## v1.1.13-rc15 源码候选（2026-12-24）
+## v1.1.13-rc16 源码候选（2026-12-24）
 
-本候选基于 `v1.1.13-rc9` 的干净提交继续修复。rc9 标签保留不覆盖，本轮因新增代码改动递增为 rc15。尚未生成或发布二进制资产，真机和生产验收仍未完成。
+本候选基于 `v1.1.13-rc9` 的干净提交继续修复。rc9 和 rc15 标签均保留不覆盖，本轮因修复 Windows 发布链递增为 rc16。尚未生成或发布二进制资产，真机和生产验收仍未完成。
 
 ### 本轮代码与本机验证
 
@@ -25,17 +25,17 @@
 
 ### 当前资产
 
-未生成 `MuMuDesk-1.1.13-rc15-windows-x86_64-install.msi`、便携包或 `SHA256SUMS.txt`。README 不把这些未生成文件当作可下载资产。
+未生成 `MuMuDesk-1.1.13-rc16-windows-x86_64-install.msi`、便携包或 `SHA256SUMS.txt`。README 不把这些未生成文件当作可下载资产。
 
 ### 本轮已验证
 
-- 版本源为 `1.1.13-rc15`，Windows 数字版本为 `1.1.13.615`。MSI 尚未生成，因此 MSI 属性未验证。
+- 版本源为 `1.1.13-rc16`，Windows 数字版本为 `1.1.13.616`。MSI 尚未生成，因此 MSI 属性未验证。
 - Python 版本/路径清洗回归 10/10，Web 定向测试 17/17，后端完整测试 28/28。
 - Rust 视频测试未进入断言阶段，因环境缺少 `VCPKG_ROOT` 被 `magnum-opus`/`scrap` build.rs 阻断。
 
 ### 仍未通过或未验证
 
-- 未创建 rc10 Release。rc11 bridge 已通过，但 Windows 构建在路径清洗命令处失败，原因是 build.py 通过 os.system 拼接带引号的 Python 命令导致 Windows 路径语法错误。本轮改用 subprocess 参数数组，并将构建期扫描限制为实际打包的 librustdesk.dll，发布后的 dist/MSI/portable 仍做完整扫描。rc13 已完成编译和便携打包，但 WiX v7 因未显式接受 OSMF EULA 报 WIX7015，未生成 MSI。rc14 在 WiX build 命令加入 -acceptEula wix7，已真实生成并校验 MSI，但 release verifier 因 preprocess.py 修改 tracked WiX 源文件而拒绝脏工作树。本轮在 verifier 前恢复这些构建期修改，再递增为 rc15。rc10 的 GitHub Actions 已启动，但 bridge 生成因 Cargo.lock v4 与 Rust 1.75 不兼容而 exit 101，Windows 因等待 bridge 失败跳过打包。本轮已把 bridge 工具链升到 Rust 1.89，等待 rc11 构建回读。Windows 干净安装、覆盖升级、配置/地址簿保留、自动重启、失败回滚、卸载和便携替换没有在独立 Windows 环境完成。
+- rc15 的 GitHub Actions 已完成主编译、便携打包和 MSI 生成，MSI 属性回读成功，但 release verifier 发现组件下载步骤留下未跟踪压缩包/暂存目录，因脏工作树拒绝发布，未生成可上传资产。本轮 rc16 在 verifier 前删除这些构建暂存物，再重新验证。更早的 rc11 bridge 因 Cargo.lock v4 与 Rust 1.75 不兼容，已把 bridge 工具链升到 Rust 1.89；rc13 的 WiX WIX7015 也已用 `-acceptEula wix7` 修复。Windows 干净安装、覆盖升级、配置/地址簿保留、自动重启、失败回滚、卸载和便携替换没有在独立 Windows 环境完成。
 - 双机拖动/滚动/视频/游戏性能指标，生产 Web 首帧键鼠剪贴板、贡献节点真实流量积分、UAC 安全桌面和被控浮条均没有新的真机证据，不能写成通过。
 - 视频动态 FPS 热重配、ABR clamp 详细遥测和失败退避仍未在本轮修改，继续保留未通过状态。
 - 仓库隔离 SQLite 的积分兑换接口返回 `source=local-isolated`，不能替代 Lux 生产积分、贡献和目录回执。生产部署没有在本轮执行。
