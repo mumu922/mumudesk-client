@@ -11,7 +11,8 @@
   },
   {
     "path": "MuMuDesk-1.1.13-rc6-windows-x86_64-install.msi",
-    "sha256": "613555660502ea2e3ffc17ac5697a48731c5517fd81ba0eee93fdec0f3c54fd0",
+    "sha256": "3d0d811ae8ecab69bd123e83c166ef686897d6456c0911cb8daf8bd1b5f1aadc",
     "reason": "Nested vendor usbipd installer retains its own build-agent path; fixed vendor hash is verified for this release."
   }
 ]
+
