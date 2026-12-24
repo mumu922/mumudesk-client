@@ -349,7 +349,7 @@ jobs:
           if-no-files-found: error
 
   installer_check:
-    if: github.event_name == 'workflow_dispatch' && !inputs.publish
+    if: needs.windows.result == 'success'
     needs: windows
     runs-on: windows-2022
     timeout-minutes: 18
@@ -367,7 +367,7 @@ jobs:
 
   publish:
     if: needs.release_meta.outputs.prerelease != '' && (github.event_name == 'push' || inputs.publish)
-    needs: [release_meta, bridge, windows]
+    needs: [release_meta, bridge, windows, installer_check]
     runs-on: ubuntu-latest
     permissions:
       contents: write

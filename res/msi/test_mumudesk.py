@@ -8,11 +8,11 @@ else:
 
 
 class MuMuDeskMsiTest(unittest.TestCase):
-    version = "1.1.13-rc19"
+    version = "1.1.13-rc20"
     properties = {
         "ProductName": "MuMuDesk",
         "Manufacturer": "MuMuDesk",
-        "ProductVersion": "1.1.13619",
+        "ProductVersion": "1.1.13620",
         "MUMUDESK_PRODUCT_VERSION": version,
         "UpgradeCode": "{4F4E3C75-2A65-4E9D-9CB7-4CE5D5C03F33}",
     }
@@ -31,7 +31,7 @@ class MuMuDeskMsiTest(unittest.TestCase):
 
     def test_verifies_built_database_before_accepting_output(self):
         database = dict(Properties=self.properties, FileName="MuMuDesk.exe",
-                        FileVersion="1.1.13.619", Count=123)
+                        FileVersion="1.1.13.620", Count=123)
         with patch.object(mumudesk, "_read_windows_metadata", return_value=database):
             self.assertEqual(mumudesk.verify_msi("app.msi", self.version, 123), self.properties)
             for key, invalid in (("FileVersion", "1.1.13.0"), ("Count", 121),
@@ -46,18 +46,22 @@ class MuMuDeskMsiTest(unittest.TestCase):
         package = mumudesk.make_wxs(self.version, files).find("Package")
         self.assertEqual(package.get("UpgradeCode"), self.properties["UpgradeCode"])
         self.assertEqual(package.get("Version"), self.properties["ProductVersion"])
-        self.assertEqual(package.find("MajorUpgrade").get("Schedule"), "afterInstallInitialize")
-        action = package.find("CustomAction[@Id='RestoreMuMuDeskService']")
-        self.assertEqual(action.get("Execute"), "rollback")
-        self.assertEqual(action.get("ExeCommand"), '"[System64Folder]sc.exe" start MuMuDesk')
-        restart = package.find("InstallExecuteSequence/Custom[@Action='RestoreMuMuDeskService']")
-        self.assertEqual(restart.get("Before"), "RemoveExistingProducts")
-        self.assertEqual(restart.get("Condition"), "WIX_UPGRADE_DETECTED AND NOT Installed")
+        self.assertEqual(package.find("MajorUpgrade").get("Schedule"), "afterInstallExecute")
+        self.assertIsNone(package.find("CustomAction[@Id='RestoreMuMuDeskService']"))
+        self.assertFalse(any(action.get("Action") == "RestoreMuMuDeskService"
+                             for action in package.find("InstallExecuteSequence")))
         self.assertEqual([f.get("Name") for f in package.iter("File")],
                          ["MuMuDesk.exe", "printer_driver_adapter.dll", "driver.inf"])
         self.assertEqual(package.find(".//ServiceInstall").get("Arguments"), "--service")
         self.assertEqual({s.get("Directory") for s in package.iter("Shortcut")},
                          {"DesktopFolder", "ProgramMenuFolder"})
+
+    def test_upgrade_uses_only_native_service_rollback(self):
+        package = mumudesk.make_wxs(self.version, ["MuMuDesk.exe"]).find("Package")
+        actions = {action.get("Action") for action in package.find("InstallExecuteSequence")}
+        self.assertEqual(actions, {"LaunchMuMuDesk"})
+        self.assertIsNone(package.find("CustomAction[@Id='RestoreMuMuDeskService']"))
+        self.assertIsNone(package.find("CustomAction[@Id='CloseInstalledTray']"))
 
 
 if __name__ == "__main__":
