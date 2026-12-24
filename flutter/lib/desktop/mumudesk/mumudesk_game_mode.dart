@@ -24,6 +24,7 @@ class MuMuGameModePanel extends StatefulWidget {
 }
 
 class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
+  MuMuGameFeedback? _capabilities;
   int _profile = 0;
   String _quality = 'balanced';
   String _viewStyle = kRemoteViewStyleAdaptive;
@@ -173,12 +174,13 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
       }
       if (!mounted) return;
       setState(() {
+        _capabilities = reply;
         _profile = reply.profile!;
         _quality = switch (_profile) {
-          1 || 4 => 'low',
+          1 => 'low',
           2 => 'balanced',
-          3 => 'best',
-          60 || 90 || 120 => 'custom',
+          3 || 4 => 'best',
+          60 || 90 || 120 || 144 => 'custom',
           _ => quality,
         };
         _fps = reply.fps!;
@@ -478,14 +480,19 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
     final pi = ffi.ffiModel.pi;
     final input = ffi.inputModel;
     final codec = ffi.qualityMonitorModel.data.codecFormat;
-    final trueColorSupported = (codec == 'AV1' || codec == 'VP9') &&
-        ffi.ffiModel.pi.features.gameFeedback;
-    final actualChroma = ffi.qualityMonitorModel.data.chroma ?? '等待协商';
-    final trueColorReason = !ffi.ffiModel.pi.features.gameFeedback
-        ? '对端未报告 4:4:4 能力'
-        : (codec != 'AV1' && codec != 'VP9')
-            ? '当前 $codec 编码路径只支持 I420（4:2:0）'
-            : '对端未确认 4:4:4 能力';
+    final display = pi.tryGetDisplayIfNotAllDisplay();
+    final hz = display?.refreshHz ?? 0;
+    final fpsLimit = hz > 1 && hz < pi.features.maxFps ? hz : pi.features.maxFps;
+    final chroma = ffi.qualityMonitorModel.data.chroma;
+    final actualChroma = codec == 'H264' || codec == 'H265'
+        ? '按 4:2:0 路径解码，码流配置未探测'
+        : chroma == '4:2:0' || chroma == '4:4:4'
+            ? '当前采样 $chroma'
+            : '等待解码回报';
+    final trueColorReason = _capabilities == null
+        ? '等待双方能力回执'
+        : _capabilities!.chromaRestriction(codec);
+    final trueColorSupported = trueColorReason == null;
     final trueColor =
         bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: 'i444');
     final hardwareCodecAvailable = bind.mainHasHwcodec() || bind.mainHasVram();
@@ -574,7 +581,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   children: [
                     _section('性能模式（仅影响本次会话）', [
-                      _profiles(pi.features.maxFps),
+                      _profiles(fpsLimit),
                       const Padding(
                         padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
                         child: Text(
@@ -597,16 +604,26 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                         ),
                     ]),
                     _section('帧率', [
+                      ListTile(
+                        dense: true,
+                        title: Text(display == null
+                            ? '请选择单个被控显示器'
+                            : '被控显示器 ${display.width} × ${display.height} · '
+                                '${hz > 1 ? "$hz Hz" : "未报告刷新率"}'),
+                        subtitle: Text(hz > 1 && hz < 144
+                            ? '当前模式不支持 144 FPS，采集上限 $fpsLimit FPS'
+                            : '采集受显示模式和编码能力限制，实际帧率请看解码数据'),
+                      ),
                       for (final value in const [15, 30, 60, 90, 120, 144])
                         RadioListTile<int>(
                           dense: true,
                           value: value,
                           groupValue: _fps,
                           title: Text('$value FPS'),
-                          subtitle: value > pi.features.maxFps
-                              ? Text('远端上限为 ${pi.features.maxFps} FPS')
+                          subtitle: value > fpsLimit
+                              ? Text('远端上限为 $fpsLimit FPS')
                               : null,
-                          onChanged: value > pi.features.maxFps
+                          onChanged: value > fpsLimit
                               ? null
                               : (next) {
                                   if (next != null) _setFps(next);
@@ -624,7 +641,7 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Text(
-                            '请求上限 $_fps FPS · 回执目标 ${_encoderTarget ?? '未知'}'
+                            '请求上限 $_fps FPS · 全局目标 ${_encoderTarget ?? '未知'}'
                             ' · 解码 ${ffi.qualityMonitorModel.currentDecodedFps ?? '暂无'} FPS'),
                       ),
                     ]),
@@ -670,8 +687,8 @@ class _MuMuGameModePanelState extends State<MuMuGameModePanel> {
                         value: trueColor,
                         title: const Text('真彩 4:4:4'),
                         subtitle: Text(trueColorSupported
-                            ? '偏好 4:4:4 · 实际采样 $actualChroma'
-                            : '4:4:4 不可用：$trueColorReason · 当前采样 $actualChroma'),
+                            ? '双方支持，需所有观看端均选择真彩 · $actualChroma'
+                            : '4:4:4 不可用，$trueColorReason · $actualChroma'),
                         onChanged: trueColorSupported
                             ? (value) => _setTrueColor(value)
                             : null,

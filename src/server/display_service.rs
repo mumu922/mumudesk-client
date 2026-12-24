@@ -890,6 +890,8 @@ pub(super) fn update_sync_displays(all: &Vec<Display>) -> Vec<DisplayInfo> {
                 y: d.origin().1 as _,
                 width: d.width() as _,
                 height: d.height() as _,
+                #[cfg(windows)]
+                refresh_hz: crate::platform::current_refresh_rate(&display_name),
                 name: display_name,
                 online: d.is_online(),
                 cursor_embedded: false,

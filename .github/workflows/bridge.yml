@@ -78,12 +78,22 @@ jobs:
             ~/.cargo/bin/flutter_rust_bridge_codegen
           key: bridge-tools-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-expand${{ env.CARGO_EXPAND_VERSION }}-frb${{ env.FLUTTER_RUST_BRIDGE_VERSION }}-uuid
 
-      - name: Install flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
-        with:
-          channel: "stable"
-          flutter-version: ${{ matrix.flutter-version }}
-          cache: ${{ inputs.use-cache }}
+      - name: Install verified Flutter SDK
+        shell: bash
+        env:
+          SDK: ${{ matrix.flutter-version }}
+        run: |
+          set -euo pipefail
+          case "$SDK" in
+            3.22.3) sha=9c5f70ba118b9163552144901a2efd91d40b22a68a04e67271d6a5ad936e8368 ;;
+            3.44.9) sha=a9120fa4a01048bdef438ddc3a2d4b7389662ea98a95db86eeaf10382bc4efcb ;;
+            *) exit 1 ;;
+          esac
+          archive="$RUNNER_TEMP/flutter.tar.xz"
+          curl -fsSL --retry 3 "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${SDK}-stable.tar.xz" -o "$archive"
+          echo "$sha  $archive" | sha256sum --check --strict
+          tar -xf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
 
       - name: Install flutter rust bridge deps
         shell: bash

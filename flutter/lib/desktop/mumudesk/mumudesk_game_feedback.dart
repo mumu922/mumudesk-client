@@ -43,6 +43,20 @@ class MuMuGameFeedback {
   final int? grayscaleDisplay;
   final bool grayscaleEncoded;
   final bool hdrPreview;
+  final Map<String, dynamic>? host444;
+  final Map<String, dynamic>? viewer444;
+
+  String? chromaRestriction(String? codec) {
+    if (codec == null || codec.isEmpty || codec == '-') return '等待协商编码格式';
+    if (codec == 'H265' || codec == 'H264') {
+      return '被控端 $codec 硬编只提供 4:2:0，主控端不支持该格式的真彩解码';
+    }
+    if (codec != 'VP9' && codec != 'AV1') return '被控端 $codec 编码不提供 4:4:4';
+    if (host444?[codec] == null) return '被控端未报告 $codec 真彩能力';
+    if (host444?[codec] != true) return '被控端不支持 $codec 真彩编码';
+    if (viewer444?[codec] != true) return '主控端未提供 $codec 真彩解码';
+    return null;
+  }
   final (int, int)? resolution;
 
   MuMuGameFeedback._(Map<String, dynamic> data)
@@ -62,6 +76,8 @@ class MuMuGameFeedback {
         grayscaleDisplay = data['grayscale'] as int?,
         grayscaleEncoded = data['grayscaleEncoded'] == true,
         hdrPreview = data['hdrPreview'] == true,
+        host444 = data['host444'] as Map<String, dynamic>?,
+        viewer444 = data['viewer444'] as Map<String, dynamic>?,
         resolution = switch (data['resolution']) {
           [int width, int height] when width > 0 && height > 0 => (
               width,

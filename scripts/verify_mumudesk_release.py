@@ -14,13 +14,16 @@ def verify_metadata(version, commit, dist):
     build.assert_product_version_consistency(version)
     status = subprocess.check_output(
         ["git", "-c", "submodule.recurse=false", "status", "--porcelain",
-         "--untracked-files=all", "--ignore-submodules=all"],
+         "--untracked-files=all", "--ignore-submodules=none"],
         text=True,
     )
     if status.strip():
         raise ValueError(
-            "release verification requires a clean worktree; uncommitted files are present"
+            f"release verification requires a clean worktree; unexpected files: {status[:1000]}"
         )
+    if any(not row.startswith(" ") for row in subprocess.check_output(
+            ["git", "submodule", "status", "--recursive"], text=True).splitlines()):
+        raise ValueError("release verification requires pinned submodules")
     if commit != subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip():
         raise ValueError("MUMUDESK_BUILD_COMMIT differs from the checked-out commit")
     cmake = Path("flutter/windows/flutter/ephemeral/generated_config.cmake").read_text(encoding="utf-8")
@@ -51,7 +54,8 @@ def verify_release(tag, dist, stage):
         raise ValueError(f"Release tag {tag} does not match MUMUDESK_VERSION {version}")
     verify_metadata(version, build.resolve_build_commit(), dist)
     for name in ("desktop_multi_window_plugin.dll", "dylib_virtual_display.dll", "SDL3.dll",
-                 "OpenSSH/ssh.exe", "OpenSSH/libcrypto.dll", "usbmmidd_v2/usbmmIdd.inf",
+                 "OpenSSH/ssh.exe", "OpenSSH/libcrypto.dll", "licenses/LibreSSL.txt",
+                 "WindowInjection.dll", "usbmmidd_v2/usbmmIdd.inf", "usbmmidd_v2/License.txt",
                  "drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf", "printer_driver_adapter.dll",
                  "drivers/ViGEmBus_1.22.0_x64_x86_arm64.exe", "drivers/USBip-0.9.8.1-x64.exe",
                  "drivers/usbipd-win_5.3.0_x64.msi", "licenses/AGPL-3.0.txt"):

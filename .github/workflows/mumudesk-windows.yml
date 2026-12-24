@@ -61,6 +61,10 @@ jobs:
             exit 1
           fi
           MUMUDESK_PRODUCT_VERSION="$version" python3 -B -c 'import build; build.assert_product_version_consistency(build.get_version())'
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${{ inputs.publish }}" == true && "$GITHUB_REF" != "refs/tags/v$version" ]]; then
+            echo "Publish from the matching immutable tag only" >&2
+            exit 1
+          fi
           if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists, skipping immutable v$version"
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -127,30 +131,30 @@ jobs:
           "$llvm/bin" >> $env:GITHUB_PATH
           "LLVM_PATH=$llvm" >> $env:GITHUB_ENV
 
-      - name: Install Flutter archive prerequisite
+      - name: Install verified Flutter SDK
         shell: pwsh
         run: |
-          choco install unzip --no-progress -y
-          if ($LASTEXITCODE -ne 0) { throw 'unzip installation failed' }
-
-      - name: Install Flutter
-        id: flutter
-        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          architecture: x64
+          $archive = Join-Path $env:RUNNER_TEMP 'flutter.zip'
+          curl.exe -fsSL --retry 3 "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_${env:FLUTTER_VERSION}-stable.zip" -o $archive
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $archive).Hash -ne 'b8a7485acd3c6fb23a76b7ac09f89e8d93d62fbff7147c6f5f8c5686d949eeac') { throw 'Flutter SDK checksum mismatch' }
+          7z x $archive "-o$env:RUNNER_TEMP" -y -bso0
+          if ($LASTEXITCODE) { throw 'Flutter SDK extraction failed' }
+          "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
+          "FLUTTER_ROOT=$env:RUNNER_TEMP/flutter" >> $env:GITHUB_ENV
+          "PUB_CACHE=$env:RUNNER_TEMP/pub-cache" >> $env:GITHUB_ENV
 
       - name: Install verified Windows Flutter engine
         shell: pwsh
         run: |
           flutter precache --windows
           if ($LASTEXITCODE -ne 0) { throw 'Flutter precache failed' }
+          Push-Location $env:RUNNER_TEMP
           Invoke-WebRequest https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
           if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'Flutter engine SHA-256 mismatch' }
           Expand-Archive windows-x64-release.zip -DestinationPath windows-x64-release
-          $flutterRoot = '${{ steps.flutter.outputs.CACHE-PATH }}'
+          $flutterRoot = $env:FLUTTER_ROOT
           Copy-Item windows-x64-release/* -Destination "$flutterRoot/bin/cache/artifacts/engine/windows-x64-release/" -Recurse -Force
+          Pop-Location
 
       - name: Apply matching Flutter SDK patch
         shell: bash
@@ -241,7 +245,9 @@ jobs:
           MUMUDESK_BUILD_NUMBER: ${{ github.run_number }}
           MUMUDESK_UPDATE_PUBLIC_KEY: ${{ vars.MUMUDESK_UPDATE_PUBLIC_KEY }}
         run: |
-          python .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          node --test web/remote/test/version.test.mjs web/remote/test/protobuf.test.mjs
+          if ($LASTEXITCODE) { throw 'Web product version mismatch' }
+          python -B .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
           if ($LASTEXITCODE -ne 0) { throw 'MuMuDesk build failed' }
           Move-Item -LiteralPath ./flutter/build/windows/x64/runner/Release -Destination ./mumudesk-dist
           if (!(Test-Path ./mumudesk-dist/MuMuDesk.exe)) { throw 'MuMuDesk executable missing' }
@@ -254,10 +260,12 @@ jobs:
 
       - name: Include verified virtual display driver
         run: |
+          Push-Location $env:RUNNER_TEMP
           Invoke-WebRequest https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip -OutFile usbmmidd_v2.zip
           if ((Get-FileHash usbmmidd_v2.zip -Algorithm SHA256).Hash -ne '629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51') { throw 'Display driver SHA-256 mismatch' }
           Expand-Archive usbmmidd_v2.zip -DestinationPath ./mumudesk-drivers
-          Copy-Item ./mumudesk-drivers/usbmmidd_v2 -Destination ./mumudesk-dist/usbmmidd_v2 -Recurse
+          Pop-Location
+          Copy-Item "$env:RUNNER_TEMP/mumudesk-drivers/usbmmidd_v2" -Destination ./mumudesk-dist/usbmmidd_v2 -Recurse
 
       - name: Include verified Windows printer driver and adapter
         shell: pwsh
@@ -268,24 +276,30 @@ jobs:
             'rustdesk_printer_driver_v4-1.4.zip' = 'c4cf4d3b48c4d9079b243edc43bb1db03b076282bc259c9f49883e9db20fa8b5'
             'printer_driver_adapter.zip' = 'e90e5d52c8807b4c6293c78a52479338715e0bf396b1b34802777b8c452e6781'
           }
+          Push-Location $env:RUNNER_TEMP
           foreach ($name in $assets.Keys) {
             Invoke-WebRequest -Uri "$base/$name" -OutFile $name
             if ((Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash -ne $assets[$name]) { throw "Printer checksum mismatch for $name" }
             Expand-Archive -LiteralPath $name -DestinationPath ./mumudesk-drivers
           }
+          Pop-Location
           New-Item -ItemType Directory -Force ./mumudesk-dist/drivers | Out-Null
-          Copy-Item -LiteralPath ./mumudesk-drivers/rustdesk_printer_driver_v4-1.4 -Destination ./mumudesk-dist/drivers/RustDeskPrinterDriver -Recurse
-          Copy-Item -LiteralPath ./mumudesk-drivers/printer_driver_adapter.dll -Destination ./mumudesk-dist/
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/mumudesk-drivers/rustdesk_printer_driver_v4-1.4" -Destination ./mumudesk-dist/drivers/RustDeskPrinterDriver -Recurse
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/mumudesk-drivers/printer_driver_adapter.dll" -Destination ./mumudesk-dist/
           if (!(Test-Path ./mumudesk-dist/drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf -PathType Leaf)) { throw 'Printer driver INF missing' }
 
       - name: Include verified gamepad, USB/IP and SSH components
         shell: pwsh
-        run: ./scripts/mumudesk-windows-components.ps1 -Distribution ./mumudesk-dist -Downloads ./mumudesk-drivers
+        run: ./scripts/mumudesk-windows-components.ps1 -Distribution ./mumudesk-dist -Downloads "$env:RUNNER_TEMP/mumudesk-drivers"
 
       - name: Package MuMuDesk portable
         shell: pwsh
         run: |
           $dist = (Resolve-Path ./mumudesk-dist).Path
+          foreach ($helper in 'WindowInjection.dll','printer_driver_adapter.dll') {
+            python -B scripts/sanitize-flutter-paths.py "$dist/$helper" --prefix $PWD.Path
+            if ($LASTEXITCODE) { throw "Helper path cleanup failed: $helper" }
+          }
           Copy-Item -LiteralPath ./LICENCE -Destination "$dist\licenses\AGPL-3.0.txt"
           Push-Location ./libs/portable
           python -m pip install -r requirements.txt
@@ -296,6 +310,8 @@ jobs:
           New-Item -ItemType Directory -Path ./release | Out-Null
           $portable = Join-Path $PWD "release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-portable.exe"
           Copy-Item -LiteralPath ./target/release/rustdesk-portable-packer.exe -Destination $portable
+          python -B scripts/sanitize-flutter-paths.py $portable --prefix $PWD.Path
+          if ($LASTEXITCODE) { throw 'Portable path cleanup failed' }
 
       - name: Build WiX installer and verify release metadata
         shell: pwsh
@@ -312,38 +328,18 @@ jobs:
           $msi = Join-Path $PWD "release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-install.msi"
           python -B ./res/msi/preprocess.py --arp -d $dist --version $env:VERSION --app-name MuMuDesk --manufacturer MuMuDesk --product-version $env:PRODUCT_VERSION --output $msi --wix $wix --util-extension $util
           if ($LASTEXITCODE -ne 0) { throw 'MSI build or property verification failed' }
-          # The component download steps leave untracked archives and staging
-          # directories in the checkout. Remove them before the clean-worktree
-          # release gate so they cannot be mistaken for source changes.
-          foreach ($path in @(
-            './usbmmidd_v2.zip',
-            './rustdesk_printer_driver_v4-1.4.zip',
-            './printer_driver_adapter.zip',
-            './mumudesk-drivers',
-            './windows-x64-release.zip',
-            './windows-x64-release'
-          )) {
-            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
-          }
-          # preprocess.py materializes WiX source files in the tracked res/msi tree.
-          # Restore those build-time mutations before the clean-worktree release gate.
-          git diff --name-only | ForEach-Object { git restore --worktree --staged -- $_ }
+          $portable = (Resolve-Path -LiteralPath "release/MuMuDesk-$env:PRODUCT_VERSION-windows-x86_64-portable.exe").Path
           python -B -m scripts.verify_mumudesk_release --tag "v$env:PRODUCT_VERSION" --dist $dist --stage ./release
           if ($LASTEXITCODE -ne 0) { throw 'Release metadata or asset verification failed' }
-          & .\scripts\verify-no-build-paths.ps1 -Root $dist -Allowlist (Join-Path $PWD 'scripts/build-path-allowlist.json')
-          if ($LASTEXITCODE -ne 0) { throw 'Distribution contains an unapproved build path' }
-          $extract = Join-Path $env:RUNNER_TEMP 'mumudesk-msi-path-check'
-          if (Test-Path $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
-          $admin = Start-Process -FilePath msiexec.exe -WindowStyle Hidden -Wait -PassThru -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$extract`""
-          if ($admin.ExitCode -ne 0) { throw "MSI path-check extraction failed: $($admin.ExitCode)" }
-          & .\scripts\verify-no-build-paths.ps1 -Root $extract -Allowlist (Join-Path $PWD 'scripts/build-path-allowlist.json')
-          if ($LASTEXITCODE -ne 0) { throw 'MSI payload contains an unapproved build path' }
-          $portableCheck = Join-Path $env:RUNNER_TEMP 'mumudesk-portable-path-check'
-          if (Test-Path $portableCheck) { Remove-Item -LiteralPath $portableCheck -Recurse -Force }
-          New-Item -ItemType Directory -Path $portableCheck | Out-Null
-          Copy-Item -LiteralPath $portable -Destination (Join-Path $portableCheck (Split-Path $portable -Leaf))
-          & .\scripts\verify-no-build-paths.ps1 -Root $portableCheck -Allowlist (Join-Path $PWD 'scripts/build-path-allowlist.json')
-          if ($LASTEXITCODE -ne 0) { throw 'Portable package contains an unapproved build path' }
+          ./scripts/verify-mumudesk-payload.ps1 -Dist $dist -Msi $msi -Portable $portable -Output (Join-Path $env:RUNNER_TEMP 'payload-check')
+          if ($LASTEXITCODE) { throw 'Payload verification failed' }
+
+      - name: Archive verified file manifest
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: mumudesk-payload
+          path: ${{ runner.temp }}/payload-check/dist.sha256
+          if-no-files-found: error
 
       - name: Archive release files
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -351,6 +347,23 @@ jobs:
           name: mumudesk-windows-x86_64
           path: ./release/*
           if-no-files-found: error
+
+  installer_check:
+    if: github.event_name == 'workflow_dispatch' && !inputs.publish
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: mumudesk-windows-x86_64
+          path: release
+      - name: Verify MSI lifecycle on disposable Windows
+        shell: pwsh
+        run: ./scripts/test-mumudesk-installer.ps1 -ReleaseDir ./release
 
   publish:
     if: needs.release_meta.outputs.prerelease != '' && (github.event_name == 'push' || inputs.publish)
@@ -389,7 +402,7 @@ jobs:
           便携版 $portable
           下载后请按 SHA256SUMS.txt 校验文件。"
           gh release create "$tag" "$msi" "$portable" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "沐木远控 $tag" --notes "$notes" "${flags[@]}"
+            --verify-tag --target "$GITHUB_SHA" --title "沐木远控 $tag" --notes "$notes" "${flags[@]}"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" | jq -e \
             --argjson pre "$PRERELEASE" --arg msi "$msi" --arg portable "$portable" \
             '.prerelease == $pre and .draft == false and ([.assets[].name] | sort) == ([$msi,$portable,"SHA256SUMS.txt"] | sort)'

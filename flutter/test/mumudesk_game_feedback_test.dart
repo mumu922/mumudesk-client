@@ -2,6 +2,20 @@ import 'package:flutter_hbb/desktop/mumudesk/mumudesk_game_feedback.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('chroma capability distinguishes each side and decoded sampling', () {
+    final reply = MuMuGameFeedback.parse(
+        '{"status":"denied","host444":{"VP9":true,"AV1":false},'
+        '"viewer444":{"VP9":false,"AV1":true}}');
+    expect(reply.chromaRestriction('VP9'), contains('主控端'));
+    expect(reply.chromaRestriction('AV1'), contains('被控端'));
+    expect(reply.chromaRestriction('H265'), contains('4:2:0'));
+    expect(reply.chromaRestriction(null), contains('等待'));
+    final ready = MuMuGameFeedback.parse(
+        '{"status":"denied","host444":{"VP9":true},"viewer444":{"VP9":true}}');
+    expect(ready.chromaRestriction('VP9'), isNull);
+    expect(ready.chromaRestriction('AV1'), contains('未报告'));
+  });
+
   test('closed bridge errors do not expose the generic Bad state text', () {
     expect(muMuGameErrorText(StateError('Bad state: No element')),
         contains('正在重连'));

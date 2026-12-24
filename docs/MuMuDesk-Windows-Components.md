@@ -10,4 +10,6 @@
 | USB/IP 接入端 0.9.8.1 | drivers | [usbip-win2](https://github.com/vadimgrn/usbip-win2/tree/v.0.9.8.1) |
 | OpenSSH 10.4p1 Preview 客户端 | OpenSSH | [发行版](https://github.com/PowerShell/Win32-OpenSSH/releases/tag/10.4.0.0p1-Preview) |
 
+随包 ssh.exe 保留微软签名。libcrypto.dll 从 [LibreSSL 4.3.3 源码](https://cdn.openbsd.org/pub/OpenBSD/LibreSSL/libressl-4.3.3.tar.gz) 编译，编译器将源码路径映射到相对目录。此 DLL 不带微软签名，授权见 licenses/LibreSSL.txt。
+
 远程打印适配器和虚拟显示驱动分别位于 drivers/RustDeskPrinterDriver 与 usbmmidd_v2。安装 USB/IP 共享端会安装系统服务，并可能允许局域网通过 TCP 3240 访问共享设备。仅在可信网络中按需启用，使用后解除共享。安装 OpenSSH 客户端不会启用 SSH 服务。

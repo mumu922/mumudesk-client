@@ -1041,6 +1041,7 @@ class FfiModel with ChangeNotifier {
     newDisplay.y = double.tryParse(evt['y']) ?? newDisplay.y;
     newDisplay.width = int.tryParse(evt['width']) ?? newDisplay.width;
     newDisplay.height = int.tryParse(evt['height']) ?? newDisplay.height;
+    newDisplay.refreshHz = int.tryParse(evt['refresh_hz'] ?? '') ?? 0;
     newDisplay.cursorEmbedded = int.tryParse(evt['cursor_embedded']) == 1;
     newDisplay.originalWidth = int.tryParse(
             evt['original_width'] ?? kInvalidResolutionValue.toString()) ??
@@ -1930,6 +1931,7 @@ class FfiModel with ChangeNotifier {
     d.y = evt['y']?.toDouble() ?? d.y;
     d.width = evt['width'] ?? d.width;
     d.height = evt['height'] ?? d.height;
+    d.refreshHz = evt['refresh_hz'] ?? 0;
     d.cursorEmbedded = evt['cursor_embedded'] == 1;
     d.originalWidth = evt['original_width'] ?? kInvalidResolutionValue;
     d.originalHeight = evt['original_height'] ?? kInvalidResolutionValue;
@@ -4900,6 +4902,7 @@ class Display {
   double y = 0;
   int width = 0;
   int height = 0;
+  int refreshHz = 0;
   bool cursorEmbedded = false;
   int originalWidth = kInvalidResolutionValue;
   int originalHeight = kInvalidResolutionValue;
@@ -4921,11 +4924,15 @@ class Display {
       other.runtimeType == runtimeType &&
       _innerEqual(other);
 
+  @override
+  int get hashCode => Object.hash(x, y, width, height, refreshHz, cursorEmbedded);
+
   bool _innerEqual(Display other) =>
       other.x == x &&
       other.y == y &&
       other.width == width &&
       other.height == height &&
+      other.refreshHz == refreshHz &&
       other.cursorEmbedded == cursorEmbedded;
 
   bool get isOriginalResolutionSet =>

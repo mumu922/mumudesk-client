@@ -1,45 +1,49 @@
 # 沐木远控交接
 
-## v1.1.13-rc17 源码候选（2026-12-24）
+## v1.1.13-rc18 · Windows x64 候选（2026-12-25）
 
-本候选基于 `v1.1.13-rc9` 的干净提交继续修复。rc9、rc15 和 rc16 标签均保留不覆盖，本轮因修复产物路径扫描递增为 rc17。尚未生成或发布二进制资产，真机和生产验收仍未完成。
+基线核对使用独立工作树。原始 rc9 标签解引用为 `534337f4b173cccbc847dc39a5be194ddf03098c`，后续修复递增候选号。rc7–rc17 保留原标签，未给它们补造二进制。rc18 预期 PE 数字版本为 `1.1.13.618`，MSI 为 `1.1.13618`。本次只做预发布，不更改稳定版。
 
-### 本轮代码与本机验证
+### 发行记录
 
-- GitHub Actions 路径扫描改用 `-Allowlist`，便携包先复制到只含单个文件的隔离目录再扫描，避免递归扫描整个 release 目录。发布前扫描只允许固定哈希的第三方文件，不对白名单外的自有文件放行。
-- 后端 `ServerHarness.call_raw` 返回真实响应头，静态安全头测试已纳入完整套件。`cd web/backend && python -B -m unittest discover -s tests -v` 结果为 28/28。
-- Web 网关返回 404 时显示“生产 Web 远控网关未配置，无法连接”，不使用 fake gateway 伪造可用状态。Node 会话测试包含该错误路径。
-- Windows 视频代码记录实际 `dmDisplayFrequency`，目标 FPS 按显示器实际刷新率封顶。静态屏 ABR 增加保守恢复日志。Texture/RawImage 缩放默认改为 `FilterQuality.medium`。当前默认虚拟显示实现是 Amyuni，驱动分支会忽略高刷 modes，本候选不宣称 120/144/165/240Hz 支持，实际模式必须以 Windows 回读为准。
-- 打包路径清洗覆盖单文件虚拟显示 DLL 和便携自解压 packer，新增单文件清洗回归测试。视频 QoS 将请求帧率按当前显示刷新率封顶，捕获预算在绝对定拍完成后立即计算，避免 HDR/显示检查消耗本帧预算。
-- rc7、rc8、rc9 标签均已保留且未覆盖。rc9 没有独立二进制资产，本候选不会补造 rc9 包。
-- Web Gateway 路由尚未在后端实现，Web 页面保持明确的“生产 Web 远控网关未配置，无法连接”状态，不使用 fake gateway，也不宣称 Web 可用。
-- 路径扫描现在输出 `SCAN_FILES` 和 `EXIT_CODE`，并继续对分发目录、MSI 管理员提取目录、隔离 portable 三处执行实际扫描。
-- 研究结论保留：CrossDesk 仅作 144Hz/MiniRTC 参考，Airhand 仅作 QUIC/在途字节上限参考，Selkies 仅作 Linux Web 参考，cortendesk/rdweb 仅作 hbbs WebSocket bridge 参考，SudoVDA/MttVDD 仅作虚拟显示驱动参考。它们的代码、驱动和协议未直接复制，当前决定仍是 Web Gateway 未配置、Amyuni 高刷不宣称。
+当前构建提交内暂未生成安装包、便携包和校验清单。构建结果与公开下载由后续交接记录补录。
 
-### 未验证
+### 发布阻塞与回归范围
 
-- 尚未完成 Windows MSI/便携包构建、SHA256SUMS、GitHub Pre-release 和安装生命周期验证。
-- 双机性能、Web 首帧/键鼠/剪贴板、UAC 安全桌面、被控浮条、贡献节点真实流量积分、生产部署、热切换、手柄、文件落盘、权限撤销、无人值守均未真机验证。
-- 系统代理仍只支持配置的 SOCKS/HTTP 代理，未证明读取 Windows 系统代理。
-- 本机 Rust 视频定向测试未能编译到断言阶段，环境缺少 `VCPKG_ROOT`，`magnum-opus`/`scrap` build.rs 直接失败。该结果是构建环境阻断，不代表源码测试通过。
+- 旧流水线被仓库仅允许本地 Action 的设置拦下，随后 Flutter 复合 Action 内部又引用可变标签。改从官方 SDK 归档按 SHA-256 校验，构建所需外部 Action 使用完整提交号。bridge 与 Windows 的原生编译都需要匹配的工具链。独立 Rust 检查补齐同提交 bridge、锁定 vcpkg 和原生依赖。主工作流先走 `publish=false`。
+- rc15 的元数据验证失败于工作树非空。rc16 已通过元数据，首次扫描 122 个文件后发现 5 个路径命中，未继续 MSI 与便携扫描。rc17 的白名单超过限定范围，构建已取消。rc18 将下载和解压移出源码目录，取消无差别 git restore，检查子模块与未跟踪文件。MSI 专用生成器本身使用临时 WiX 文件。WiX 7.0.1 构建使用仓库已有的 `-acceptEula wix7` 参数。
+- 只对指定路径、指定 SHA-256 的两个 USB/IP 原厂安装器保留例外。打印适配器和窗口辅助 DLL 仅对未签名产物等长替换源码前缀。拒绝改写带签名的 PE。原厂 ssh.exe 保持不变，配套 LibreSSL 4.3.3 用已核验源码编译并映射路径，保留许可。核验真实 MSI 管理提取树与便携内嵌 Brotli 全部文件，逐字节对照分发目录。
+- 版本同步覆盖 MUMUDESK_VERSION、Cargo.lock、便携 Cargo.toml、Flutter pubspec 与 Runner.rc、Web 入口和控制台。Web 全目录缓存键测试以版本文件为准。版本、解包、内容和路径任一不符均阻止归档。
 
-### 当前资产
+### 已运行的本地验证
 
-未生成 `MuMuDesk-1.1.13-rc17-windows-x86_64-install.msi`、便携包或 `SHA256SUMS.txt`。README 不把这些未生成文件当作可下载资产。
+| 范围 | 命令及实测 | 限制 |
+|---|---|---|
+| Windows Rust | `cargo test --locked --lib --features flutter,hwcodec,vram -- target_fps_is_capped static_screen_recovery_ frame_pacer_ auto_fps_ high_refresh_queue game_snapshot_ signed_relay_bandwidth_cap mumudesk::relay::directory`，12 项通过，退出 0 | 本地 VS 2022、LLVM 与 vcpkg，使用 rc17 CI bridge，FFI 定义未变。含内存消息测试，无公网性能含义 |
+| 码率预算 | `cargo test --locked -p scrap --features hwcodec,vram --lib bitrate_tests`，3 项通过，退出 0 | 验公式与中转上限，无真实编码器码率 |
+| Flutter | `flutter test --no-pub test/mumudesk_game_feedback_test.dart`，7 项通过，退出 0 | 验状态、能力和错误文案 |
+| Web | `node --test web/remote/test/*.test.mjs`，58 项通过，退出 0 | 浏览器协议描述已从原生描述生成。仓库缺少生产 WSS Gateway，会话和中继授权接口不可用，404 显示网关未配置 |
+| 隔离后端 | `cd web/backend` 后运行 `python -B -m unittest discover -s tests -v`，28 项通过，退出 0 | call_raw 回读真实响应头。积分为 local-isolated，无生产结算 |
+| 发行脚本 | `python -B -m unittest scripts.test_sanitize_flutter_paths scripts.test_verify_no_build_paths scripts.test_mumudesk_version res.msi.test_mumudesk`，16 项通过，退出 0 | 包含空扫描、奇数偏移宽字符、中文账号路径、相邻二进制常量、哈希不符、脏工作树、MSI 属性 |
 
-### 本轮已验证
+### 源码核对与未执行项
 
-- 版本源为 `1.1.13-rc17`，Windows 数字版本为 `1.1.13.616`。MSI 尚未生成，因此 MSI 属性未验证。
-- Python 版本/路径清洗回归 10/10，Web 定向测试 17/17，后端完整测试 28/28。
-- Rust 视频测试未进入断言阶段，因环境缺少 `VCPKG_ROOT` 被 `magnum-opus`/`scrap` build.rs 阻断。
+- 默认使用 Amyuni，无法借另一条 IDD 分支指定高刷。Windows 枚举实际刷新率，0/1 或读取失败时界面显示未报告，采集按 60 上限兜底。显示列表与切屏消息增加可忽略字段 101，旧端缺字段保持未知。游戏页区分全局目标、当前显示模式和解码帧率。刷新率变化使用新上限，捕获预算在显示与 HDR 检查后重算。
+- 画质选择依据双方 VP9/AV1 能力，主控解码不可用与被控未提供能力分别提示。H.264/H.265 仍走 4:2:0 路径，无 HEVC Main 4:4:4 或 SPS/profile 实测。FilterQuality.medium 只涉及采样，GPU 成本、文字边缘和帧率对比未执行。
+- 低、中、高三档静态恢复受预设和已有拥塞保护约束。日志 `scope=fresh_capture` 仅统计新采集帧，编码无输出、分发前丢弃和无变化分别计数。`scope=all_video` 统计包括静止补帧的成功写入与排队耗时，不等于远端收到。解码端另记队列溢出。120 帧队列与 144 FPS 上限是两个独立量，容量下降会通知远端。30 FPS CBR 位于能力探测，实际 HWRAM/VRAM 初始化使用当前目标，HWRAM 热调只更新预算。H.265 初始化有 VRAM → RAM 选择，未验证无 MFT 时的 FFmpeg/D3D11VA 路径。Windows 视频循环未查到逐帧创建 Tokio runtime，CPU 同步入口由 Once 保护。
+- TCP/UDP/IPv6 打洞默认开启，WebRTC 与 KCP 拥塞控制默认关闭。打洞后 2500 ms 启动中继备选。签名目录保留 schema=2，未实现 QUIC Sidecar 或 schema=3 签名结算。NAT、IPv6、强制中继、热切换与两档 WebRTC 的真实 route/relay_server 未采集。没有生产目录和积分联验。本轮未部署生产。
+- 真机未验项目包括双机首帧、输入、文件、语音、手柄、权限、无人值守、UAC 安全桌面、浮条、Web 首帧键鼠剪贴板、贡献节点流量与积分、用户账号和地址簿迁移。更新仅确认使用应用配置的代理，Windows 系统代理未验。安装脚本仅在空白托管机验证，测试配置标记不能替代真实账号。下列历史章节不作为本候选证据。
+- 外部验收应记录同一授权会话的 1080p 拖动、滚动、视频、游戏各 30 秒日志与截图。均值 ≥55 FPS、1% Low ≥48、p99 ≤25 ms、码率 ≥6000 kbps 持续 2 秒。覆盖 60/165 Hz、无显示器、软硬编、直连及中继。以上未执行。
 
-### 仍未通过或未验证
+### 技术参考与决定
 
-- rc15 的 GitHub Actions 已完成主编译、便携打包和 MSI 生成，MSI 属性回读成功，但 release verifier 发现组件下载步骤留下未跟踪压缩包/暂存目录，因脏工作树拒绝发布。rc16 清理了这些暂存物后，三处路径扫描又真实发现固定第三方文件含供应商构建路径。本轮 rc17 为这些已固定来源和哈希的第三方 DLL/MSI 增加明确白名单，保留自有文件 fail-closed。更早的 rc11 bridge 因 Cargo.lock v4 与 Rust 1.75 不兼容，已把 bridge 工具链升到 Rust 1.89；rc13 的 WiX WIX7015 也已用 `-acceptEula wix7` 修复。Windows 干净安装、覆盖升级、配置/地址簿保留、自动重启、失败回滚、卸载和便携替换没有在独立 Windows 环境完成。
-- 双机拖动/滚动/视频/游戏性能指标，生产 Web 首帧键鼠剪贴板、贡献节点真实流量积分、UAC 安全桌面和被控浮条均没有新的真机证据，不能写成通过。
-- 视频动态 FPS 热重配、ABR clamp 详细遥测和失败退避仍未在本轮修改，继续保留未通过状态。
-- 仓库隔离 SQLite 的积分兑换接口返回 `source=local-isolated`，不能替代 Lux 生产积分、贡献和目录回执。生产部署没有在本轮执行。
-- 更新器会使用 MuMuDesk 配置中的 SOCKS/HTTP 代理，当前没有证明它会读取 Windows 系统代理设置。本轮未完成“直连失败、仅系统代理可用”环境的实测，因此不宣称系统代理支持；需要系统代理支持时应继续单独实现和验证。
+| 参考 | 可借鉴机制 | 当前决定 |
+|---|---|---|
+| CrossDesk | 144 Hz 定拍、MiniRTC | 传输与浏览器分层不同，不能据此复用 4:4:4 或 Web 七层实现。保留现有节拍器 |
+| Airhand | QUIC 逐帧流、丢弃旧帧、限制在途字节 | 需双方协议协商和弱网数据，暂不接入 |
+| Selkies | Linux 浏览器串流 | 采集和编码环境与 Windows 不同，仅作参考 |
+| cortendesk / rdweb | hbbs 21118 与 hbbr 21119 WebSocket 桥接 | 票据、鉴权、会话清理和许可需要单独核对，不直接复制，Web 连接仍不可用 |
+| SudoVDA / MttVDD | 虚拟显示器模式和 EDID | WDK、签名、PnP、Secure Boot 和许可待验。沿用 Amyuni，保留原许可，不分发测试证书 |
 
 ## v1.1.13-rc4 Windows 预发布（2026-12-23）
 

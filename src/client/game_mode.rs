@@ -301,6 +301,8 @@ impl LoginConfigHandler {
     }
 
     fn game_snapshot(&self, status: &str, result: Option<&GameResult>) -> String {
+        let host = &self.supported_encoding;
+        let local = self.get_supported_decoding();
         let background = result.and_then(|r| match r.background_visible.enum_value() {
             Ok(BoolOption::Yes) => Some(true),
             Ok(BoolOption::No) => Some(false),
@@ -344,6 +346,13 @@ impl LoginConfigHandler {
             }),
             "grayscaleEncoded": result.is_some_and(|r| r.grayscale_encoded),
             "hdrPreview": result.is_some_and(|r| r.hdr_preview),
+            "host444": host.i444.as_ref().map(|caps| json!({
+                "VP9": caps.vp9, "AV1": host.av1 && caps.av1,
+            })),
+            "viewer444": {
+                "VP9": local.ability_vp9 > 0 && local.i444.vp9,
+                "AV1": local.ability_av1 > 0 && local.i444.av1,
+            },
         })
         .to_string()
     }
@@ -585,6 +594,23 @@ impl<T: crate::ui_session_interface::InvokeUiSession> crate::ui_session_interfac
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_snapshot_distinguishes_unreported_and_unavailable_chroma() {
+        let mut login = LoginConfigHandler::default();
+        let read = |login: &LoginConfigHandler| -> serde_json::Value {
+            serde_json::from_str(&login.game_snapshot("legacy", None)).unwrap()
+        };
+        assert!(read(&login)["host444"].is_null());
+        login.supported_encoding.i444 = Some(base::message_proto::CodecAbility {
+            vp9: true, av1: true, ..Default::default()
+        }).into();
+        login.mark_unsupported.push(scrap::CodecFormat::VP9);
+        let snapshot = read(&login);
+        assert_eq!(snapshot["host444"]["VP9"], true);
+        assert_eq!(snapshot["host444"]["AV1"], false);
+        assert_eq!(snapshot["viewer444"]["VP9"], false);
+    }
 
     #[test]
     fn realtime_preset_uses_a_common_codec_and_restores_auto() {

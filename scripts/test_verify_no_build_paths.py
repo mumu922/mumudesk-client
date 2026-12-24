@@ -25,6 +25,17 @@ class BuildPathScannerTest(unittest.TestCase):
             result = self._run(root)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_empty_and_unaligned_utf16_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self._run(root)
+            self.assertEqual((result.returncode, "SCAN_FILES: 0" in result.stdout), (1, True))
+            (root / "odd.bin").write_bytes(b"x" + "D:/a/project".encode("utf-16le"))
+            result = self._run(root)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("EXIT_CODE: 1", result.stdout)
+            self.assertIn("odd.bin", result.stderr)
+
     def test_allows_clean_payload(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -41,7 +52,6 @@ class BuildPathScannerTest(unittest.TestCase):
             target = root / "third-party" / "vendor.dll"
             target.parent.mkdir()
             target.write_bytes(b"vendor C:/Users/vendor/build/source.c")
-            allowlist = Path(__file__).with_name("build-path-allowlist.json")
             test_allowlist = base / "allowlist.json"
             entry = {
                 "path": "third-party/vendor.dll",

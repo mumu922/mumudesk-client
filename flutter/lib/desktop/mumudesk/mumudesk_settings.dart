@@ -1883,7 +1883,7 @@ class _DisplayTabState extends State<_DisplayTab> {
           Offstage(
               offstage: _imageQuality != kRemoteImageQualityCustom,
               child: _qualityControls),
-          _displayDefault(kOptionI444, '真彩色（4:4:4）', '减少小字和彩色边缘失真，需要兼容的编码器。'),
+          _displayDefault(kOptionI444, '真彩色（4:4:4）', '仅设置偏好。VP9 / AV1 需双方支持，H.264 / H.265 硬编当前仅提供 4:2:0。'),
           _displayDefault(
               kOptionShowQualityMonitor, '显示画质信息', '在远控窗口查看码率、帧率、延迟和编码。'),
           const SizedBox(height: 8),

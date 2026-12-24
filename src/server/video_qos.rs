@@ -1015,42 +1015,19 @@ impl VideoQoS {
             target_ratio
         };
 
-        let mut v = current_ratio;
-
-        // Three bad replies in a row confirm congestion; with a bitrate-targeted
-        // encoder the bitrate is then the only thing that drains the queue, so it
-        // comes down hard.  Increases need every viewer below the threshold.
-        if let Some(factor) = reduction {
-            v = current_ratio * factor;
+        let mut v = if let Some(factor) = reduction {
+            current_ratio * factor
+        } else if !dynamic_screen {
+            // Keep existing headroom but do not probe above the preset on a still screen.
+            (current_ratio * static_screen_recovery_multiplier(max_delay))
+                .min(target_ratio.max(current_ratio))
         } else if max_delay < 50 {
-            v = current_ratio
-                * if dynamic_screen {
-                    1.15
-                } else {
-                    static_screen_recovery_multiplier(max_delay)
-                };
+            current_ratio * 1.15
         } else if max_delay < 100 {
-            v = current_ratio
-                * if dynamic_screen {
-                    1.1
-                } else {
-                    static_screen_recovery_multiplier(max_delay)
-                };
-        } else if dynamic_screen {
-            v = current_ratio * 1.05;
+            current_ratio * 1.10
         } else {
-            // Repeated static frames are not congestion. Recover conservatively
-            // toward the configured quality ceiling while keeping the state visible.
-            v = current_ratio * 1.02;
-            hbb_common::throttled_log!(
-                Duration::from_secs(2),
-                info,
-                "video ABR static_screen_quality_hold delay_ms={} ratio_before={:.3} target={:.3}",
-                max_delay,
-                current_ratio,
-                target_ratio
-            );
-        }
+            current_ratio * 1.05
+        };
 
         // Limit quality increase rate for better stability
         if let Some(ratio_add_step) = ratio_add_step {
@@ -1063,6 +1040,12 @@ impl VideoQoS {
         }
 
         let clamped = v.clamp(min, max);
+        if !dynamic_screen && reduction.is_none() {
+            hbb_common::throttled_log!(
+                Duration::from_secs(2), info,
+                "video ABR static_screen_quality_hold delay_ms={max_delay} ratio_before={current_ratio:.3} target={target_ratio:.3} post_clamp={clamped:.3}"
+            );
+        }
         if v != current_ratio || clamped != current_ratio {
             hbb_common::throttled_log!(
                 Duration::from_secs(2),
@@ -1170,9 +1153,21 @@ mod tests {
 
     #[test]
     fn static_screen_recovery_uses_each_delay_band() {
-        assert_eq!(static_screen_recovery_multiplier(10), 1.15);
-        assert_eq!(static_screen_recovery_multiplier(75), 1.10);
-        assert_eq!(static_screen_recovery_multiplier(150), 1.02);
+        for (delay, factor) in [(10, 1.15), (75, 1.10), (125, 1.02), (150, 1.0)] {
+            let mut qos = VideoQoS::default();
+            qos.new_display("monitor".into());
+            qos.set_support_changing_quality("monitor", true);
+            qos.users.entry(1).or_default().delay.add_delay(delay);
+            let start = BR_BALANCED * 0.75;
+            qos.ratio = start;
+            qos.advance_ms(2100);
+            qos.update_display_data("monitor", 0);
+            assert!((qos.ratio() - start * factor).abs() < 0.001, "delay={delay}");
+            qos.ratio = BR_BALANCED;
+            qos.advance_ms(2100);
+            qos.update_display_data("monitor", 0);
+            assert_eq!(qos.ratio(), BR_BALANCED);
+        }
     }
 
     #[cfg(windows)]

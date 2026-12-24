@@ -4,105 +4,65 @@ import argparse
 import re
 
 
-def _replace_padded(data: bytes, pattern: re.Pattern[bytes], replacement: bytes) -> bytes:
-    def repl(match: re.Match[bytes]) -> bytes:
-        if len(replacement) > len(match.group(0)):
-            return match.group(0)
-        return replacement + b"\0" * (len(match.group(0)) - len(replacement))
-
-    return pattern.sub(repl, data)
-
-
-def _replace_path_prefix(data: bytes, prefix: bytes, replacement: bytes) -> bytes:
-    offset = 0
-    changed = data
-    while True:
-        start = changed.find(prefix, offset)
-        if start < 0:
-            return changed
-        end = start + len(prefix)
-        while end < len(changed) and changed[end] not in b'\0\r\n"\'':
-            end += 1
-        match = changed[start:end]
-        if len(replacement) <= len(match):
-            changed = changed[:start] + replacement + b"\0" * (len(match) - len(replacement)) + changed[end:]
-        offset = start + len(replacement)
-
-
-def _replace_wide_path_prefix(data: bytes, prefix: bytes, replacement: bytes) -> bytes:
-    offset = 0
-    changed = data
-    while True:
-        start = changed.find(prefix, offset)
-        if start < 0:
-            return changed
-        end = start + len(prefix)
-        while end + 1 < len(changed) and changed[end:end + 2] != b"\0\0":
-            end += 2
-        match = changed[start:end]
-        if len(replacement) <= len(match):
-            changed = changed[:start] + replacement + b"\0" * (len(match) - len(replacement)) + changed[end:]
-        offset = start + len(replacement)
+def _mask_prefix(data: bytes, source: str) -> bytes:
+    # Rust &str and AOT strings are length-delimited, not C strings. Never walk
+    # to a NUL or change offsets, string lengths, or the following constant.
+    for encoding in ('utf-8', 'utf-16le'):
+        token = source.encode(encoding)
+        if token not in data:
+            continue
+        unit = '.'.encode(encoding)
+        if len(token) % len(unit):
+            raise ValueError('Misaligned path prefix')
+        replacement = unit * (len(token) // len(unit) - 1) + '/'.encode(encoding)
+        data = data.replace(token, replacement)
+    return data
 
 
 def sanitize(root: Path, prefix: str | None = None, generic: bool = True) -> int:
-    variants: list[tuple[bytes, bytes]] = []
+    if not root.exists():
+        raise FileNotFoundError(root)
+    prefixes = []
     if prefix:
-        normalized = prefix.replace("\\", "/").rstrip("/")
-        variants.extend(
-            [
-                (("file:///" + normalized + "/").encode(), b"file:///MuMuDesk/"),
-                ((normalized + "/").encode(), b"/MuMuDesk/"),
-                ((normalized.replace("/", "\\") + "\\").encode(), b"\\MuMuDesk\\"),
-            ]
-        )
-    prefixes = (
-        (b"file:///C:/Users/", b"file:///MuMuDesk/"),
-        (b"file:///D:/a/", b"file:///MuMuDesk/"),
-        (b"C:/Users/", b"C:/MuMuDesk/"),
-        (b"C:\\Users\\", b"C:\\MuMuDesk\\"),
-        (b"D:/a/", b"C:/MuMuDesk/"),
-        (b"D:\\a\\", b"C:\\MuMuDesk\\"),
-        (b"C:/agent/", b"C:/MuMuDesk/"),
-        (b"C:\\agent\\", b"C:\\MuMuDesk\\"),
-        (b"C:/vcpkg/", b"C:/MuMuDesk/"),
-        (b"C:\\vcpkg\\", b"C:\\MuMuDesk\\"),
-        (b"/home/runner/", b"/MuMuDesk/"),
-        (b"/workspace/", b"/MuMuDesk/"),
-    ) if generic else ()
-    wide_prefixes = (
-        ("file:///C:/Users/", "file:///MuMuDesk/"),
-        ("file:///D:/a/", "file:///MuMuDesk/"),
-        ("C:/Users/", "C:/MuMuDesk/"),
-        ("C:\\Users\\", "C:\\MuMuDesk\\"),
-        ("D:/a/", "C:/MuMuDesk/"),
-        ("D:\\a\\", "C:\\MuMuDesk\\"),
-        ("C:/agent/", "C:/MuMuDesk/"),
-        ("C:\\agent\\", "C:\\MuMuDesk\\"),
-        ("C:/vcpkg/", "C:/MuMuDesk/"),
-        ("C:\\vcpkg\\", "C:\\MuMuDesk\\"),
-        ("/home/runner/", "/MuMuDesk/"),
-        ("/workspace/", "/MuMuDesk/"),
-    )
-    wide_prefixes = [(source.encode("utf-16le"), replacement.encode("utf-16le"))
-                     for source, replacement in wide_prefixes] if generic else []
+        normalized = prefix.replace('\\', '/').rstrip('/') + '/'
+        prefixes.extend(['file:///' + normalized, normalized, normalized.replace('/', '\\')])
+    if generic:
+        prefixes.extend(['/home/runner/', '/workspace/', 'C:/hostedtoolcache/', 'C:\\hostedtoolcache\\'])
+        for directory in ('C:/Users/', 'D:/a/', 'C:/agent/', 'C:/vcpkg/'):
+            prefixes.extend(['file:///' + directory, directory, directory.replace('/', '\\')])
     changed = 0
-    paths = [root] if root.is_file() else root.rglob("*")
-    for path in paths:
+    for path in ([root] if root.is_file() else root.rglob('*')):
         if not path.is_file():
             continue
-        data = path.read_bytes()
-        updated = data
-        for source, replacement in variants:
-            if source not in updated:
-                continue
-            padded = replacement + b"\0" * (len(source) - len(replacement))
-            updated = updated.replace(source, padded)
-        for prefix, replacement in prefixes:
-            updated = _replace_path_prefix(updated, prefix, replacement)
-        for prefix, replacement in wide_prefixes:
-            updated = _replace_wide_path_prefix(updated, prefix, replacement)
+        data = updated = path.read_bytes()
+        if prefix:
+            for source in prefixes[:3]:
+                updated = _mask_prefix(updated, source)
+        if generic:
+            # Match the account name even in unaligned UTF-16LE data.
+            ascii_pattern = rb'(?:file:///)?(?:[A-Z]:[\\/]Users|D:[\\/]a)[\\/][\w.~ \x80-\xff-]+[\\/]'
+            wide_pattern = rb'(?:f\0i\0l\0e\0:\0/\0/\0/\0)?(?:[A-Z]\0:\0[\\/]\0U\0s\0e\0r\0s\0|D\0:\0[\\/]\0a\0)[\\/]\0(?:[\w.~ -]\0|.[\x01-\xff])+[\\/]\0'
+            for pattern, encoding in [(ascii_pattern, 'ascii'), (wide_pattern, 'utf-16le')]:
+                if b':' not in updated:
+                    continue
+                # Work on bytes directly so a non-ASCII account name cannot
+                # change the size of an embedded string or break decoding.
+                slash = '/'.encode(encoding)
+                updated = re.sub(pattern, lambda m: '.'.encode(encoding) *
+                                 (len(m[0]) // len(slash) - 1) + slash, updated, flags=re.I)
+            for source in prefixes[3 if prefix else 0:]:
+                updated = _mask_prefix(updated, source)
         if updated != data:
+            if data[:2] == b'MZ':
+                offset = int.from_bytes(data[60:64], 'little')
+                if data[offset:offset + 4] != b'PE\0\0':
+                    raise ValueError(f'Invalid PE header: {path}')
+                magic = int.from_bytes(data[offset + 24:offset + 26], 'little')
+                certificate = offset + 24 + (112 if magic == 0x20b else 96) + 4 * 8
+                if any(data[certificate:certificate + 8]):
+                    raise ValueError(f'Refusing to modify a signed PE: {path}')
+            if len(data) != len(updated):
+                raise ValueError(f'Size changed: {path}')
             path.write_bytes(updated)
             changed += 1
     return changed

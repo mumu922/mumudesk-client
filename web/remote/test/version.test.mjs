@@ -6,13 +6,18 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-test('remote entry and console links use the rc17 version and expose channel metadata', async () => {
+const version = (await readFile(path.join(root, 'MUMUDESK_VERSION'), 'utf8')).trim();
+const channel = version.includes('-rc') ? 'rc' : version.includes('-beta') ? 'beta' : 'stable';
+
+test('remote entry and console links match the product version and channel', async () => {
   const html = await readFile(path.join(root, 'web/remote/index.html'), 'utf8');
-  assert.match(html, /data-version="1\.1\.13-rc17"/);
-  assert.match(html, /data-channel="rc"/);
-  assert.equal((html.match(/\?v=1\.1\.13-rc17/g) || []).length, 2);
+  assert.ok(html.includes('data-version="' + version + '"'));
+  assert.ok(html.includes('data-channel="' + channel + '"'));
+  for (const asset of ['remote.css', 'src/page.js']) {
+    assert.ok(html.includes('/remote/' + asset + '?v=' + version + '"'));
+  }
   const app = await readFile(path.join(root, 'web/frontend/js/app.js'), 'utf8');
-  assert.match(app, /REMOTE_ASSET_VERSION = '1\.1\.13-rc17'/);
+  assert.ok(app.includes("REMOTE_ASSET_VERSION = '" + version + "'"));
   assert.match(app, /\/remote\/index\.html\?v=\$\{REMOTE_ASSET_VERSION\}/);
   assert.match(app, /\/remote\/remote\.css\?v=\$\{REMOTE_ASSET_VERSION\}/);
   assert.match(app, /\/remote\/src\/page\.js\?v=\$\{REMOTE_ASSET_VERSION\}/);
@@ -33,7 +38,8 @@ test('no web remote link retains a stale cache key', async () => {
   await visit(path.join(root, 'web'));
   for (const file of files) {
     const source = await readFile(file, 'utf8');
-    assert.doesNotMatch(source, /\/remote\/[^\s"']*\?v=1\.1\.11/, path.relative(root, file));
-    assert.doesNotMatch(source, /(?:remote\.css|src\/page\.js)\?v=1\.1\.13-rc(?:[1-9]|1[0-5])(?:\D|$)/, path.relative(root, file));
+    for (const match of source.matchAll(/(?:\/remote\/|remote\.css|src\/page\.js)[^\s"'?]*\?v=([0-9][\w.-]*)/g)) {
+      assert.equal(match[1], version, path.relative(root, file));
+    }
   }
 });

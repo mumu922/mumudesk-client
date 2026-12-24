@@ -45,6 +45,7 @@ message DisplayInfo {
   bool cursor_embedded = 7;
   Resolution original_resolution = 8;
   double scale = 9;
+  uint32 refresh_hz = 101; // Zero for legacy peers and unreported modes.
 }
 
 message PortForward {
@@ -730,6 +731,7 @@ message SwitchDisplay {
   SupportedResolutions resolutions = 7;
   // Do not care about the origin point for now.
   Resolution original_resolution = 8;
+  uint32 refresh_hz = 101;
 }
 
 message CaptureDisplays {

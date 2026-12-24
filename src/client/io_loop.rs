@@ -1873,6 +1873,10 @@ impl<T: InvokeUiSession> Remote<T> {
     ) {
         self.video_threads.iter_mut().for_each(|(k, v)| {
             let real_fps = real_fps_map.get(k).cloned().unwrap_or_default();
+            let dropped = std::mem::take(&mut v.fps_control.queue_dropped);
+            if dropped > 0 || real_fps > 0 {
+                log::info!("video receive display={k} direct={direct} decoded_fps={real_fps} queue_frames={} dropped_overflow={dropped}", v.video_queue.read().unwrap().len());
+            }
             if real_fps == 0 {
                 v.fps_control.inactive_counter += 1;
             } else {
@@ -1919,7 +1923,7 @@ impl<T: InvokeUiSession> Remote<T> {
             return;
         }
         let previous = last_auto_fps.unwrap_or(custom_fps);
-        let should_decrease = max_queue_len > 1 && auto_fps < previous;
+        let should_decrease = auto_fps < previous && (max_queue_len > 1 || min_decode_fps < previous);
         let should_increase = drained && auto_fps > previous;
         if !lock_fps && (last_auto_fps.is_none() || should_decrease || should_increase) {
             let mut misc = Misc::new();
@@ -2042,6 +2046,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     } else {
                         let video_queue = thread.video_queue.read().unwrap();
                         if video_queue.force_push(vf).is_some() {
+                            thread.fps_control.queue_dropped += 1;
                             drop(video_queue);
                             self.handler.refresh_video(display as _);
                         } else {
@@ -3727,6 +3732,7 @@ struct FpsControl {
     refresh_times: usize,
     last_refresh_instant: Option<Instant>,
     idle_counter: usize,
+    queue_dropped: u64,
     inactive_counter: usize,
 }
 
@@ -3915,6 +3921,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn high_refresh_queue_caps_at_decoder_and_drains_backlog() {
+        let mut control = FpsControl::default();
+        for (capacity, request) in [(120, 144), (144, 144), (144, 120)] {
+            let limit = capacity.min(request);
+            for _ in 0..120 {
+                assert_eq!(control.decode_limit(capacity, 0, request), limit);
+                assert_eq!(control.decode_limit(capacity, 1, request), limit);
+                assert!(control.decode_limit(capacity, 40, request) < limit);
+                assert_eq!(control.decode_limit(capacity, 120, request), limit / 2);
+            }
+        }
+    }
+
     #[tokio::test]
     async fn auto_fps_uses_full_capacity_then_drains_and_recovers_on_both_routes() {
         let (mut remote, mut peer, mut far) = remote_and_peer().await;
@@ -3944,6 +3964,13 @@ mod tests {
                 let msg = Message::parse_from_bytes(&bytes).unwrap();
                 assert_eq!(msg.misc().option().custom_fps, expected);
             }
+            // The decoder's capacity can fall before the queue starts to grow.
+            *remote.video_threads[&0].decode_fps.write().unwrap() = Some(22);
+            remote.fps_control(direct, HashMap::from([(0, 22)]), &mut peer).await;
+            let bytes = timeout(1000, far.next()).await.unwrap().unwrap().unwrap();
+            let msg = Message::parse_from_bytes(&bytes).unwrap();
+            assert_eq!(msg.misc().option().custom_fps, 22);
+            *remote.video_threads[&0].decode_fps.write().unwrap() = Some(30);
         }
     }
 

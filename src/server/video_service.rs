@@ -324,7 +324,11 @@ struct FramePacer {
 }
 
 fn target_fps_for_refresh(requested: i32, refresh_hz: u32) -> i32 {
-    requested.max(1).min(refresh_hz.max(1) as i32)
+    let cap = match refresh_hz {
+        0 | 1 => 60,
+        hz => hz.min(144) as i32,
+    };
+    requested.max(1).min(cap)
 }
 
 fn target_fps_for_cap(requested: i32, max_fps: i32) -> i32 {
@@ -622,6 +626,7 @@ pub(super) struct CapturerInfo {
     pub current: usize,
     pub privacy_mode_id: i32,
     pub _capturer_privacy_mode_id: i32,
+    #[cfg(windows)]
     pub refresh_hz: u32,
     pub capturer: Box<dyn TraitCapturer>,
 }
@@ -724,8 +729,6 @@ fn get_capturer_monitor(
     )?;
     #[cfg(windows)]
     let refresh_hz = crate::platform::current_refresh_rate(&name);
-    #[cfg(not(windows))]
-    let refresh_hz = 60;
     Ok(CapturerInfo {
         origin,
         width,
@@ -734,6 +737,7 @@ fn get_capturer_monitor(
         current,
         privacy_mode_id,
         _capturer_privacy_mode_id: capturer_privacy_mode_id,
+        #[cfg(windows)]
         refresh_hz,
         capturer,
     })
@@ -776,7 +780,8 @@ fn get_capturer_camera(current: usize) -> ResultType<CapturerInfo> {
         current,
         privacy_mode_id,
         _capturer_privacy_mode_id: privacy_mode_id,
-        refresh_hz: 60,
+        #[cfg(windows)]
+        refresh_hz: 0,
         capturer,
     });
 }
@@ -868,14 +873,16 @@ fn run(vs: VideoService) -> ResultType<()> {
         None
     };
     let requested_fps = video_qos.fps() as i32;
+    #[cfg(windows)]
     let target_fps = if vs.source.is_monitor() {
-        target_fps_for_refresh(requested_fps, c.refresh_hz)
+        let target = target_fps_for_refresh(requested_fps, c.refresh_hz);
+        log::info!("video display refresh display={display_idx} reported_hz={} requested_fps={requested_fps} target_fps={target}", c.refresh_hz);
+        target
     } else {
         requested_fps
     };
-    if vs.source.is_monitor() {
-        log::info!("video display refresh actual_hz={} requested_fps={} target_fps={}", c.refresh_hz, requested_fps, target_fps);
-    }
+    #[cfg(not(windows))]
+    let target_fps = requested_fps;
     drop(video_qos);
     // Keep the original luminance plane and discard chroma before encoding.
     // As for screenshots, use RAM input while this display needs CPU pixels.
@@ -1027,6 +1034,13 @@ fn run(vs: VideoService) -> ResultType<()> {
         }
         #[cfg(windows)]
         check_uac_switch(c.privacy_mode_id, c._capturer_privacy_mode_id)?;
+        let max_fps = super::video_qos::MAX_FPS as i32;
+        #[cfg(windows)]
+        let max_fps = if vs.source.is_monitor() {
+            target_fps_for_refresh(max_fps, c.refresh_hz)
+        } else {
+            max_fps
+        };
         let (target_fps, spf) = check_qos(
             &VIDEO_QOS,
             &mut encoder,
@@ -1035,11 +1049,7 @@ fn run(vs: VideoService) -> ResultType<()> {
             &mut send_counter,
             &mut second_instant,
             &sp.name(),
-            if vs.source.is_monitor() {
-                c.refresh_hz as i32
-            } else {
-                144
-            },
+            max_fps,
         )?;
         // On macOS, a refresh here would destroy a hardware encoder that has been fed a frame but
         // not yet produced its first packet, restarting the warm-up forever. Defer until it has;
@@ -1098,16 +1108,19 @@ fn run(vs: VideoService) -> ResultType<()> {
         // consumes the slot instead of being followed by another full-period
         // sleep.
         frame_pacer.wait(spf);
-        // Capture must receive the budget from the same absolute deadline as
-        // soon as pacing completes. Display-change and HDR bookkeeping below
-        // is intentionally outside the capture budget.
-        let capture_budget = frame_pacer.capture_budget();
         let now = time::Instant::now();
         if vs.source.is_monitor() && last_check_displays.elapsed().as_millis() > 1000 {
             last_check_displays = now;
             // This check may be redundant, but it is better to be safe.
             // The previous check in `sp.is_option_true(OPTION_REFRESH)` block may be enough.
             try_broadcast_display_changed(&sp, display_idx, &c, false)?;
+            #[cfg(windows)]
+            if let Some(mode) = display_service::get_display_info(display_idx) {
+                if c.refresh_hz != mode.refresh_hz {
+                    c.refresh_hz = mode.refresh_hz;
+                    log::info!("video display mode change display={display_idx} reported_hz={}", c.refresh_hz);
+                }
+            }
         }
 
         frame_controller.reset();
@@ -1135,7 +1148,7 @@ fn run(vs: VideoService) -> ResultType<()> {
         }
         let pipeline_started = Instant::now();
         capture_calls += 1;
-        let captured = c.frame(capture_budget);
+        let captured = c.frame(frame_pacer.capture_budget());
         capture_ms += pipeline_started.elapsed().as_secs_f64() * 1000.0;
         let res = match captured {
             Ok(frame) => {
@@ -1350,8 +1363,8 @@ fn run(vs: VideoService) -> ResultType<()> {
                         if let Some(id) = gray_owner.filter(|id| send_conn_ids.contains(id)) {
                             VIDEO_QOS.lock().unwrap().confirm_grayscale(id, display_idx);
                         }
+                        // Flushing a delayed encoder is not new motion.
                         frame_controller.set_send(now, send_conn_ids);
-                        send_counter += 1;
                     }
                 }
                 static_refresh.try_encode(
@@ -1449,11 +1462,14 @@ fn run(vs: VideoService) -> ResultType<()> {
                 _ => "timestamps",
             };
             log::info!(
-                "video pipeline stages display={display_idx} target_fps={target_fps} rate_mode={rate_mode} configured_kbps={} capture_calls={} capture_ok={} capture_would_block={} encode_ok={} encode_bytes={} send_frames={} send_connections={} capture_rate_fps={:.1} encode_rate_fps={:.1} dispatch_rate_fps={:.1} encoded_kbps={:.1} capture_ms_avg={:.3} encode_ms_avg={:.3} dispatch_ms_avg={:.3} fetch_wait_ms_avg={:.3} codec={:?} backend={}",
+                "video pipeline stages display={display_idx} scope=fresh_capture target_fps={target_fps} rate_mode={rate_mode} configured_kbps={} capture_calls={} capture_ok={} capture_would_block={} capture_invalid={} encode_no_output={} dropped_before_dispatch={} encode_ok={} encode_bytes={} send_frames={} send_connections={} capture_rate_fps={:.1} encode_rate_fps={:.1} dispatch_rate_fps={:.1} encoded_kbps={:.1} capture_ms_avg={:.3} encode_ms_avg={:.3} dispatch_ms_avg={:.3} fetch_wait_ms_avg={:.3} codec={:?} backend={}",
                 encoder.bitrate(),
                 capture_calls,
                 capture_ok,
                 capture_would_block,
+                capture_calls.saturating_sub(capture_ok + capture_would_block),
+                capture_ok.saturating_sub(encode_ok),
+                encode_ok.saturating_sub(send_frames),
                 encode_ok,
                 encode_bytes,
                 send_frames,
@@ -1980,6 +1996,7 @@ pub fn make_display_changed_msg(
         y: display.y,
         width: display.width,
         height: display.height,
+        refresh_hz: display.refresh_hz,
         cursor_embedded: match source {
             VideoSource::Monitor => display_service::capture_cursor_embedded(),
             VideoSource::Camera => false,
@@ -2223,7 +2240,10 @@ mod tests {
     #[test]
     fn target_fps_is_capped_by_actual_refresh_modes() {
         for (requested, refresh, expected) in [
+            (144, 0, 60),
+            (144, 1, 60),
             (144, 60, 60),
+            (240, 165, 144),
             (144, 90, 90),
             (144, 120, 120),
             (144, 144, 144),

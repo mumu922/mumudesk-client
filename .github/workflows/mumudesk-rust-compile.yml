@@ -3,6 +3,7 @@ name: MuMuDesk Rust compile
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md']
   workflow_dispatch:
 
 permissions:
@@ -13,9 +14,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      default-bridge-only: true
   windows-rust:
+    needs: bridge
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,10 +43,26 @@ jobs:
         shell: pwsh
         run: cargo metadata --locked --no-deps --format-version 1 | Out-Null
 
-      - name: Compile MuMuDesk library
+      - name: Restore native bridge for this commit
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bridge-artifact
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+          doNotCache: true
+      - uses: ./.github/actions/vcpkg-cache-restore
+        id: native
+        with:
+          name: mumudesk-windows-x64
+      - name: Build Windows libraries
+        shell: bash
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.native.outputs.binary-sources }}
+        run: '"$VCPKG_ROOT/vcpkg" install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"'
+      - name: Compile library and run focused tests
         shell: pwsh
-        run: cargo check --locked --lib --features flutter,hwcodec,vram
-
-      - name: Run signed directory tests
-        shell: pwsh
-        run: cargo test --locked --lib mumudesk::relay::directory --features flutter,hwcodec,vram
+        run: |
+          $env:LIBCLANG_PATH = "$env:ProgramFiles/LLVM/bin"
+          cargo test --locked --lib --features flutter,hwcodec,vram -- mumudesk::relay::directory target_fps_is_capped static_screen_recovery_ frame_pacer_ auto_fps_ high_refresh_queue game_snapshot_ signed_relay_bandwidth_cap

@@ -861,6 +861,7 @@ impl Connection<'_> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         std::thread::spawn(move || Self::handle_input(_rx_input, tx_cloned));
         let mut second_timer = crate::rustdesk_interval(time::interval(Duration::from_secs(1)));
+        let (mut sent_video, mut queue_us, mut write_us) = (0u64, 0u128, 0u128);
 
         #[cfg(feature = "unix-file-copy-paste")]
         let rx_clip_holder;
@@ -1275,14 +1276,24 @@ impl Connection<'_> {
                     }
                 }
                 Some((instant, value)) = rx_video.recv() => {
+                    let queued = instant.elapsed();
                     if !conn.video_ack_required {
                         if let Some(message::Union::VideoFrame(vf)) = &value.union {
                             video_service::notify_video_frame_fetched(vf.display as usize, id, Some(instant.into()));
                         }
                     }
+                    let writing = Instant::now();
                     if let Err(err) = conn.stream.send(&value as &Message).await {
+                        if value.has_video_frame() {
+                            log::warn!("video transport conn={id} send_failed=1 reason={err}");
+                        }
                         conn.on_close(&err.to_string(), false).await;
                         break;
+                    }
+                    if value.has_video_frame() {
+                        sent_video += 1;
+                        queue_us += queued.as_micros();
+                        write_us += writing.elapsed().as_micros();
                     }
                     #[cfg(windows)]
                     if let Some(misc::Union::HdrFrame(frame)) = &value.misc().union {
@@ -1423,6 +1434,11 @@ impl Connection<'_> {
                     }
                 }
                 _ = second_timer.tick() => {
+                    if sent_video > 0 {
+                        log::info!("video transport conn={id} scope=all_video sent_frames={sent_video} queue_us_avg={} write_us_avg={} pending={}",
+                            queue_us / sent_video as u128, write_us / sent_video as u128, rx_video.len());
+                        (sent_video, queue_us, write_us) = (0, 0, 0);
+                    }
                     #[cfg(all(windows, feature = "flutter"))]
                     if !conn.printer_data.is_empty() {
                         if Self::permission(keys::OPTION_ENABLE_REMOTE_PRINTER, &conn.control_permissions) {
