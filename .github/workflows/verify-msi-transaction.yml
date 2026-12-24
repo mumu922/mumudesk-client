@@ -29,16 +29,17 @@ jobs:
         run: |
           if ((Get-FileHash release/*.msi).Hash -ne '507f6bdd383b41f408a007082a29ae63b89ef6464a8e9f0c9030a3f98d886e40') { throw 'wrong seed' }
           $wixdir = Join-Path $env:RUNNER_TEMP 'wix7'
-          Invoke-WebRequest 'https://github.com/wixtoolset/wix/releases/download/v7.0.1/wix-cli-x64.msi' -OutFile wix.msi
-          if ((Get-FileHash wix.msi).Hash -ne '93673c89ab33b1fd3f07ad5e609b7cae694bd716b2914259b61a41c02303b64c') { throw 'WiX checksum mismatch' }
+          Invoke-WebRequest 'https://github.com/wixtoolset/wix/releases/download/v7.0.1/wix-cli-x64.msi' -OutFile wix-cli-x64.msi
+          if ((Get-FileHash wix-cli-x64.msi).Hash -ne '93673c89ab33b1fd3f07ad5e609b7cae694bd716b2914259b61a41c02303b64c') { throw 'WiX checksum mismatch' }
           $zip = (Get-Item release/*.msi).FullName
-          foreach ($item in @(@((Resolve-Path wix.msi).Path,$wixdir),@($zip,"$env:RUNNER_TEMP/extracted"))) {
+          foreach ($item in @(@((Resolve-Path wix-cli-x64.msi).Path,$wixdir),@($zip,"$env:RUNNER_TEMP	est-expanded"))) {
             $p = Start-Process msiexec.exe -WindowStyle Hidden -Wait -PassThru -ArgumentList ('/a "'+$item[0]+'" /qn TARGETDIR="'+$item[1]+'"')
+            Write-Output "extract=$($item[0]) destination=$($item[1]) status=$($p.ExitCode)"
             if ($p.ExitCode) { throw 'extract failed' }
           }
           $wix = (Get-ChildItem $wixdir -Filter wix.exe -Recurse | Select-Object -First 1).FullName
           $util = (Get-ChildItem $wixdir -Filter WixToolset.Util.wixext.dll -Recurse | Select-Object -First 1).FullName
-          $inputDir = "$env:RUNNER_TEMP/extracted/PFiles64/MuMuDesk"
+          $inputDir = "$env:RUNNER_TEMP	est-expanded/PFiles64/MuMuDesk"
           $testMsi = "$env:RUNNER_TEMP/lab-only.msi"
           python -B ./res/msi/preprocess.py --arp -d $inputDir --version 1.1.13 --app-name MuMuDesk --manufacturer MuMuDesk --product-version 1.1.13-rc18 --output $testMsi --wix $wix --util-extension $util
           if ($LASTEXITCODE) { throw 'Lab MSI build failed' }
