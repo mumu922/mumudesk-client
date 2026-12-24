@@ -10,7 +10,7 @@ $unpacked = Join-Path $env:LOCALAPPDATA 'mumudesk\MuMuDesk.exe'
 $config = Join-Path $env:APPDATA 'MuMuDesk\config'
 if ((Test-Path $root) -or (Test-Path $config) -or (Test-Path $unpacked) -or (Get-Service MuMuDesk -ErrorAction SilentlyContinue)) { throw 'MuMuDesk already present' }
 $version = (Get-Content MUMUDESK_VERSION -Raw).Trim()
-$msi = "$env:RUNNER_TEMP/lab-only.msi"
+$msi = (Join-Path $env:RUNNER_TEMP 'lab-only.msi')
 $portable = (Resolve-Path "$ReleaseDir/MuMuDesk-$version-windows-x86_64-portable.exe").Path
 $work = (New-Item -ItemType Directory "$env:RUNNER_TEMP/installer-check").FullName
 foreach ($path in $app,$unpacked,$portable) {
