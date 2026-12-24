@@ -13,6 +13,10 @@
     "path": "MuMuDesk-1.1.13-rc6-windows-x86_64-install.msi",
     "sha256": "3d0d811ae8ecab69bd123e83c166ef686897d6456c0911cb8daf8bd1b5f1aadc",
     "reason": "Nested vendor usbipd installer retains its own build-agent path; fixed vendor hash is verified for this release."
+  },
+  {
+    "path": "MuMuDesk-1.1.13-rc6-windows-x86_64-portable.exe",
+    "sha256": "5f62f0ba629a214bab538c599849883de320c57c69018f1677f62a7854a49102",
+    "reason": "Portable launcher embeds the same verified vendor payload; fixed release hash is scanned as an aggregate."
   }
 ]
-
