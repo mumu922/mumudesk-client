@@ -10,7 +10,7 @@ $unpacked = Join-Path $env:LOCALAPPDATA 'mumudesk\MuMuDesk.exe'
 $config = Join-Path $env:APPDATA 'MuMuDesk\config'
 if ((Test-Path $root) -or (Test-Path $config) -or (Test-Path $unpacked) -or (Get-Service MuMuDesk -ErrorAction SilentlyContinue)) { throw 'MuMuDesk already present' }
 $version = (Get-Content MUMUDESK_VERSION -Raw).Trim()
-$msi = (Resolve-Path "$ReleaseDir/MuMuDesk-$version-windows-x86_64-install.msi").Path
+$msi = "$env:RUNNER_TEMP/lab-only.msi"
 $portable = (Resolve-Path "$ReleaseDir/MuMuDesk-$version-windows-x86_64-portable.exe").Path
 $work = (New-Item -ItemType Directory "$env:RUNNER_TEMP/installer-check").FullName
 foreach ($path in $app,$unpacked,$portable) {
@@ -87,6 +87,7 @@ if ($begin) { throw "Transaction begin failed $begin" }
 try {
     $rc = [MuMuMsiTransaction]::MsiInstallProduct($msi,'REBOOT=ReallySuppress')
     Show-MuMuState During
+    Write-Output "ssh hash=$((Get-FileHash $root/OpenSSH/libcrypto.dll).Hash)"
     $during = (Get-Item $app).VersionInfo.ProductVersion
     Write-Output "transaction install=$rc observed=$during"
 } finally {
@@ -99,5 +100,5 @@ Show-MuMuState After
 Start-Sleep -Seconds 5
 Show-MuMuState Later
 Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Service Control Manager';StartTime=$beginTest} -ErrorAction SilentlyContinue | Where-Object Message -Match 'MuMuDesk' | Select-Object -First 16 Id,Message | Format-List
-Get-Content "$work/transaction.log" | Select-String -Pattern 'Service(Control|Install|Uninstall)\(|RemoveExistingProducts|Rollback:|Error 19[0-9]{2}|Executing op: FileCopy.*MuMuDesk.exe|reboot required|in use|[.]rbf.*MuMuDesk.exe' | ForEach-Object { $_.Line.Substring(0,[Math]::Min($_.Line.Length,300)) } | Select-Object -Last 40
-if((Get-Service MuMuDesk).Status -ne 'Running') { Start-Service MuMuDesk; Show-MuMuState ManualRestart }
+Get-Content "$work/transaction.log" | Select-String -Pattern 'RestoreMuMuDeskService|Service(Control|Install|Uninstall)\(|RemoveExistingProducts|Rollback:|Error 19[0-9]{2}|Executing op: FileCopy.*MuMuDesk.exe|reboot required|in use|[.]rbf.*MuMuDesk.exe' | ForEach-Object { $_.Line.Substring(0,[Math]::Min($_.Line.Length,300)) } | Select-Object -Last 40
+Test-MuMuInstall '1.1.13-rc4'

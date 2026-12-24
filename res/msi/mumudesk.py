@@ -99,7 +99,7 @@ def make_wxs(product_version, files):
     ET.SubElement(package, "Property", Id="MUMUDESK_PRODUCT_VERSION", Value=product_version)
     ET.SubElement(package, "Media", Id="1", Cabinet="cab1.cab", EmbedCab="yes")
     # Uninstall the previous release inside the transaction so a failed upgrade can restore it.
-    ET.SubElement(package, "MajorUpgrade", Schedule="afterInstallInitialize",
+    ET.SubElement(package, "MajorUpgrade", Schedule="afterInstallExecute" if os.environ.get("LAB_MODE")=="late" else "afterInstallInitialize",
                   DowngradeErrorMessage="A newer MuMuDesk version is already installed.")
     ET.SubElement(package, "util:CloseApplication", Id="CloseMuMuDesk", Target=EXE,
                   CloseMessage="yes", EndSessionMessage="yes", RebootPrompt="no")
@@ -135,6 +135,13 @@ def make_wxs(product_version, files):
     ET.SubElement(package, "CustomAction", Id="LaunchMuMuDesk", FileRef="F_MuMuDesk_exe",
                   ExeCommand="", Return="asyncNoWait")
     sequence = ET.SubElement(package, "InstallExecuteSequence")
+    # The transaction runs rollback actions in reverse. Order the service
+    # restart immediately after removing the new product, before restoring old files.
+    ET.SubElement(package, "CustomAction", Id="RestoreMuMuDeskService", Directory="System64Folder",
+                  ExeCommand='"[System64Folder]sc.exe" start MuMuDesk', Execute="rollback",
+                  Impersonate="no", Return="ignore")
+    ET.SubElement(sequence, "Custom", Action="RestoreMuMuDeskService",
+                  After="InstallInitialize" if os.environ.get("LAB_MODE")=="late" else "RemoveExistingProducts", Condition="WIX_UPGRADE_DETECTED AND NOT Installed")
     ET.SubElement(sequence, "Custom", Action="LaunchMuMuDesk", After="InstallFinalize", Condition="NOT REMOVE")
     return ET.ElementTree(root)
 
