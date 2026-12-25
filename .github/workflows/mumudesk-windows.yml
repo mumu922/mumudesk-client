@@ -14,6 +14,14 @@ on:
         description: 'Product version (X.Y.Z, X.Y.Z-rcN or X.Y.Z-betaN)'
         required: false
         type: string
+      installer_check_mode:
+        description: 'Installer validation scope'
+        required: true
+        type: choice
+        options:
+          - full
+          - rc22-only
+        default: full
 
 permissions:
   contents: read
@@ -365,6 +373,8 @@ jobs:
         shell: pwsh
         run: |
           $env:CI_INSTALLER_CHECK = 'true'
+          $env:CI_INSTALLER_CHECK_MODE = '${{ inputs.installer_check_mode }}'
+          if (!$env:CI_INSTALLER_CHECK_MODE) { $env:CI_INSTALLER_CHECK_MODE = 'full' }
           ./scripts/test-mumudesk-installer.ps1 -ReleaseDir ./release
 
   publish:

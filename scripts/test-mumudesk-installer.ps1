@@ -64,6 +64,31 @@ Invoke-MuMuMsi clean $msi
 Test-MuMuInstall $version
 Invoke-MuMuMsi remove-clean $msi '/x'
 Test-MuMuRemoved
+if ($env:CI_INSTALLER_CHECK_MODE -eq 'rc22-only') {
+    $launcher = Start-Process -WindowStyle Hidden -FilePath $portable -PassThru
+    $deadline = (Get-Date).AddSeconds(60)
+    $unpackedFull = [IO.Path]::GetFullPath($unpacked).TrimEnd([IO.Path]::DirectorySeparatorChar)
+    $child = $null
+    do {
+        Start-Sleep -Seconds 1
+        foreach ($candidate in (Get-CimInstance Win32_Process -Filter "Name='MuMuDesk.exe'" -ErrorAction SilentlyContinue)) {
+            if (!$candidate.ExecutablePath) { continue }
+            $candidateFull = [IO.Path]::GetFullPath($candidate.ExecutablePath).TrimEnd([IO.Path]::DirectorySeparatorChar)
+            if ([StringComparer]::OrdinalIgnoreCase.Equals($candidateFull, $unpackedFull)) { $child = $candidate; break }
+        }
+    } until ($child -or (Get-Date) -ge $deadline)
+    if (!$child) { throw 'Portable child process not observed at normalized unpacked path' }
+    $portableVersion = (Get-Item -LiteralPath $unpackedFull).VersionInfo.ProductVersion
+    Write-Output "portable process observed, path=$unpackedFull product=$portableVersion pid=$($child.ProcessId)"
+    if ($portableVersion -ne $version) { throw "Portable version mismatch: $portableVersion" }
+    Stop-Process -Id ([int]$child.ProcessId) -Force
+    $remaining = @(Get-CimInstance Win32_Process -Filter "Name='MuMuDesk.exe'" -ErrorAction SilentlyContinue | Where-Object {
+        $_.ExecutablePath -and [StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetFullPath($_.ExecutablePath).TrimEnd([IO.Path]::DirectorySeparatorChar), $unpackedFull)
+    })
+    if ($remaining.Count) { throw "Portable process remains after close: $($remaining.ProcessId -join ',')" }
+    Write-Output "rc22-only passed: clean MSI install/uninstall and portable launch/version/close; no seed, upgrade or rollback tests run"
+    exit 0
+}
 $rc2 = Get-MuMuSeed '1.1.13-rc2' '0e019ac9f163eb4de55ae20d44294f30a07c2a20b1c07a57a035131c252edb4a'
 $rc4 = Get-MuMuSeed '1.1.13-rc4' '07f9107d9987da12ec6180c63412349e8f140c56f264e30608c583c345d4e969'
 Invoke-MuMuMsi seed $rc2
