@@ -1812,7 +1812,7 @@ select.input {
 
 .invite-form {
   display: grid;
-  grid-template-columns: minmax(140px, 1.4fr) 120px minmax(140px, 1fr) auto;
+  grid-template-columns: minmax(160px, 1.6fr) 110px 110px minmax(160px, 1.2fr);
   gap: 10px;
   align-items: end;
   margin-bottom: 14px;
@@ -1820,6 +1820,73 @@ select.input {
 
 .invite-form .field {
   margin-bottom: 0;
+}
+
+.invite-form > .btn {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+
+.invite-personal-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+}
+
+.invite-assign-hint {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 901px) {
+  .admin-pane .data-table.invite-table {
+    table-layout: fixed;
+  }
+
+  .admin-pane .data-table.invite-table th,
+  .admin-pane .data-table.invite-table td {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .admin-pane .data-table.invite-table th:nth-child(1),
+  .admin-pane .data-table.invite-table td:nth-child(1) { width: 21%; }
+  .admin-pane .data-table.invite-table th:nth-child(2),
+  .admin-pane .data-table.invite-table td:nth-child(2) { width: 13%; }
+  .admin-pane .data-table.invite-table th:nth-child(3),
+  .admin-pane .data-table.invite-table td:nth-child(3) { width: 10%; }
+  .admin-pane .data-table.invite-table th:nth-child(4),
+  .admin-pane .data-table.invite-table td:nth-child(4) { width: 12%; }
+  .admin-pane .data-table.invite-table th:nth-child(5),
+  .admin-pane .data-table.invite-table td:nth-child(5) { width: 15%; }
+  .admin-pane .data-table.invite-table th:nth-child(6),
+  .admin-pane .data-table.invite-table td:nth-child(6) { width: 9%; }
+  .admin-pane .data-table.invite-table th:nth-child(7),
+  .admin-pane .data-table.invite-table td:nth-child(7) { width: 20%; }
+
+  .admin-pane .data-table.invite-table td:nth-child(1),
+  .admin-pane .data-table.invite-table td:nth-child(3),
+  .admin-pane .data-table.invite-table td:nth-child(6),
+  .admin-pane .data-table.invite-table td:nth-child(7) {
+    white-space: nowrap;
+  }
+
+  .admin-pane .data-table.invite-table td:last-child .row-actions {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+  }
 }
 
 .table-empty {

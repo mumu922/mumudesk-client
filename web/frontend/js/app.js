@@ -2743,13 +2743,16 @@ async function renderAdmin(root) {
     } else {
       tbody.replaceChildren(...codes.map(inviteAdminRow));
     }
-    const table = h('table', { class: 'data-table' },
+    const table = h('table', { class: 'data-table invite-table' },
       h('thead', {}, h('tr', {}, ['邀请码', '归属用户', '使用情况', '备注', '创建时间', '状态', '操作'].map((t) => h('th', {}, t)))),
       tbody,
     );
     pane.replaceChildren(
       h('div', { class: 'card card-pad', style: { marginBottom: '14px' } }, createForm),
-      h('div', { class: 'toolbar' }, assignBtn, h('span', { class: 'cell-sub' }, '重置个人码会先停用该用户当前未停用的邀请码。')),
+      h('div', { class: 'invite-personal-bar' },
+        assignBtn,
+        h('span', { class: 'invite-assign-hint' }, '先在「归属用户」中选择用户；重置会先停用该用户当前未停用的邀请码。'),
+      ),
       h('div', { class: 'table-card' }, h('div', { class: 'table-wrap' }, table)),
     );
 
