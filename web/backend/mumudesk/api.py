@@ -507,20 +507,10 @@ class Api:
             )
 
     def _web_device(self, conn, user, device_id: str) -> Dict[str, Any]:
-        """Resolve an online device through the account and trusted directory."""
+        """Resolve an online device through the trusted directory and heartbeat."""
         device_id = str(device_id or "").strip()
         if not device_id or len(device_id) > 128:
             raise ApiError(400, "设备 ID 格式错误")
-        row = conn.execute(
-            "SELECT * FROM devices WHERE user_id = ? AND id = ?", (user["id"], device_id)
-        ).fetchone()
-        if row is None:
-            raise ApiError(404, "设备不属于当前账号")
-        if row["policy"] != "active":
-            raise ApiError(403, "设备当前策略禁止 Web 远控")
-        last_seen = row["last_seen"]
-        if last_seen is None or db.now_ts() - last_seen > self.cfg.online_window:
-            raise ApiError(409, "设备不在线，无法建立 Web 会话")
         try:
             revision, entries = self.web_gateway.directory.load()
         except WebGatewayError as exc:
@@ -528,11 +518,22 @@ class Api:
         entry = entries.get(device_id)
         if entry is None:
             raise ApiError(503, "可信设备目录没有该设备")
-        if not row["uuid"] or entry["uuid"] != row["uuid"]:
+        row = conn.execute(
+            "SELECT * FROM devices WHERE id = ? AND uuid = ? "
+            "ORDER BY last_seen DESC, updated_at DESC, user_id DESC LIMIT 1",
+            (device_id, entry["uuid"]),
+        ).fetchone()
+        if row is None or not row["uuid"] or entry["uuid"] != row["uuid"]:
             raise ApiError(409, "设备 UUID 与可信目录不匹配")
+        if row["policy"] != "active":
+            raise ApiError(403, "设备当前策略禁止 Web 远控")
+        last_seen = row["last_seen"]
+        if last_seen is None or db.now_ts() - last_seen > self.cfg.online_window:
+            raise ApiError(409, "设备不在线，无法建立 Web 会话")
         result = dict(entry)
         result["directory_revision"] = revision
         result["device_uuid"] = row["uuid"]
+        result["owner_user_id"] = int(row["user_id"])
         return result
 
     def web_relay_authorize(self, req: Request) -> Response:

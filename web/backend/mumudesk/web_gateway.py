@@ -252,6 +252,7 @@ class DeviceDirectory:
 class _WebSession:
     session_id: str
     user_id: int
+    owner_user_id: int
     device_id: str
     device_uuid: str
     peer_addr: str
@@ -348,6 +349,7 @@ class WebGatewayRegistry:
             session = _WebSession(
                 session_id=session_id,
                 user_id=user_id,
+                owner_user_id=int(row.get("owner_user_id", user_id)),
                 device_id=device_id,
                 device_uuid=device_uuid,
                 peer_addr=row["peer_addr"],
@@ -381,7 +383,7 @@ class WebGatewayRegistry:
     def take_invitation(self, user_id: int, device_id: str, device_uuid: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             candidates = [s for s in self._sessions.values()
-                          if not s.closed and not s.invitation_delivered and s.user_id == user_id
+                          if not s.closed and not s.invitation_delivered and s.owner_user_id == user_id
                           and s.device_id == device_id and s.device_uuid == device_uuid
                           and s.expires_at >= _now()]
             if not candidates:
