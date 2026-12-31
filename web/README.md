@@ -44,6 +44,7 @@ web/
 │   │   ├── mailer.py         # SMTP 发验证码邮件
 │   │   ├── turnstile.py      # Cloudflare Turnstile siteverify
 │   │   └── api.py            # 全部 JSON 接口
+│   ├── requirements-web.txt  # Web Gateway 的可选 websockets/cryptography 依赖
 │   └── tests/test_api.py     # 后端 unittest（API 全流程、Turnstile、迁移）
 ├── frontend/
 │   ├── index.html
@@ -51,6 +52,7 @@ web/
 │   ├── css/app.css
 │   └── js/{app.js,api.js}
 ├── tests/e2e_console.mjs     # 无依赖浏览器端到端测试（headless Chrome/Edge + CDP）
+├── tools/build_web_device_directory.py # 校验受信导出并原子生成设备目录
 ├── .env.example
 └── README.md
 ```
@@ -59,7 +61,7 @@ web/
 
 ## 本地运行
 
-要求：Python 3.10+（在 3.12 上测试），无需 `pip install`。
+要求：Python 3.10+（在 3.12 上测试）。账号控制台只用标准库，只有启用 Web Gateway 时才需要安装 `backend/requirements-web.txt` 中的可选依赖。
 
 **最简单的方式（开发模式）：**
 
@@ -233,10 +235,11 @@ curl.exe -i https://mumudesk.example.com/remote/src/page.js
 | `POST` | `/api/web/sessions/{id}/relay` | 仅会话所有者在直连失败后读取一次性中继票据。 |
 | `DELETE` | `/api/web/sessions/{id}` | 关闭会话并断开两条 WSS 配对。 |
 
-启用 Gateway 前，先安装固定版本的可选依赖并核对安装来源：
+启用 Gateway 前，先安装固定版本的可选依赖并核对安装来源。依赖清单也保存在 `backend/requirements-web.txt`：
 
 ```bash
-python3 -m pip install 'websockets>=15,<18' 'cryptography>=41'
+cd web
+python3 -m pip install -r backend/requirements-web.txt
 ```
 
 `MUMUDESK_WEB_DEVICE_DIRECTORY` 必须指向 部署方/hbbs 维护的只读 JSON。它不是浏览器提交的数据，也不是账号用户可编辑的数据。最小结构如下，`signed_id_pk` 是 ID 服务对 RustDesk `IdPk` protobuf 的 Ed25519 签名，不能填设备自己生成的未签名公钥：
@@ -256,7 +259,21 @@ python3 -m pip install 'websockets>=15,<18' 'cryptography>=41'
 }
 ```
 
+浏览器内置的 `peer.js` 使用与 MuMuDesk 客户端一起编译的 ID 服务信任根。`MUMUDESK_ID_SERVER_PUBLIC_KEY` 必须与 `src/mumudesk.rs` 中编译的同一把公钥一致，否则后端会接受目录而浏览器会在身份握手阶段拒绝设备。更换 ID 服务时，必须由同一把根密钥重新构建客户端和远控静态文件，不能用目录内容绕过校验。
+
 目录中的 `uuid` 必须等于客户端已通过 Bearer 心跳上报的 UUID，`peer_addr` 只能来自部署层确认的地址。后端会在每次授权/建会话时验证目录、在线窗口、账号所有权、设备策略和 Ed25519 签名。缺目录、公钥、`cryptography`、匹配 UUID 或签名时返回明确的 `503/409`，不会返回假票据。
+
+仓库提供了一个只验证、不猜测设备的目录生成器。部署方先从 hbbs/中转控制面导出包含 `revision` 和 `devices` 的 JSON，再在受信主机上用同一把 ID 服务公钥校验并原子替换目录。生成器不会创建签名，也不会接受浏览器提交的设备地址：
+
+```bash
+cd web
+python3 tools/build_web_device_directory.py \
+  /etc/mumudesk/hbbs-web-devices.export.json \
+  /var/lib/mumudesk/web-devices.json \
+  --id-server-public-key-file /etc/mumudesk/id-server-public-key.b64
+```
+
+输入项必须含 `id`、`uuid`、`peer_addr` 和 ID 服务签发的 `signed_id_pk`。命令会拒绝无效签名、未指定/回环/多播/保留地址、重复或格式错误的项目，并在全部校验完成后才替换输出文件。仓库没有 hbbs 管理 API 或数据库凭据，因此无法替部署方猜测导出接口；需要现场提供 hbbs/中转的受信导出方式和 ID 服务公钥。
 
 Gateway 默认只监听回环。nginx 将信令和中继 WebSocket 升级单独转到 `8090`，其余同路径的 HTTP API 仍转到账号端口 `8080`：
 

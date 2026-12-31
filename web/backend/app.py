@@ -321,6 +321,9 @@ def create_server(cfg: Config) -> ThreadingHTTPServer:
     BoundHandler.cfg = cfg
     BoundHandler.api = api
     httpd = ThreadingHTTPServer((cfg.host, cfg.port), BoundHandler)
+    # main() needs the same API instance to start and stop the optional Web
+    # gateway. Keep it on the server rather than reconstructing a second API.
+    httpd.api = api
     httpd.daemon_threads = True
     return httpd
 

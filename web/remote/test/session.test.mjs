@@ -28,6 +28,18 @@ test('missing production gateway is reported as an explicit deployment error', a
   );
 });
 
+test('gateway 404 preserves actionable account errors', async () => {
+  const fetchImpl = async () => ({
+    ok: false,
+    status: 404,
+    text: async () => JSON.stringify({ error: '设备不属于当前账号' }),
+  });
+  await assert.rejects(
+    () => jsonFetch('/api/relay/authorize', { peer_id: '123' }, { fetchImpl }),
+    error => error.message === '设备不属于当前账号',
+  );
+});
+
 test('keeps compatibility with an isolated legacy ticket response', async () => {
   const fetchImpl = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ ticket: 'old', ws_url: 'wss://desk.example/ws' }) });
   const result = await jsonFetch('/legacy', { peer_id: 'x' }, { fetchImpl });

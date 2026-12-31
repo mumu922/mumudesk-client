@@ -23,6 +23,8 @@ test('remote entry and console links match the product version and channel', asy
   assert.match(app, /\/remote\/src\/page\.js\?v=\$\{REMOTE_ASSET_VERSION\}/);
   const page = await readFile(path.join(root, 'web/remote/src/page.js'), 'utf8');
   assert.match(page, /dataset\.channel/);
+  const remote = await readFile(path.join(root, 'web/remote/index.html'), 'utf8');
+  assert.match(remote, /src="\/assets\/mumu-cat\.svg"/);
 });
 
 test('no web remote link retains a stale cache key', async () => {

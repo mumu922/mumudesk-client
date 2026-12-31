@@ -207,6 +207,8 @@ def _directory_entries(payload: Any) -> tuple[int, Dict[str, Dict[str, Any]]]:
         uuid = str(row.get("uuid") or "").strip()
         if not device_id or len(device_id) > 128 or not uuid or len(uuid) > 256:
             raise WebGatewayError("设备目录 ID 或 UUID 无效")
+        if device_id in entries:
+            raise WebGatewayError("设备目录包含重复 ID")
         if row.get("active", True) is False:
             continue
         signed_id_pk = row.get("signed_id_pk")
@@ -285,6 +287,22 @@ class WebGatewayRegistry:
     def ready(self) -> bool:
         return self._server is not None
 
+    def _ensure_ready(self) -> None:
+        """Reject ticket issuance unless the local WSS listener is live.
+
+        ``app.py`` starts the optional listener after constructing the API.  A
+        missing ``websockets`` package or a bind failure must therefore not
+        leave the REST endpoints issuing tickets that can never be consumed.
+        Keeping this check here also covers a listener that was stopped after
+        an earlier authorization.
+        """
+        if not bool(getattr(self.cfg, "web_gateway_enabled", False)):
+            raise WebGatewayUnavailable("Web 远控网关未配置或未启用")
+        if self._server is None:
+            raise WebGatewayUnavailable(
+                "Web 远控网关未配置或未启动，请安装 websockets 并检查监听端口"
+            )
+
     def _ticket_ttl(self) -> int:
         return max(15, min(300, int(getattr(self.cfg, "web_ticket_ttl", 120))))
 
@@ -292,6 +310,7 @@ class WebGatewayRegistry:
         return max(60, min(24 * 3600, int(getattr(self.cfg, "web_session_ttl", 3600))))
 
     def authorize(self, user_id: int, device_id: str, requested_route: str, row: Dict[str, Any]) -> Dict[str, Any]:
+        self._ensure_ready()
         relay = bool(row.get("relay", False)) and bool(getattr(self.cfg, "official_relays", ()))
         requested_route = requested_route if requested_route in {"auto", "direct", "relay"} else "auto"
         if requested_route == "relay" and not relay:
@@ -314,6 +333,7 @@ class WebGatewayRegistry:
         return bool(item[1])
 
     def create_session(self, user_id: int, device_id: str, device_uuid: str, row: Dict[str, Any]) -> Dict[str, Any]:
+        self._ensure_ready()
         relay_authorized = self._consume_authorization(user_id, device_id)
         if relay_authorized is None:
             raise WebGatewayError("请先完成 Web 会话授权")
@@ -507,9 +527,10 @@ class WebGatewayRegistry:
         peer.send(raw)
 
     def _handle_socket(self, connection: Any, session_id: str, channel: str) -> None:
-        with self._lock:
-            session = self._get_session_locked(session_id)
+        session = None
         try:
+            with self._lock:
+                session = self._get_session_locked(session_id)
             first = connection.recv(timeout=self._ticket_ttl())
             if isinstance(first, bytes):
                 raise WebGatewayError("WebSocket 首帧必须是 JSON open")
@@ -547,7 +568,8 @@ class WebGatewayRegistry:
                 except Exception:
                     pass
         finally:
-            self._unregister_socket(session, channel, connection)
+            if session is not None:
+                self._unregister_socket(session, channel, connection)
             self._close_connection(connection)
 
     def websocket_handler(self, connection: Any) -> None:
