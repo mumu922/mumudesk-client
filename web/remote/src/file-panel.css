@@ -1,0 +1,64 @@
+.file-panel {
+  width:min(570px,calc(100vw - 24px)); max-height:92vh; max-height:92dvh;
+  margin:auto; padding:20px; overflow:auto; overscroll-behavior:contain;
+  color:#f8f5ff; background:linear-gradient(138deg,#32254a,#221935 72%);
+  border:1px solid #6b568d; border-radius:24px; font-size:14px;
+  box-shadow:0 22px 75px #0c071976; color-scheme:dark;
+}
+.file-panel::backdrop { background:#0c0719b8; backdrop-filter:blur(5px) }
+.file-panel [hidden] { display:none !important }
+.file-panel :is(header,nav,.job,.drops,.overwrite) { display:flex; align-items:center; justify-content:space-between; gap:10px }
+.file-panel header b { font-size:18px }
+.file-panel header span { color:#dfaaff; margin-right:8px }
+.file-panel .message { color:#e3cdfd; margin:10px 0 14px; overflow-wrap:anywhere }
+.file-panel button {
+  min-height:38px; padding:7px 12px; font:inherit; font-size:13px;
+  border-radius:12px; border:1px solid #695384; background:#392855; color:inherit;
+}
+.file-panel button:enabled:hover { border-color:#d6a1ff; background:#513866 }
+.file-panel button:focus-visible { outline:2px solid #f0baff; outline-offset:1px }
+.file-panel button:disabled { opacity:.48; cursor:default }
+.file-panel fieldset { margin:0; padding:0; border:0; min-width:0 }
+.file-panel bdi { flex:1; min-width:0; overflow-wrap:anywhere; unicode-bidi:isolate }
+.file-panel .path { font-size:12px; color:#e2d3fa }
+.file-panel .entries {
+  height:clamp(118px,31vh,294px); border-radius:14px; margin:10px 0;
+  background:#191129; color:#cbb9ea; padding:6px; overflow:auto; overscroll-behavior:contain;
+}
+.file-panel .entries button {
+  width:100%; text-align:left; display:flex; align-items:center; gap:10px;
+  color:#d2b5fc; background:none; border-color:transparent;
+}
+.file-panel .entries button::before {
+  content:""; flex:none; width:16px; height:11px;
+  background:#d2adff; border-radius:2px 3px 3px 3px; box-shadow:-3px -5px 0 -2px #ae88dc;
+}
+.file-panel .entries button[draggable]::before {
+  width:13px; height:16px; margin-right:3px; box-shadow:none; border-radius:3px;
+  background:linear-gradient(#a581d4,#a581d4) center 6px/7px 1px no-repeat,
+    linear-gradient(#a581d4,#a581d4) center 10px/7px 1px no-repeat,#f0d9ff;
+}
+.file-panel .entries bdi { color:#fff }
+.file-panel .entries span { color:#e3c7fb; font-size:12px; font-variant-numeric:tabular-nums }
+.file-panel .drops > * {
+  flex:1; min-width:0; border-radius:15px; padding:13px 6px; text-align:center;
+  border:1px dashed #a485cb; color:#f2eaff; font-size:14px; background:#382751;
+}
+.file-panel .target { border-color:#c985bc; background:#422946 }
+.file-panel fieldset:disabled .target { opacity:.48 }
+.file-panel small { display:block; color:#c9bddc; font-size:12px; line-height:1.5; margin-top:4px }
+.file-panel > small { margin-top:14px }
+.file-panel section { background:#191129; padding:14px; margin-top:12px; border-radius:14px }
+.file-panel .overwrite { flex-wrap:wrap; justify-content:flex-end; color:#f5c9e8; margin-top:12px }
+.file-panel :is(.save,.replace) { background:#644096; border-color:#a07bd5 }
+.file-panel progress { width:100%; display:block; accent-color:#e0a9ff; height:10px; margin-top:9px }
+@media (max-width:540px) {
+  .file-panel { padding:14px; border-radius:18px }
+  .file-panel button { min-height:44px; padding:8px }
+  .file-panel header b { font-size:16px }
+  .file-panel :is(nav,.drops,.job,.entries button) { gap:6px }
+  .file-panel .drops > * { font-size:13px }
+  .file-panel fieldset:disabled .entries { height:118px }
+  .file-panel .overwrite span { width:100% }
+  .file-panel .overwrite button { flex:1 }
+}

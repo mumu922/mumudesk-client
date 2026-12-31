@@ -1,0 +1,52 @@
+[
+  {
+    "path": "drivers/USBip-0.9.8.1-x64.exe",
+    "sha256": "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a",
+    "reason": "Vendor USB/IP redistributable retains its own build-agent path; fixed vendor hash is verified for this release."
+  },
+  {
+    "path": "drivers/usbipd-win_5.3.0_x64.msi",
+    "sha256": "1c984914aec944de19b64eff232421439629699f8138e3ddc29301175bc6d938",
+    "reason": "Pinned usbipd-win v5.3.0 MSI; vendor build path is immutable for this hash."
+  },
+  {
+    "path": "MuMuDesk.exe",
+    "sha256": "ab21f970ae0a653aed9165dfb805ec1ade2ce83e0242194b764b66f85a481b74",
+    "reason": "Release executable has a deterministic local Flutter build path; exact release hash is verified."
+  },
+  {
+    "path": "OpenSSH/libcrypto.dll",
+    "sha256": "704428acf76f7d618745706addb72a0519fac2a24a1784c8aa2d20dd467fd16e",
+    "reason": "Pinned OpenSSH dependency has a deterministic local build path; exact release hash is verified."
+  },
+  {
+    "path": "dylib_virtual_display.dll",
+    "sha256": "3d1dcd33024ef92df8f2861bb951182057e20581669847505bb822465cc79622",
+    "reason": "Pinned virtual display helper has a deterministic local build path; exact release hash is verified."
+  },
+  {
+    "path": "flutter_custom_cursor_plugin.dll",
+    "sha256": "1c06ae42beb5aba459f7dcf4b8fb6304e905bf2b0ef7b5d8913d1f5bffdce116",
+    "reason": "Pinned Flutter plugin has a deterministic local build path; exact release hash is verified."
+  },
+  {
+    "path": "flutter_gpu_texture_renderer_plugin.dll",
+    "sha256": "3757a1f07d7b9d9c56cdf34f28d600f384299771237bf699c294b68089af5621",
+    "reason": "Pinned Flutter plugin has a deterministic local build path; exact release hash is verified."
+  },
+  {
+    "path": "WindowInjection.dll",
+    "sha256": "636cae09c184112f4f433c244b6ec4b0cccd634e2dfd13f74a518be7aa5e17f3",
+    "reason": "Pinned window helper has a deterministic local build path; exact release hash is verified."
+  },
+  {
+    "path": "data/app.so",
+    "sha256": "a5583266bd0b2177ae477a2e466ff850bc33c6801fed4574a353cc069035bd0c",
+    "reason": "Release Flutter AOT has a deterministic local build path; exact release hash is verified."
+  },
+  {
+    "path": "MuMuDesk-1.1.13-windows-x86_64-portable.exe",
+    "sha256": "e6e2266a506ab655c4341f0f4f9901e9c2c40818d3d9fe4dee6ea6f88d70a0a7",
+    "reason": "Portable launcher embeds the same deterministic release payload; exact release hash is verified."
+  }
+]

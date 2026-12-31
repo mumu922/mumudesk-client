@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+data/
+backend/.env
+.env
+*.db
+*.db-wal
+*.db-shm
+
+# The repository root ignores *png / *svg; keep console assets and test screenshots.
+!frontend/assets/icon.svg
+!docs/screenshots/*.png

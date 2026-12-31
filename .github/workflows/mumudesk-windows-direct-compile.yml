@@ -1,0 +1,129 @@
+name: MuMuDesk Windows direct compile
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-compile:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      FLUTTER_VERSION: '3.24.5'
+      RUST_VERSION: '1.89.0'
+    steps:
+      - name: Clone the exact workflow commit
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'mumudesk-source'
+          if (Test-Path $src) { Remove-Item -LiteralPath $src -Recurse -Force }
+          git clone --recurse-submodules --depth 1 "https://github.com/$env:GITHUB_REPOSITORY.git" $src
+          git -C $src fetch --depth 1 origin $env:GITHUB_SHA
+          git -C $src checkout --detach $env:GITHUB_SHA
+          "MUMUDESK_SOURCE=$src" >> $env:GITHUB_ENV
+          "Checked out $env:GITHUB_SHA" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Install Flutter SDK from the official archive
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $env:RUNNER_TEMP "flutter-$env:FLUTTER_VERSION"
+          $zip = Join-Path $env:RUNNER_TEMP "flutter-$env:FLUTTER_VERSION.zip"
+          Invoke-WebRequest "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_$env:FLUTTER_VERSION-stable.zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "Flutter archive SHA-256: $hash" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if (Test-Path $sdk) { Remove-Item -LiteralPath $sdk -Recurse -Force }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          Rename-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'flutter') -NewName (Split-Path $sdk -Leaf)
+          & "$sdk\bin\flutter.bat" --version
+          "$sdk\bin" >> $env:GITHUB_PATH
+          "FLUTTER_ROOT=$sdk" >> $env:GITHUB_ENV
+
+      - name: Install Rust toolchain
+        shell: pwsh
+        run: |
+          $rustup = Join-Path $env:RUNNER_TEMP 'rustup-init.exe'
+          Invoke-WebRequest 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe' -OutFile $rustup
+          & $rustup -y --default-toolchain $env:RUST_VERSION --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'rustup installation failed' }
+          "$env:USERPROFILE\.cargo\bin" >> $env:GITHUB_PATH
+          rustup component add rustfmt --toolchain "$env:RUST_VERSION-x86_64-pc-windows-msvc"
+          if ($LASTEXITCODE -ne 0) { throw 'rustfmt installation failed' }
+          rustc -Vv
+          cargo -V
+
+      - name: Generate bridge and resolve Dart dependencies
+        shell: pwsh
+        run: |
+          Push-Location $env:MUMUDESK_SOURCE
+          $flutterRoot = $env:FLUTTER_ROOT
+          git -C $flutterRoot apply "$env:MUMUDESK_SOURCE\.github\patches\flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cargo install cargo-expand --version 1.0.95 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+          Push-Location flutter
+          flutter pub get --enforce-lockfile
+          Pop-Location
+          flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+          Copy-Item ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h -Force
+          Pop-Location
+
+      - name: Install pinned vcpkg dependencies
+        shell: pwsh
+        run: |
+          $root = 'C:\vcpkg'
+          if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+          # Versioned ports such as amd-amf and ffnvcodec are checked out from
+          # historical trees. A partial shallow clone makes vcpkg perform an
+          # implicit promisor fetch during install, which is fragile on the
+          # hosted runner. Keep the registry objects locally instead.
+          git clone --no-tags https://github.com/microsoft/vcpkg.git $root
+          git -C $root checkout 9e593bb18ea69cc5095e012465dcd675a822ed0d
+          Push-Location $root
+          & .\bootstrap-vcpkg.bat -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
+          Pop-Location
+          # The hosted runner already provides CMake.  Prevent vcpkg from
+          # trying to fetch its private CMake archive, which makes the
+          # dependency step depend on an unrelated download endpoint.
+          "VCPKG_FORCE_SYSTEM_BINARIES=1" >> $env:GITHUB_ENV
+          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+          "VCPKG_DEFAULT_TRIPLET=x64-windows-static" >> $env:GITHUB_ENV
+          Push-Location $env:MUMUDESK_SOURCE
+          & "$root\vcpkg.exe" install --triplet x64-windows-static --x-install-root="$root\installed" --x-binarysource=clear
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg dependency installation failed' }
+          Pop-Location
+          "Pinned vcpkg ready at $root" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Compile Rust Windows library
+        shell: pwsh
+        run: |
+          Push-Location $env:MUMUDESK_SOURCE
+          # flutter/windows/CMakeLists.txt installs from target/debug, not
+          # target/<triple>/debug. Use the runner's native MSVC target.
+          cargo build --locked --lib --features flutter
+          if ($LASTEXITCODE -ne 0) { throw 'Rust Windows library compile failed' }
+          if (!(Test-Path -LiteralPath 'target\debug\librustdesk.dll' -PathType Leaf)) {
+            throw 'Missing CMake install input: target\debug\librustdesk.dll'
+          }
+          Pop-Location
+
+      - name: Compile Flutter Windows Debug application
+        shell: pwsh
+        run: |
+          Push-Location (Join-Path $env:MUMUDESK_SOURCE 'flutter')
+          $log = Join-Path $env:RUNNER_TEMP 'flutter-windows.log'
+          flutter build windows --debug --no-pub --verbose *> $log
+          if ($LASTEXITCODE -ne 0) {
+            Select-String -Path $log -Pattern 'CMake Error|cannot find|error |Error:' -Context 1,4 | Select-Object -Last 25
+            Get-Content -LiteralPath $log -Tail 40
+            throw 'Flutter Windows compile failed'
+          }
+          $out = 'build\windows\x64\runner\Debug'
+          $exe = Get-FileHash -LiteralPath "$out\MuMuDesk.exe"
+          $dll = Get-FileHash -LiteralPath "$out\librustdesk.dll"
+          if ($dll.Hash -ne (Get-FileHash -LiteralPath '..\target\debug\librustdesk.dll').Hash) {
+            throw 'CMake did not install the freshly built Rust DLL'
+          }
+          "Windows Debug SHA-256: MuMuDesk.exe $($exe.Hash), librustdesk.dll $($dll.Hash)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          Pop-Location
